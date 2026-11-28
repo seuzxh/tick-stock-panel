@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import {
-  Activity, ChevronRight, Compass, FlaskConical, HelpCircle, History, Power,
+  Activity, Compass, FlaskConical, HelpCircle, History, Power,
   RefreshCw, Ruler, Search, Settings2,
 } from 'lucide-react'
 import {
@@ -169,7 +169,7 @@ function AuctionView({ onOpenStock }: {
   onOpenStock: (symbol: string, name?: string, navList?: NavItem[]) => void
 }) {
   const q = useQuery({
-    queryKey: ['auction-benchmark', 'latest'],
+    queryKey: ['auction-benchmark', 'gxquotes-unverified', 'latest'],
     queryFn: () => api.auctionBenchmark(),
     staleTime: 5 * 60_000,
     retry: 1,
@@ -181,7 +181,7 @@ function AuctionView({ onOpenStock }: {
 
       <ExtensionSlot name="abnormal.auction.extra" context={{ onOpenStock }} />
 
-      {q.data?.state !== 'source_unavailable' && (
+      {(q.data?.state === 'ok' || q.data?.state === 'fallback_prev') && (
         <p className="px-1 text-[10px] leading-relaxed text-muted/70">
           风向标为同花顺盘前竞价筛选名单 (每日约 5~6 只)。60 日回测: 名单当日开盘买入均值 +0.54%
           (超额 +0.44%), 但高开 ≥5% 子集当日 -1.97% — 追高是陷阱, 次日无显著优势, 仅作当日观察。
@@ -191,7 +191,7 @@ function AuctionView({ onOpenStock }: {
   )
 }
 
-function BenchmarkCard({ q, onOpenStock }: {
+export function BenchmarkCard({ q, onOpenStock }: {
   q: UseQueryResult<AuctionBenchmarkPayload, Error>
   onOpenStock: (symbol: string, name?: string, navList?: NavItem[]) => void
 }) {
@@ -217,7 +217,7 @@ function BenchmarkCard({ q, onOpenStock }: {
     )
   }
 
-  // fuyao 未配置仅作用于盘前风向标本身，不阻断下方扩展槽位（如全市场竞价扫描）
+  // 此状态仅作用于竞价基准，不改变独立扩展槽位。
   if (d?.state === 'source_unavailable') {
     return (
       <div className="flex items-center gap-3 rounded-card border border-border bg-surface/60 px-4 py-3">
@@ -225,18 +225,11 @@ function BenchmarkCard({ q, onOpenStock }: {
           <Compass className="h-4 w-4" />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="text-xs font-medium text-foreground">盘前风向标未配置</div>
+          <div className="text-xs font-medium text-foreground">盘前风向标不可用</div>
           <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
-            同花顺盘前风向标依赖 fuyao 数据源（不影响下方全市场竞价扫描）。
+            {d.message ?? 'GXQuotes 竞价基准能力未核验，当前不可用。'}
           </p>
         </div>
-        <Link
-          to="/settings?tab=data-sources"
-          className="inline-flex h-7 shrink-0 items-center gap-1 rounded border border-border bg-base px-2.5 text-[11px] text-secondary transition-colors hover:text-foreground"
-        >
-          配置数据源
-          <ChevronRight className="h-3 w-3" />
-        </Link>
       </div>
     )
   }

@@ -1,0 +1,107 @@
+# 龙虎榜与竞价基准处置
+
+QUANT-147，核验日期 2026-11-28。
+结论：两项能力尚未核验，关闭取数入口。
+接口、页面和复盘摘要均明确说明不可用。
+不声明 GXQuotes 永久不支持这些能力。
+
+## 输入与来源
+
+- TSP 基准：`2b1dfeedb56499ac1bf483f0802085df210ca8a1`。
+- 方案：`2b9be6adb4c70c75667d8064c9d60033c9109e3e` 的 `docs/gxquotes-integration-research.md`，第 2.2、6 节。
+- 能力清单：`ee8d02ce03e2e3779f36a6ff5abd2344a19d72b1` 的 `docs/gxquotes-capability-matrix.md`。
+- GXQuotes：`2bbda33a940d6a53a1a5a0ece12191add03a4541`。
+- 文档依据：[接口功能清单](https://github.com/seuzxh/GXQuotes/blob/2bbda33a940d6a53a1a5a0ece12191add03a4541/docs/API/接口功能清单.md)。本次经 GitHub API 读取固定版本。
+
+项目要求未支持能力明确不可用。
+本单范围允许无证据时关闭入口。
+本次未请求真实行情网关，不假造接口号或样本。
+
+## 逐入口决策
+
+| 入口 | 旧来源 | GXQuotes 证据与缺口 | 当前行为 |
+| --- | --- | --- | --- |
+| `GET /api/market-recap/dragon-tiger` | fuyao 的 `dragon_tiger` 三榜 | 项目接口清单未列龙虎榜；无三榜字段、席位、榜单日期的验证样本 | 返回 `source_unavailable`，附龙虎榜未核验说明 |
+| `GET /api/market-recap/auction-benchmark` | fuyao 的 `short_term_benchmark` | `10001` 提供单标的竞价分时；未证明提供筛选名单、规则及标签 | 返回 `source_unavailable`，附竞价基准未核验说明 |
+| 复盘页龙虎榜卡片 | 上述龙虎榜接口 | 同上 | 展示后端说明；移除启用 fuyao 的引导 |
+| 异动页盘前风向标 | 上述竞价基准接口 | 同上 | 明确不可用；未取得数据时不展示旧名单回测说明 |
+| `market_recap.recap_market_stream` 的两个摘要调用 | 两个服务的 `build_recap_context` | 同上 | 提供缺口说明，不读取旧缓存，不生成虚构榜单摘要 |
+
+`10001` 的 `pre_market` 提供参考价和配对量。
+这些数据不能等价替换服务端筛选名单。
+能力清单中的竞价分时样本不证明竞价基准可用。
+独立全市场竞价扫描扩展不属于本单。
+
+## 代码与兼容
+
+属于 L3：直接关闭已有服务内的直连逻辑。
+现有插件不能拦截这些服务及其缓存读取。
+无需新增依赖、路由、配置或通用抽象。
+
+保留两个 `get_*` 和 `build_recap_context` 函数签名。
+沿用 HTTP 200 和现有 `source_unavailable` 状态。
+`message` 已在前端类型中定义，无须新增字段。
+日期格式错误仍返回 HTTP 400。
+返回结果不含名单、收益或行情日期。
+
+关闭旧源加载、跨日回退和旧 JSON 缓存读写。
+已有缓存留在原位置，不删除或迁移用户数据。
+前端查询键加入 `gxquotes-unverified`，隔离内存旧结果。
+已打开的旧前端需刷新后加载新版本。
+已保存的历史复盘报告保持原样。
+
+`dragon_tiger._local_trading_days` 保留。
+`ext_pull.backfill_history` 仍依赖该日期扫描函数。
+已验证扩展数据回填兼容性。
+其他旧源插件本身保留，未更改无关调用。
+
+## 验证证据
+
+测试日期 2026-11-28；全部使用隔离临时目录及替身。
+复用已安装的测试环境，没有新增依赖。
+以下命令在仓库根目录执行，前端命令除外。
+
+```bash
+PYTHONPATH=backend python -m pytest \
+  backend/tests/test_dragon_tiger.py \
+  backend/tests/test_auction_benchmark.py \
+  backend/tests/test_market_recap_prompt.py \
+  backend/tests/test_ext_pull_pagination.py -q
+
+python -m ruff check \
+  backend/app/services/dragon_tiger.py \
+  backend/app/services/auction_benchmark.py \
+  backend/app/api/market_recap.py \
+  backend/tests/test_dragon_tiger.py \
+  backend/tests/test_auction_benchmark.py \
+  --per-file-ignores 'backend/app/api/market_recap.py:B904'
+
+git diff --check
+
+# frontend/ 下
+pnpm exec vitest run \
+  src/custom/review/DragonTiger.nullThscode.test.tsx \
+  src/custom/abnormal/BenchmarkCard.test.tsx
+pnpm build
+```
+
+- 已验证：修复前两组新回归测试为 `26 failed, 4 passed`。
+- 已验证：修复后后端 `52 passed`。
+- 已验证：正常、空响应、异常旧源均不加载；旧成功缓存不返回且不改写。
+- 已验证：默认日期、历史日、周末、非法日期及不存在的数据目录。
+- 已验证：两个 HTTP 入口和复盘摘要均显式说明缺口。
+- 已验证：前端 `5 passed`，包含原有空证券代码兼容测试。
+- 已验证：静态检查在上述基线豁免下通过；`git diff --check` 通过。
+- 原始 Ruff：API 文件有 3 条 `B904`。基准版本同样有这 3 条，本次未引入；豁免只在命令中使用，未修改检查配置。
+- 前端测试有既有 React Router 提示及 jsdom `window.scrollTo` 提示，断言通过。
+- 已验证：`pnpm build` 退出码 0；资源块体积提示不构成失败。
+
+## 未验证与回滚
+
+- 未验证：真实 GXQuotes 龙虎榜、竞价筛选名单及授权范围。
+- 未验证：浏览器截图、真实页面联调及全链路测试。
+- 未部署；部署另行确认。全链路交给 QUANT-124。
+- 上游升级应复核两个服务入口、页面查询键及日期扫描调用。
+- 后续启用需补齐接口、字段、样本、错误语义和来源隔离测试。
+- 回滚可回退本单代码提交；旧缓存与数据库未改动。
+- 回退旧实现会恢复旧源访问，须重新评估项目禁止回退要求。

@@ -260,7 +260,6 @@ def get_minute_refresh_interval() -> int:
 
 # ===== 数据源选择 (默认 TickFlow；第一阶段仅日K切换入口) =====
 
-_ALLOWED_DATA_PROVIDERS = {"tickflow"}
 DATA_SOURCE_JOB_TIMEOUT_MIN_S = 60
 
 
@@ -371,72 +370,51 @@ def set_backtest_worker_rss_limit_gib(gib: int) -> int:
     return gib
 
 
-def _allowed_data_providers() -> set[str]:
-    try:
-        from app.data_providers import custom as custom_sources
-        return _ALLOWED_DATA_PROVIDERS | custom_sources.names()
-    except Exception:  # noqa: BLE001
-        return set(_ALLOWED_DATA_PROVIDERS)
-
-
-def _validated_provider(raw: str, pref_key: str) -> str:
-    """数据源偏好白名单校验。非法/已卸载的源回退 tickflow 并告警。
-
-    静默回退曾让「配了 fuyao 却全程走免费档」无从排查 (fuyao 事件的
-    定位难点之一): 回退必须留痕。
-    """
-    if raw in _allowed_data_providers():
-        return raw
-    logger.warning(
-        "数据源偏好 %s=%r 不在可用列表 %s, 回退 tickflow",
-        pref_key, raw, sorted(_allowed_data_providers()))
-    return "tickflow"
+def _configured_provider(pref_key: str) -> str:
+    """保留失效源及旧非法值；仅从未设置的字段沿用默认源。"""
+    return str(load().get(pref_key, "tickflow") or "").lower()
 
 
 def configured_daily_data_provider() -> str:
-    """Return the explicit selection before the legacy availability fallback."""
-    return str(load().get("daily_data_provider", "tickflow") or "tickflow").lower()
+    """Return the selection even when the provider is unavailable."""
+    return _configured_provider("daily_data_provider")
 
 
 def get_daily_data_provider() -> str:
-    return _validated_provider(configured_daily_data_provider(), "daily_data_provider")
+    return configured_daily_data_provider()
 
 
 def get_adj_factor_provider() -> str:
-    # 「跟随日K」(same_as_daily) 特殊值已下线: 存量配置里的旧值按非法值回退 tickflow
-    return _validated_provider(configured_adj_factor_provider(), "adj_factor_provider")
+    # 旧 same_as_daily 保留为不可用路由，须由用户显式选择来源。
+    return configured_adj_factor_provider()
 
 
 def configured_adj_factor_provider() -> str:
-    return str(load().get("adj_factor_provider", "tickflow") or "tickflow").lower()
+    return _configured_provider("adj_factor_provider")
 
 
 def configured_minute_data_provider() -> str:
-    return str(load().get("minute_data_provider", "tickflow") or "tickflow").lower()
+    return _configured_provider("minute_data_provider")
 
 
 def get_minute_data_provider() -> str:
-    return _validated_provider(configured_minute_data_provider(), "minute_data_provider")
+    return configured_minute_data_provider()
 
 
 def get_full_minute_data_provider() -> str:
-    provider = str(load().get("full_minute_data_provider", "tickflow") or "tickflow").lower()
-    return _validated_provider(provider, "full_minute_data_provider")
+    return _configured_provider("full_minute_data_provider")
 
 
 def get_depth5_data_provider() -> str:
-    provider = str(load().get("depth5_data_provider", "tickflow") or "tickflow").lower()
-    return _validated_provider(provider, "depth5_data_provider")
+    return _configured_provider("depth5_data_provider")
 
 
 def get_realtime_data_provider() -> str:
-    provider = str(load().get("realtime_data_provider", "tickflow") or "tickflow").lower()
-    return _validated_provider(provider, "realtime_data_provider")
+    return _configured_provider("realtime_data_provider")
 
 
 def get_financial_provider() -> str:
-    provider = str(load().get("financial_data_provider", "tickflow") or "tickflow").lower()
-    return _validated_provider(provider, "financial_data_provider")
+    return _configured_provider("financial_data_provider")
 
 
 # ===== 盘后管道拉取内容开关 (A股 / ETF / 指数 独立控制) =====

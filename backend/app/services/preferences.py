@@ -435,8 +435,8 @@ def get_realtime_data_provider() -> str:
 
 
 def get_financial_provider() -> str:
-    provider = str(load().get("financial_data_provider", "tickflow") or "tickflow").lower()
-    return _validated_provider(provider, "financial_data_provider")
+    # 保留失效来源，由财务入口拒绝；不能改成另一个来源。
+    return str(load().get("financial_data_provider", "tickflow")).strip().lower()
 
 
 # ===== 盘后管道拉取内容开关 (A股 / ETF / 指数 独立控制) =====

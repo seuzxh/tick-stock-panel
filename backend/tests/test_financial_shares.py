@@ -12,6 +12,13 @@ from app.services import financial_sync
 from app.tickflow.capabilities import CapabilitySet
 
 
+@pytest.fixture(autouse=True)
+def financial_source(monkeypatch):
+    from app.services import preferences
+
+    monkeypatch.setattr(preferences, "get_financial_provider", lambda: "tickflow")
+
+
 def _write_instruments(data_dir, symbols: list[str]) -> None:
     path = data_dir / "instruments" / "instruments.parquet"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -96,6 +103,7 @@ def test_custom_financial_provider_receives_shares_contract(monkeypatch):
     monkeypatch.setattr(financial_sync, "_financial_is_custom", lambda: True)
     monkeypatch.setattr(preferences, "get_financial_provider", lambda: "custom-test")
     monkeypatch.setattr(custom_sources, "get_provider", lambda _name: Provider())
+    monkeypatch.setattr(custom_sources, "provider_has_dataset", lambda *args: True)
 
     result = financial_sync._fetch_table(
         "shares",

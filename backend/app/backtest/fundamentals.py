@@ -46,7 +46,9 @@ def load_fundamental_snapshot(data_dir: Path | None) -> pl.DataFrame | None:
 
     返回列: symbol, _announce (Date), 以及各因子对应的 metrics 列。
     """
-    if data_dir is None:
+    from app.data_providers.financial import financial_unavailable_reason
+
+    if data_dir is None or financial_unavailable_reason():
         return None
     path = data_dir / "financials" / "metrics" / "part.parquet"
     if not path.exists():

@@ -12,6 +12,10 @@ import polars as pl
 
 def load_share_history(data_dir: Path) -> pl.DataFrame:
     """读取本地财务股本表；未同步或损坏时返回空表。"""
+    from app.data_providers.financial import financial_unavailable_reason
+
+    if financial_unavailable_reason():
+        return pl.DataFrame()
     path = data_dir / "financials" / "shares" / "part.parquet"
     if not path.exists():
         return pl.DataFrame()

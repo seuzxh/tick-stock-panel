@@ -1473,6 +1473,12 @@ class KlineRepository:
 
     def get_historical_shares(self) -> pl.DataFrame:
         """读取财务股本历史，并在文件更新后自动刷新缓存。"""
+        from app.data_providers.financial import financial_unavailable_reason
+
+        if financial_unavailable_reason():
+            self._historical_shares_cache = None
+            self._historical_shares_mtime_ns = None
+            return pl.DataFrame()
         path = self.store.data_dir / "financials" / "shares" / "part.parquet"
         mtime_ns = path.stat().st_mtime_ns if path.exists() else None
         if self._historical_shares_cache is None or mtime_ns != self._historical_shares_mtime_ns:

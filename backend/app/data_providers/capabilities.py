@@ -131,6 +131,10 @@ def _declared_sources() -> list[dict]:
             "status": "ok",
             "kind": "custom",
         })
+    # QUANT-120 尚未证明 GXQuotes 财务五表，不能因插件自报而开放。
+    for row in rows:
+        if row["name"] == "gxquotes":
+            row["datasets"].discard("financial")
     return rows
 
 

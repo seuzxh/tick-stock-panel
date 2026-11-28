@@ -75,6 +75,7 @@ class DepthService:
         # SealedEntry = {sealed_up, sealed_down, ask1_vol, bid1_vol, status, fetched_ts}
         self._sealed_cache: dict[str, dict] = {}
         self._sealed_ready = False
+        self._fetch_unavailable = False
         self._sealed_date: date | None = None     # sealed 数据对应的交易日(可能是昨天,如休市)
         self._sealed_fetched_ts: float = 0.0   # 上次拉取的 perf_counter
         self._sealed_fetched_at: float = 0.0   # 上次拉取的 wall-clock 时间戳
@@ -192,7 +193,8 @@ class DepthService:
         if not self._has_capability():
             return {"ok": False, "count": 0, "msg": f"{self._capability_label()} 不可用"}
         try:
-            self._fetch_and_seal(persist=True)  # 落盘, 刷新页面不丢
+            if not self._fetch_and_seal(persist=True):
+                return {"ok": False, "count": 0, "msg": "五档盘口不可用：本轮无有效数据"}
             with self._lock:
                 count = len(self._sealed_cache)
             return {"ok": True, "count": count, "msg": f"已修正 {count} 只"}
@@ -204,7 +206,7 @@ class DepthService:
     # 核心拉取
     # ================================================================
 
-    def _fetch_and_seal(self, persist: bool = False) -> None:
+    def _fetch_and_seal(self, persist: bool = False) -> bool:
         """拉一次 depth.batch, 算 sealed, 更新内存缓存(可选落盘)。
 
         persist=True: 盘后定版, 写 depth5 parquet
@@ -214,12 +216,28 @@ class DepthService:
         run_once/轮询/finalize 互相阻塞); 锁内只做 sealed 计算与缓存替换/落盘,
         parquet 写串行化语义不变。
         """
-        prepared = self._fetch_depth_snapshot()
-        if prepared is None:
-            return
-        depth_data, syms_up, syms_down, enriched_date = prepared
-        with self._fetch_lock:
-            self._seal_locked(depth_data, syms_up, syms_down, enriched_date, persist)
+        if not self._has_capability():
+            self._mark_unavailable()
+            return False
+        try:
+            prepared = self._fetch_depth_snapshot()
+            if prepared is None:
+                self._mark_unavailable()
+                return False
+            depth_data, syms_up, syms_down, enriched_date = prepared
+            with self._fetch_lock:
+                self._seal_locked(depth_data, syms_up, syms_down, enriched_date, persist)
+            return True
+        except Exception:
+            self._mark_unavailable()
+            raise
+
+    def _mark_unavailable(self) -> None:
+        # 旧文件保留，但失败后不能再被展示成当前可用盘口。
+        with self._lock:
+            self._sealed_ready = False
+            self._fetch_unavailable = True
+        self._notify_depth_updated(0)
 
     def _fetch_depth_snapshot(self):
         """锁外阶段: 读 enriched 涨跌停名单 + 批量拉取 depth (网络调用不进锁)。"""
@@ -286,6 +304,7 @@ class DepthService:
         with self._lock:
             self._sealed_cache = new_cache
             self._sealed_ready = True
+            self._fetch_unavailable = False
             self._sealed_date = enriched_date  # 记录数据对应的交易日(可能是昨天,如休市)
             self._sealed_fetched_ts = now_perf
             self._sealed_fetched_at = now_wall
@@ -424,6 +443,8 @@ class DepthService:
         ready: sealed 数据是否就绪(False→降级标识)
         age: 距上次拉取秒数(盘后定版为 None)
         """
+        if not self._has_capability() or self._fetch_unavailable:
+            return {}
         # 内存缓存(sealed 数据对应的交易日 = target_date 时才用)
         if self._sealed_date and target_date == self._sealed_date and self._sealed_ready and self._sealed_cache:
             return self._read_from_memory(is_down)
@@ -478,6 +499,8 @@ class DepthService:
 
     def is_sealed_ready(self, target_date: date) -> bool:
         """sealed 数据是否就绪(供前端降级判定)。"""
+        if not self._has_capability() or self._fetch_unavailable:
+            return False
         # 内存缓存对应的数据日 == 查询日 → 看内存就绪状态
         if self._sealed_date and target_date == self._sealed_date:
             return self._sealed_ready

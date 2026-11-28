@@ -426,7 +426,8 @@ def get_full_minute_data_provider() -> str:
 
 def get_depth5_data_provider() -> str:
     provider = str(load().get("depth5_data_provider", "tickflow") or "tickflow").lower()
-    return _validated_provider(provider, "depth5_data_provider")
+    # 保留显式来源，缺能力由门控报告，禁止悄悄切到 TickFlow。
+    return provider
 
 
 def get_realtime_data_provider() -> str:

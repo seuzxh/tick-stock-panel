@@ -2203,19 +2203,19 @@ def update_limit_ladder_monitor(req: LimitLadderMonitorIn, request: Request) -> 
 
 @router.post("/preferences/limit-ladder-monitor/run")
 def run_limit_ladder_fix(request: Request) -> dict:
-    """立即手动修正一次真假板(拉取五档盘口 + 更新缓存)。需 Pro+。"""
-    from app.tickflow.capabilities import Cap
-    capset = request.app.state.capabilities
-    capset.require(Cap.DEPTH5_BATCH)  # 无能力抛 CapabilityDenied(403)
+    """立即手动修正一次真假板，以当前五档来源的能力为准。"""
+    from app.data_providers.capabilities import capability_gate
+    usable, label = capability_gate("depth5")
+    if not usable:
+        raise HTTPException(status_code=503, detail=f"{label}：五档盘口不可用")
 
     depth_svc = getattr(request.app.state, "depth_service", None)
     if not depth_svc:
         raise HTTPException(status_code=503, detail="depth 服务未初始化")
     result = depth_svc.run_once()
     # sealed 数据变了, 清看板总览缓存, 否则看板在 TTL 窗口内仍返回旧的 limit_up/fake 等
-    if result.get("ok"):
-        from app.api.overview import invalidate_overview_cache
-        invalidate_overview_cache()
+    from app.api.overview import invalidate_overview_cache
+    invalidate_overview_cache()
     return result
 
 

@@ -1,0 +1,16 @@
+format: tick-extension-package
+format_version: 1
+id: gxquotes.concept
+display_name: 中焯概念板块（GXQuotes）
+version: 1.0.0
+extension_api_version: 1
+author: Tick Stock Panel
+description: 接入 GXQuotes 中焯概念目录（10007）、当前成分（10005）与概念指数行情（10002），提供独立页面与 ext_data 快照采集器
+backend: backend.extension
+frontend: frontend/extension.mjs
+requires_app: '>=0.4.3'
+requires_python: '>=3.11'
+platforms:
+  - any
+requires:
+  - httpx

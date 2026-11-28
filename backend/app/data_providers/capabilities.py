@@ -8,7 +8,7 @@ depth5 与其他数据集一样可由插件声明并独立路由; 五档不可�
 
 build_capability_matrix 把注册表、插件/自定义源的能力声明 (datasets) 和当前
 路由偏好合并为一个矩阵, 供设置页一次拉全。当前偏好由 API 层注入
-(preferences getters 自带合法源校验), 本模块不反向依赖 services 层。
+(preferences getters 保留失效源), 本模块不反向依赖 services 层。
 
 候选契约: 每个能力的 candidates 只包含「当前确实可提供该能力」的源 —
 TickFlow 按当前订阅档位过滤 (日K全档位, 其余按注册表 tf_tier 门槛),
@@ -151,7 +151,7 @@ def build_capability_matrix(current: dict[str, str], tickflow_tier: str = "none"
     """注册表 + 源能力声明 + 当前偏好 → 能力路由矩阵。
 
     current 为 {偏好字段: 当前值}, 由 API 层经 preferences getters 注入;
-    getters 已把非法值 (未注册源) 回退为默认, 这里直接信任。effective
+    getters 保留非法值 (未注册源), 由 usable 标记不可用。effective
     即当前值本身 (每个能力独立路由, 无跟随/派生特殊值)。
 
     tickflow_tier 为 TickFlow 当前档位基础名 (none/free/starter/pro/expert),
@@ -213,7 +213,7 @@ def _cap_specs_by_id() -> dict[str, dict]:
 
 
 def _current_routing() -> dict[str, str]:
-    """偏好字段 → 当前生效源 (经 preferences getters, 非法值已回退默认)。
+    """偏好字段 → 当前生效源 (经 preferences getters, 失效源原样保留)。
 
     与 api/settings.py 的 capability-matrix 端点同一组 getter; 显式列全,
     不用 getattr 拼函数名 (拼错会静默回退, 难排查)。

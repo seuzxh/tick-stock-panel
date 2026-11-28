@@ -135,3 +135,30 @@ git diff --check
 未执行：全仓测试、部署、历史数据重算及数据清理。
 真实财务能力仍受 QUANT-120 的证据缺口限制。
 后续重新开放须另交逐表核验结果及审核记录。
+
+## 2026-11-28 合并冲突处置
+
+用户要求解决 PR #6 合并冲突。
+合入主分支 `9a70fdfd`，不重写已推送历史。
+唯一文本冲突位于 `get_financial_provider()`。
+采用主分支 `_configured_provider()` 共用实现。
+该函数保留失效来源，不回退 TickFlow。
+财务来源检查、API 拒绝和缓存隔离继续保留。
+
+验证：上述财务回归 73 项通过。
+另运行以下路由和偏好测试，42 项通过：
+
+```bash
+DATA_DIR="$PWD/.test-data" uv run --frozen pytest \
+  tests/test_provider_routing_no_fallback.py tests/test_preferences_cache.py \
+  tests/test_preferences_concurrent_write.py -q --tb=short
+```
+
+指定文件 Ruff 与 `git diff --cached --check` 通过。
+本轮未做浏览器验证或部署。
+
+审核状态：此前审核未通过，本轮不宣称已复审通过。
+`policy.py` 授能与助手同步状态的审核项仍待补正。
+任务新增的“禁止调用全部旧源”验收也须继续落实。
+本文前述保留旧源的行为仅描述初版，不代表满足新验收。
+本轮按用户要求仅解决冲突，未扩展业务行为。

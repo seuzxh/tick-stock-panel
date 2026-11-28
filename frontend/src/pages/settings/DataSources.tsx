@@ -43,6 +43,7 @@ import { AnchorWrap } from '@/lib/useCardFlash'
 import { CAP_LABELS, TIER_RANK, tierRank, tierStyle, TierTag } from '@/lib/capability-labels'
 import { DEFAULT_ROUTING, buildProviderRouting } from '@/lib/provider-routing'
 import { toast } from '@/components/Toast'
+import { Modal } from '@/components/Modal'
 import { PluginMetadata } from '@/components/data/PluginMetadata'
 import { DataSourceEditor } from './DataSourceEditor'
 import { TickFlowKeySection, TierHelpPopover, useInvalidateTierRelated } from './Keys'
@@ -180,7 +181,7 @@ function CapabilityCard({ cap, pendingKey, onSelect }: {
             title={`「${cap.label}」当前路由的源无法提供该能力 — 可切换下方可用源, 或在数据源区接入其他源`}
           >
             <AlertTriangle className="h-3 w-3 shrink-0" />
-            能力不可用
+            {cap.effective_display || '未选择来源'} · 能力不可用
           </span>
         ) : (
           <>
@@ -578,12 +579,13 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
   const matrix = useQuery({ queryKey: QK.capabilityMatrix, queryFn: api.capabilityMatrix })
   const [selected, setSelected] = useState<string>('tickflow') // 当前在下方配置的源 name
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+  const [confirmApply, setConfirmApply] = useState<string | null>(null)
 
   const builtin: DataSourceItem[] = sources.data?.builtin ?? []
   const pluginList: PluginDataSourceItem[] = sources.data?.plugins ?? []
   const customList: DataSourceItem[] = sources.data?.custom ?? []
   const errors = sources.data?.errors ?? []
-  const activeName = prefs.data?.daily_data_provider || 'tickflow'
+  const activeName = prefs.data?.daily_data_provider ?? 'tickflow'
 
   const pluginItems: DataSourceItem[] = pluginList.map(p => ({
     name: p.name, display_name: p.display_name, datasets: p.datasets,
@@ -597,19 +599,10 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
 
   const selectedCustom = customList.find(s => s.name === selected)
 
-  // ===== 各能力当前的有效提供方 (除权 same_as_daily = 跟随日K) =====
-  // 用于能力芯片"服务中"态与详情卡标识: 路由切换在上方能力路由区, 这里只读展示
-  const dailyPref = prefs.data?.daily_data_provider || 'tickflow'
-  const adjPref = prefs.data?.adj_factor_provider || 'same_as_daily'
-  const effProvider: Record<string, string> = {
-    daily: dailyPref,
-    adj_factor: adjPref === 'same_as_daily' ? dailyPref : adjPref,
-    minute: prefs.data?.minute_data_provider || 'tickflow',
-    full_minute: prefs.data?.full_minute_data_provider || 'tickflow',
-    realtime: prefs.data?.realtime_data_provider || 'tickflow',
-    depth5: prefs.data?.depth5_data_provider || 'tickflow',
-    financial: prefs.data?.financial_data_provider || 'tickflow',
-  }
+  // 以能力矩阵为准；失效源不在展示层伪装成默认源或跟随日K。
+  const effProvider = Object.fromEntries(
+    (matrix.data?.capabilities ?? []).map(cap => [cap.id, cap.effective]),
+  )
   const servingDatasets = (name: string) =>
     Object.entries(effProvider).filter(([, v]) => v === name).map(([k]) => k)
   const servingSetOf = (name: string) => new Set(servingDatasets(name))
@@ -641,11 +634,12 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
       setConfirmDelete(null)
       toast('数据源已删除', 'success')
     },
+    onError: (e: Error) => toast(`删除失败: ${e.message}`, 'error'),
   })
 
   const switchProvider = useMutation({
     mutationFn: async (name: string) => {
-      // 一键套用: 该源适配了哪些数据集就接管哪些, 其余回默认
+      // 只提交已声明能力，未声明能力由后端保留。
       if (name === 'tickflow') {
         return api.updateDataProviders(DEFAULT_ROUTING)
       }
@@ -658,6 +652,7 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
       )
     },
     onSuccess: (_d, name) => {
+      setConfirmApply(null)
       invalidateSources()
       const display = allItems.find(s => s.name === name)?.display_name || name
       toast(`已让「${display}」接管其适配的能力`, 'success')
@@ -843,7 +838,7 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
                     ) : (
                       <>
                         <button
-                          onClick={(e) => { e.stopPropagation(); switchProvider.mutate(item.name) }}
+                          onClick={(e) => { e.stopPropagation(); switchProvider.reset(); setConfirmApply(item.name) }}
                           disabled={switchProvider.isPending}
                           className="rounded px-1.5 py-0.5 text-[10px] font-medium bg-accent/10 text-accent hover:bg-accent/20 transition-colors disabled:opacity-50"
                         >
@@ -930,7 +925,7 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
                   setSelected('tickflow')
                 }}
                 activeName={activeName}
-                onActivate={(name) => switchProvider.mutate(name)}
+                onActivate={(name) => { switchProvider.reset(); setConfirmApply(name) }}
               />
             ) : (
               <DataSourceEditor
@@ -944,7 +939,7 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
                   qc.removeQueries({ queryKey: ['data-source-detail', selected] })
                 }}
                 activeName={activeName}
-                onActivate={(name) => switchProvider.mutate(name)}
+                onActivate={(name) => { switchProvider.reset(); setConfirmApply(name) }}
                 onDelete={selectedCustom ? () => setConfirmDelete(selected) : undefined}
               />
             )
@@ -959,6 +954,35 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
           ) : null}
         </motion.div>
       </AnimatePresence>
+
+      {confirmApply && (
+        <Modal
+          ariaLabel="确认套用数据源"
+          onClose={() => { if (!switchProvider.isPending) setConfirmApply(null) }}
+          panelClassName="w-[92vw] max-w-lg max-h-[85vh] overflow-y-auto rounded-card border border-border bg-base p-6"
+        >
+          <h3 className="text-sm font-medium mb-3">确认套用数据源</h3>
+          <p className="text-xs text-secondary mb-3">只切换已声明能力；其余能力保留当前来源。</p>
+          <ul className="text-xs space-y-2 mb-5">
+            {matrixCaps.filter(cap => cap.field).map(cap => {
+              const changes = confirmApply === 'tickflow'
+                || allItems.find(item => item.name === confirmApply)?.datasets.includes(cap.id)
+              return <li key={cap.id}>
+                {cap.label}：{changes
+                  ? `切换为 ${allItems.find(item => item.name === confirmApply)?.display_name || confirmApply}`
+                  : `保留 ${cap.effective_display || '未选择来源'}${cap.usable ? '' : '（不可用）'}`}
+              </li>
+            })}
+          </ul>
+          {switchProvider.isError && <p role="alert" className="text-xs text-danger mb-3">{switchProvider.error.message}</p>}
+          <div className="flex justify-end gap-2">
+            <button disabled={switchProvider.isPending} onClick={() => setConfirmApply(null)} className="px-3 py-1.5 rounded-btn bg-elevated text-sm">取消</button>
+            <button disabled={switchProvider.isPending || !matrixCaps.length} onClick={() => switchProvider.mutate(confirmApply)} className="px-3 py-1.5 rounded-btn bg-accent/15 text-accent text-sm disabled:opacity-50">
+              {switchProvider.isPending ? '套用中...' : '确认套用'}
+            </button>
+          </div>
+        </Modal>
+      )}
 
       {/* 删除确认弹窗 */}
       {confirmDelete && (

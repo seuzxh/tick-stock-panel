@@ -4,6 +4,10 @@
 
 Provider 在接口边界完成单位、标的和复权口径转换。新增来源沿用现有路由及服务接口。
 
+GXQuotes 单股分钟外部插件见 [接入与验证](gxquotes-realtime-minute-data.md)。
+该包仅声明 `minute`，支持沪深个股 `1m` 原价数据；
+快照及全市场分钟暂不声明，历史覆盖不足明确报错。
+
 > 无代码接入(纯 HTTP YAML 配置)请看 [custom-data-source.md](./custom-data-source.md),
 > 两种方式遵循同一套内部数据契约。
 

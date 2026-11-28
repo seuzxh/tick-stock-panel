@@ -350,7 +350,7 @@ export function ReviewPage() {
               <MarketSummaryBar data={data} />
 
 
-              {/* ===== 龙虎榜 (fuyao 专有, 资金动向上下文; 复盘日联动) ===== */}
+              {/* ===== 龙虎榜 (资金动向上下文; 复盘日联动) ===== */}
               <DragonTigerCard date={dtDate} onOpenStock={setPreviewSymbol} />
 
               {/* ===== 关注点输入 ===== */}
@@ -1052,11 +1052,11 @@ function HistoryPanel({
 }
 
 // ================================================================
-// 龙虎榜卡片 (fuyao 专有) —— 资金动向上下文, 市场摘要条之下
+// 龙虎榜卡片 —— 资金动向上下文, 市场摘要条之下
 // 视觉对齐 MarketSummaryBar: 8x8 徽章 + rounded-card + surface 底。
 // 收起态: 奖杯徽章头部 + 净买/机构 Top3 排名药丸;
 // 展开态: 分段式三榜 tab, 股票表净买额带比例条, 游资席位带奖牌。
-// 状态: 当日未发布自动显示上一期 (fallback_prev); fuyao 未配置降级提示。
+// 状态沿用 API 契约；未核验能力显示不可用。
 // ================================================================
 type _DtTabKey = 'all' | 'org' | 'hot_money'
 const _DT_TABS: { key: _DtTabKey; label: string }[] = [
@@ -1357,7 +1357,7 @@ export function DragonTigerCard({ date, onOpenStock }: {
   const [expanded, setExpanded] = useState(false)
   const [tab, setTab] = useState<_DtTabKey>('all')
   const q = useQuery({
-    queryKey: ['dragon-tiger', date ?? 'latest'],
+    queryKey: ['dragon-tiger', 'gxquotes-unverified', date ?? 'latest'],
     queryFn: () => api.dragonTiger(date),
     staleTime: 5 * 60_000,
     retry: 1,
@@ -1379,17 +1379,14 @@ export function DragonTigerCard({ date, onOpenStock }: {
     )
   }
 
-  // fuyao 未配置: 显式降级提示 (不用死区块, 给配置入口)
+  // 未核验能力明确显示不可用。
   if (d?.state === 'source_unavailable') {
     return (
       <div className="flex items-center gap-3 rounded-card border border-dashed border-border bg-surface/50 px-4 py-3">
         <span className="grid h-8 w-8 shrink-0 place-items-center rounded bg-elevated/60">
           <Trophy className="h-4 w-4 text-muted/50" />
         </span>
-        <span className="text-[11px] text-muted">龙虎榜需要 fuyao 数据源 (同花顺特色数据)</span>
-        <Link to="/settings?tab=data-sources" className="ml-auto inline-flex items-center gap-0.5 text-[10px] text-accent hover:underline">
-          前往配置 <ChevronRight className="h-3 w-3" />
-        </Link>
+        <span className="text-[11px] text-muted">{d.message ?? 'GXQuotes 龙虎榜能力未核验，当前不可用。'}</span>
       </div>
     )
   }

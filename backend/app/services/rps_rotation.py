@@ -118,6 +118,9 @@ def _load_concept_map_df(repo, kind: str = "concept") -> tuple[pl.DataFrame, int
     members_seen: set[str] = set()
 
     for config in store.load_all():
+        # 当前成分没有历史生效版本，不能用于历史轮动排名。
+        if config.pull and config.pull.collector == "gxquotes.concept.members":
+            continue
         field = _dimension_field(config, kind)
         if not field:
             continue

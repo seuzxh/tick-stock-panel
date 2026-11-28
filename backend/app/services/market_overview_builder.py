@@ -183,6 +183,10 @@ _EXT_ROWS_CACHE_MAX = 64
 
 
 def _read_ext_rows(data_dir, config: ExtConfig, dimension_field: str) -> list[dict]:
+    from app.services.ext_data import is_retired_concept
+
+    if is_retired_concept(config, data_dir):
+        return []
     files = _ext_files(data_dir, config)
     if not files:
         return []

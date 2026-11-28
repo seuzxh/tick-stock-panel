@@ -4311,11 +4311,12 @@ export const api = {
     return request<T>(`/api/extensions/${encodeURIComponent(extensionId)}/${cleanPath}`, init)
   },
 
-  extDataRows: (id: string, opts?: { date?: string; limit?: number; columns?: string[] }) => {
+  extDataRows: (id: string, opts?: { date?: string; limit?: number; columns?: string[]; filter?: string[] }) => {
     const qs = new URLSearchParams()
     if (opts?.date) qs.set('date', opts.date)
     if (opts?.limit) qs.set('limit', String(opts.limit))
     if (opts?.columns?.length) qs.set('columns', opts.columns.join(','))
+    for (const filter of opts?.filter ?? []) qs.append('filter', filter)
     const suffix = qs.toString()
     return request<ExtDataRowsResult>(`/api/ext-data/${encodeURIComponent(id)}/rows${suffix ? `?${suffix}` : ''}`)
   },

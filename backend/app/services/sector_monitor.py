@@ -233,6 +233,10 @@ class SectorMonitorService:
         return tuple(signature)
 
     def _read_ext_dataframe(self, config: ExtConfig) -> pl.DataFrame:
+        from app.services.ext_data import is_retired_concept
+
+        if is_retired_concept(config, self._data_dir):
+            return pl.DataFrame()
         base = self._data_dir / "ext_data" / config.id
         if config.mode == "timeseries":
             files = sorted((base / "timeseries").rglob("*.parquet"))

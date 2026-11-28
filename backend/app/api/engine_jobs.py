@@ -9,6 +9,7 @@ from tivelo_contracts.errors import TiveloError
 from app.services.engine_jobs.artifacts import read_published_report
 from app.services.engine_jobs.models import JobRequest
 from app.services.engine_jobs.price_variants import SavePriceVariant, save_price_variant
+from app.services.engine_jobs.routed_daily import DailySourceError
 from app.services.engine_jobs.schedule_models import ScheduleControl, ScheduleRequest
 from app.services.engine_jobs.storage import JobError
 
@@ -30,7 +31,11 @@ def invoke(operation):
         raise HTTPException(status, detail={"code": exc.code, "message": str(exc)}) from exc
     except TiveloError as exc:
         raise HTTPException(
-            409, detail={"code": str(exc.code), "message": "引擎制品校验失败"}
+            409,
+            detail={
+                "code": str(exc.code),
+                "message": str(exc) if isinstance(exc, DailySourceError) else "引擎制品校验失败",
+            },
         ) from exc
     except (ValidationError, ValueError, OSError) as exc:
         raise HTTPException(

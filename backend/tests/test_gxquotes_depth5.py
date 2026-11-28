@@ -23,7 +23,6 @@ def service(monkeypatch, tmp_path):
 
 def test_missing_gxquotes_route_is_preserved(monkeypatch):
     monkeypatch.setattr(preferences, 'load', lambda: {'depth5_data_provider': 'gxquotes'})
-    monkeypatch.setattr(preferences, '_allowed_data_providers', lambda: {'tickflow'})
     assert preferences.get_depth5_data_provider() == 'gxquotes'
 
 

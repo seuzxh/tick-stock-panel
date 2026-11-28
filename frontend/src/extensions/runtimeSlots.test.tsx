@@ -75,3 +75,11 @@ it('api.extensionRequest 限定 /api/extensions/<id>/... 并拦截越界路径�
   await expect(api.extensionRequest('demo.pkg', '../secrets')).rejects.toThrow('非法扩展路径')
   await expect(api.extensionRequest('demo.pkg', 'https://evil.test/x')).rejects.toThrow('非法扩展路径')
 })
+
+it('概念个股查询将证券过滤条件传给宿主接口', async () => {
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+    new Response(JSON.stringify({ rows: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+  )
+  await api.extDataRows('ext_gn_gx', { filter: ['symbol:000001.SZ'], limit: 1 })
+  expect(fetchSpy).toHaveBeenCalledWith('/api/ext-data/ext_gn_gx/rows?limit=1&filter=symbol%3A000001.SZ', expect.any(Object))
+})

@@ -545,6 +545,10 @@ async def fetch_and_ingest(
         PullOutcome(rows_written, date_str, status=..., message=..., partial_errors=...)
     """
     # 同上: 落盘分区按北京日期, 否则 UTC 容器在北京时间 08:00 之前写的是前一天。
+    from app.services.ext_data import is_retired_concept
+
+    if is_retired_concept(config, data_dir):
+        raise ValueError("同花顺概念预设已停用，请使用中焯概念页面；旧快照仅作存档")
     day = target_date or cn_today()
     pull = getattr(config, "pull", None)
     if pull is not None and getattr(pull, "collector", None):

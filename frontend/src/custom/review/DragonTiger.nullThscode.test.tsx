@@ -8,6 +8,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { DragonTigerCard } from './Page'
+import { api } from '@/lib/api'
 import type { DragonTigerStockItem } from '@/lib/api'
 
 const _items: DragonTigerStockItem[] = [
@@ -95,4 +96,16 @@ it('点击 thscode=null 的行用 ticker 兜底回调, 不崩溃', async () => {
 
   expect(errors.some(e => String(e).includes('TypeError'))).toBe(false)
   expect(onOpenStock).toHaveBeenCalledWith('002731')
+})
+
+it('未核验龙虎榜明确不可用，不复用旧缓存或引导启用旧源', async () => {
+  client.setQueryData(['dragon-tiger', '2026-10-29'], _payload)
+  vi.mocked(api.dragonTiger).mockResolvedValueOnce({
+    state: 'source_unavailable', message: 'GXQuotes 龙虎榜能力未核验，当前不可用。',
+  })
+  await renderCard()
+  expect(host.textContent).toContain('GXQuotes 龙虎榜能力未核验')
+  expect(host.textContent).not.toContain('fuyao')
+  expect(host.textContent).not.toContain('前往配置')
+  expect(host.textContent).not.toContain('查看三榜明细')
 })

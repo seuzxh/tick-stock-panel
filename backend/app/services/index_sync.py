@@ -1,6 +1,6 @@
 """指数 / ETF 数据同步服务。
 
-标的清单跟随显式选择的日 K 源；无法核验完整性时明确失败。
+标的清单仅允许 GXQuotes；未选择该源或无法核验完整性时明确失败。
 沿用既有维表和仓库刷新，不使用行情排行补充名册。
 """
 from __future__ import annotations
@@ -17,7 +17,6 @@ from app.indicators.pipeline import compute_enriched
 from app.parquet import parquet_glob, scan_daily_parquet
 from app.services import kline_sync, preferences
 from app.tickflow.capabilities import Cap, CapabilitySet
-from app.tickflow.client import get_client
 from app.tickflow.rate_limits import chunked, min_batch, resolve_limit, sleep_between_batches
 from app.tickflow.repository import KlineRepository
 
@@ -35,25 +34,18 @@ class InstrumentCatalogUnavailableError(RuntimeError):
 def _fetch_instruments_by_type(instrument_type: str, provider_name: str) -> pl.DataFrame:
     from app.data_providers import custom as custom_sources
 
+    if provider_name != "gxquotes":
+        raise InstrumentCatalogUnavailableError(provider_name, instrument_type, "仅支持 GXQuotes，请切换日 K 来源")
     try:
-        if provider_name == "tickflow":
-            tf = get_client()
-            items = []
-            for exchange in ("SH", "SZ", "BJ"):
-                batch = tf.exchanges.get_instruments(exchange, instrument_type=instrument_type)
-                if not isinstance(batch, list):
-                    raise InstrumentCatalogUnavailableError(provider_name, instrument_type, "市场目录返回格式异常")
-                items.extend(batch)
-        else:
-            provider = custom_sources.get_provider(provider_name)
-            # 完整性必须由插件经核验后声明，排行和行情样本不能作为全量名册。
-            complete_types = getattr(provider, "complete_instrument_types", ())
-            if not isinstance(complete_types, (tuple, list, set, frozenset)) or instrument_type not in complete_types:
-                raise InstrumentCatalogUnavailableError(provider_name, instrument_type, "尚未核验完整名册")
-            fetch = getattr(provider, "get_instruments", None)
-            if not callable(fetch):
-                raise InstrumentCatalogUnavailableError(provider_name, instrument_type, "未实现标的清单接口")
-            items = fetch(instrument_type)
+        provider = custom_sources.get_provider(provider_name)
+        # 完整性必须由插件经核验后声明，排行和行情样本不能作为全量名册。
+        complete_types = getattr(provider, "complete_instrument_types", ())
+        if not isinstance(complete_types, (tuple, list, set, frozenset)) or instrument_type not in complete_types:
+            raise InstrumentCatalogUnavailableError(provider_name, instrument_type, "数据源不可用或尚未核验完整名册")
+        fetch = getattr(provider, "get_instruments", None)
+        if not callable(fetch):
+            raise InstrumentCatalogUnavailableError(provider_name, instrument_type, "未实现标的清单接口")
+        items = fetch(instrument_type)
     except InstrumentCatalogUnavailableError:
         raise
     except Exception as exc:
@@ -71,8 +63,8 @@ def _fetch_instruments_by_type(instrument_type: str, provider_name: str) -> pl.D
             not isinstance(symbol, str)
             or not re.fullmatch(r"[0-9]{6}\.(SH|SZ|BJ)", symbol)
             or not isinstance(name, str) or not name.strip()
-            or item.get("asset_type", instrument_type) != instrument_type
-            or item.get("type", instrument_type) != instrument_type
+            or item.get("asset_type") not in (None, instrument_type)
+            or item.get("type") not in (None, instrument_type)
         ):
             raise InstrumentCatalogUnavailableError(provider_name, instrument_type, "市场、代码、名称或资产类型异常")
         row = {"symbol": symbol, "name": name.strip(), "code": symbol[:6], "asset_type": instrument_type}

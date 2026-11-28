@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from app.api import indices
 from app.data_providers import custom
 from app.services import index_sync, preferences
+from app.tickflow import client as tickflow_client
 
 
 @pytest.fixture
@@ -25,7 +26,7 @@ def context(monkeypatch):
     )
     monkeypatch.setattr(custom, 'get_provider', Mock(return_value=provider))
     tickflow = Mock(side_effect=AssertionError('unexpected TickFlow request'))
-    monkeypatch.setattr(index_sync, 'get_client', tickflow)
+    monkeypatch.setattr(tickflow_client, 'get_client', tickflow)
     repo = Mock()
     return SimpleNamespace(provider=provider, repo=repo, tickflow=tickflow)
 
@@ -51,6 +52,8 @@ def test_selected_source_and_deduplication(context):
     [{'symbol': '000001.SH', 'name': ''}],
     [{'symbol': '000001.SH', 'name': 'a'}, {'symbol': '000001.SH', 'name': 'b'}],
     [{'symbol': '000001.SH', 'name': 'a', 'asset_type': 'stock'}],
+    [{'symbol': '510300.SH', 'name': 'a', 'type': ''}],
+    [{'symbol': '510300.SH', 'name': 'a', 'type': 'index'}],
 ])
 def test_invalid_response_keeps_old_table(context, result):
     context.provider.get_instruments.side_effect = None
@@ -156,30 +159,25 @@ def test_repository_repeat_and_failure_preserve_catalog(context, tmp_path):
     assert repo.get_etf_instruments().to_dicts() == etf_before
 
 
-def test_explicit_tickflow_uses_catalog_only(context, monkeypatch):
-    monkeypatch.setattr(preferences, 'configured_daily_data_provider', lambda: 'tickflow')
-    client = Mock()
-    client.exchanges.get_instruments.side_effect = [
-        [{'symbol': '000001.SH', 'name': '上证指数'}], [], [],
-    ]
-    context.tickflow.side_effect = None
-    context.tickflow.return_value = client
-    assert index_sync.sync_index_instruments(context.repo, pull_etf=False) == 1
-    assert client.exchanges.get_instruments.call_count == 3
-    client.quotes.get_by_universes.assert_not_called()
-
-
-def test_tickflow_partial_market_failure_keeps_old_table(context, monkeypatch):
-    monkeypatch.setattr(preferences, 'configured_daily_data_provider', lambda: 'tickflow')
-    client = Mock()
-    client.exchanges.get_instruments.side_effect = [
-        [{'symbol': '000001.SH', 'name': '上证指数'}], TimeoutError('private'),
-    ]
-    context.tickflow.side_effect = None
-    context.tickflow.return_value = client
-    with pytest.raises(index_sync.InstrumentCatalogUnavailableError):
-        index_sync.sync_index_instruments(context.repo, pull_etf=False)
+@pytest.mark.parametrize('provider_name', ['tickflow', 'fuyao', 'tdxquant', '', 'unknown'])
+@pytest.mark.parametrize('asset_type', ['index', 'etf'])
+def test_legacy_selection_is_rejected_before_any_request(context, monkeypatch, provider_name, asset_type):
+    monkeypatch.setattr(preferences, 'configured_daily_data_provider', lambda: provider_name)
+    with pytest.raises(index_sync.InstrumentCatalogUnavailableError, match='仅支持 GXQuotes'):
+        index_sync.sync_index_instruments(context.repo, asset_type == 'index', asset_type == 'etf')
+    custom.get_provider.assert_not_called()
+    context.tickflow.assert_not_called()
     context.repo.save_index_instruments.assert_not_called()
+    context.repo.save_etf_instruments.assert_not_called()
+
+
+@pytest.mark.parametrize('asset_type', ['index', 'etf'])
+def test_optional_null_type_uses_requested_asset_type(context, asset_type):
+    context.provider.get_instruments.side_effect = lambda kind: [
+        {'symbol': '000001.SH' if kind == 'index' else '510300.SH',
+         'name': kind, 'type': None, 'asset_type': None},
+    ]
+    assert index_sync.sync_index_instruments(context.repo, asset_type == 'index', asset_type == 'etf') == 1
 
 
 def test_single_etf_does_not_fetch_index(context):

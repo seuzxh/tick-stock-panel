@@ -742,7 +742,7 @@ def list_data_sources() -> dict:
 def get_capability_matrix() -> dict:
     """能力 x 源路由矩阵: 能力注册表 + 各源能力声明 + 当前路由偏好, 设置页一次拉全。
 
-    偏好值经 preferences getters 注入 (自带合法源校验, 非法值回退默认),
+    偏好值经 preferences getters 注入 (保留失效源, 能力矩阵标记不可用),
     TickFlow 当前档位由 tickflow policy 注入 (候选按档位过滤),
     组装逻辑在 data_providers.capabilities, 本层保持薄。
     """
@@ -856,25 +856,18 @@ def install_plugin(name: str) -> dict:
 
 @router.delete("/plugins/{name}/install", dependencies=_MANAGE)
 def uninstall_plugin(name: str) -> dict:
-    """卸载指定插件的依赖 (删除 node_modules / pip uninstall), 完成后重新扫描。
-
-    如果该插件当前正被使用, 自动回退到 tickflow。
-    """
+    """卸载未被能力路由引用的内置插件依赖。"""
     from app.data_providers import custom as custom_sources
+    from app.data_providers.custom import packages
     from app.services import preferences
-    if not custom_sources.is_builtin(name):
-        raise HTTPException(status_code=404, detail=f"插件 '{name}' 不存在")
-    ok, message = custom_sources.uninstall_plugin(name)
-    # 卸载后若该插件正被使用, 回退 tickflow
-    for getter, key, default in [
-        (preferences.get_daily_data_provider, "daily_data_provider", "tickflow"),
-        (preferences.get_minute_data_provider, "minute_data_provider", "tickflow"),
-        (preferences.get_realtime_data_provider, "realtime_data_provider", "tickflow"),
-        (preferences.get_financial_provider, "financial_data_provider", "tickflow"),
-    ]:
-        if getter() == name:
-            preferences.save({key: default})
-    custom_sources.load_all()
+    with packages.mutation(), preferences.mutation():
+        if not custom_sources.is_builtin(name):
+            raise HTTPException(status_code=404, detail=f"插件 '{name}' 不存在")
+        refs = packages.referenced_by(name.lower())
+        if refs:
+            raise HTTPException(409, f"请先切换这些能力的数据源：{'、'.join(refs)}")
+        ok, message = custom_sources.uninstall_plugin(name)
+        custom_sources.load_all()
     result = list_data_sources()
     result["uninstall_ok"] = ok
     result["uninstall_message"] = message
@@ -921,31 +914,20 @@ def save_data_source(req: CustomSourceIn) -> dict:
 
 @router.delete("/data-sources/{name}")
 def delete_data_source(name: str, request: Request) -> dict:
-    """删除一个自定义数据源 yaml, 保存后自动 reload。
-
-    若当前总开关选中的就是被删的源, 回退到 tickflow。
-    """
+    """删除未被能力路由引用的自定义数据源，保存后自动 reload。"""
     from app.data_providers import custom as custom_sources
+    from app.data_providers.custom import packages
     from app.services import preferences
-    try:
-        custom_sources.delete_config(name)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
-    custom_sources.load_all()
-    # 回退被删源的偏好
-    updates: dict = {}
-    if preferences.get_daily_data_provider() == name:
-        updates["daily_data_provider"] = "tickflow"
-    if preferences.get_realtime_data_provider() == name:
-        updates["realtime_data_provider"] = "tickflow"
-    if preferences.get_financial_provider() == name:
-        updates["financial_data_provider"] = "tickflow"
-    if preferences.get_adj_factor_provider() == name:
-        updates["adj_factor_provider"] = "tickflow"
-    if updates:
-        preferences.save(updates)
-    # 删除源可能触发偏好回退 tickflow, 同步刷新能力快照
-    request.app.state.capabilities = detect_capabilities()
+    with packages.mutation(), preferences.mutation():
+        refs = packages.referenced_by(name.lower())
+        if refs:
+            raise HTTPException(409, f"请先切换这些能力的数据源：{'、'.join(refs)}")
+        try:
+            custom_sources.delete_config(name)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        custom_sources.load_all()
+        request.app.state.capabilities = detect_capabilities()
     return list_data_sources()
 
 

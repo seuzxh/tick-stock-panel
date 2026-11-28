@@ -4,8 +4,8 @@
 候选只含当前可用源 (未就绪插件进 pending 并携带原因)、TickFlow 候选
 按当前订阅档位过滤、偏好指向 tickflow 但档位不足时的 tf_available
 标记、usable 跟随生效源 (各页能力门控的统一判定)、每能力独立路由
-(「跟随日K」特殊值已下线, 存量旧值由 preferences getter 自愈回退)、
-偏好指向未知源时的回退形态。全部用假插件/自定义源,
+(「跟随日K」特殊值已下线, 存量旧值由 preferences getter 保留并标记不可用)、
+偏好指向未知源时的展示形态。全部用假插件/自定义源,
 不依赖真实网络与本地 data/ 目录。
 """
 from __future__ import annotations
@@ -182,7 +182,7 @@ def test_adj_factor_routes_independently(monkeypatch):
     """除权独立路由 (跟随日K已下线): 显式切到声明除权的插件即生效, 与日K当前源无关。
 
     历史遗留值 same_as_daily 不再被矩阵特判 — 存量配置经 preferences getter
-    按非法源回退 tickflow (getter 层自愈), 矩阵只信任注入值。
+    原样保留，矩阵标记为不可用。
     """
     _fake_sources(
         monkeypatch,
@@ -224,7 +224,7 @@ def test_depth5_capability_semantics(monkeypatch):
 
 
 def test_unknown_current_display_falls_back_to_name(monkeypatch):
-    """偏好指向未注册源 (正常经 getters 校验不会发生): 展示回退为原始名, 不抛异常。"""
+    """偏好指向未注册源 (getter 原样保留): 展示回退为原始名, 不抛异常。"""
     _fake_sources(monkeypatch, [])
     caps = _by_id(
         build_capability_matrix(

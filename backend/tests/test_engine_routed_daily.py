@@ -271,7 +271,7 @@ def test_routed_factor_permission_and_source_change(feed):
         source_provider(feed.store, spec)
     assert denied.value.code == ErrorCode.UNSUPPORTED_CAPABILITY
     preferences.save({"adj_factor_provider": "missing_plugin"})
-    assert preferences.get_adj_factor_provider() == "tickflow"
+    assert preferences.get_adj_factor_provider() == "missing_plugin"
     with pytest.raises(TiveloError) as changed:
         source_provider(feed.store, spec)
     assert changed.value.code == ErrorCode.DATA_CONFLICT
@@ -564,7 +564,7 @@ def test_different_daily_and_factor_sources_reach_both_free_views_through_worker
 
 def test_missing_plugin_cannot_be_replaced_by_tickflow_in_a_frozen_capture(feed):
     preferences.save({"daily_data_provider": "temporarily_missing_plugin"})
-    assert preferences.get_daily_data_provider() == "tickflow"
+    assert preferences.get_daily_data_provider() == "temporarily_missing_plugin"
     for expected, code in (
         ("tickflow", ErrorCode.DATA_CONFLICT),
         ("temporarily_missing_plugin", ErrorCode.SOURCE_UNAVAILABLE),

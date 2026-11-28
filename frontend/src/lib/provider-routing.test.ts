@@ -39,24 +39,22 @@ describe('buildProviderRouting', () => {
     expect(routing.full_minute_data_provider).toBe(DEMO)
   })
 
-  it('未声明的能力回落默认源, 不残留上一个数据源', () => {
+  it('未声明的能力不提交, 保留已有路由', () => {
     const routing = buildProviderRouting(
       DEMO,
       ['realtime', 'depth5', 'daily', 'minute', 'full_minute'],
       CAPS,
     )
-    expect(routing.adj_factor_provider).toBe('tickflow')
-    expect(routing.financial_data_provider).toBe('tickflow')
+    expect(routing.adj_factor_provider).toBeUndefined()
+    expect(routing.financial_data_provider).toBeUndefined()
   })
 
-  it('每个可路由字段都被覆盖 (防止再漏能力)', () => {
+  it('无声明能力时不修改任何路由', () => {
     const routing = buildProviderRouting(DEMO, [], CAPS)
-    for (const field of ALL_FIELDS) {
-      expect(routing[field], `missing field ${field}`).toBeDefined()
-    }
+    expect(routing).toEqual({})
   })
 
-  it('切换源时旧源的能力全部被覆盖', () => {
+  it('只提交已声明的六项能力', () => {
     // 声明 6 项 (无 financial) 的源
     const routing = buildProviderRouting(
       DEMO,
@@ -64,8 +62,8 @@ describe('buildProviderRouting', () => {
       CAPS,
     )
     expect(routing.adj_factor_provider).toBe(DEMO)
-    expect(routing.financial_data_provider).toBe('tickflow')
-    expect(Object.keys(routing).sort()).toEqual([...ALL_FIELDS].sort())
+    expect(routing.financial_data_provider).toBeUndefined()
+    expect(Object.keys(routing).sort()).toEqual(ALL_FIELDS.filter(f => f !== 'financial_data_provider').sort())
   })
 
   it('能力矩阵未加载时 fail-closed 抛错', () => {
@@ -78,7 +76,7 @@ describe('buildProviderRouting', () => {
       { id: 'tickflow_only', field: null },
     ])
     expect(routing.daily_data_provider).toBe(DEMO)
-    expect(Object.keys(routing).sort()).toEqual([...ALL_FIELDS].sort())
+    expect(routing).toEqual({ daily_data_provider: DEMO })
   })
 
   it('默认路由覆盖全部字段且均为 tickflow', () => {

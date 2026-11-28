@@ -264,6 +264,10 @@ def _read_ext_dataframe(
     - timeseries + start_date/end_date (可只给一端): 范围内全部分区 concat,
       active_date 返回 "首..末"。date 与范围同时给出时 date 优先。
     """
+    from app.services.ext_data import is_retired_concept
+
+    if is_retired_concept(config, data_dir):
+        raise HTTPException(409, "同花顺概念预设已停用，请使用中焯概念页面；旧快照仅作存档")
     cfg_dir = data_dir / "ext_data" / config.id
 
     def collect(lf: pl.LazyFrame) -> pl.DataFrame:

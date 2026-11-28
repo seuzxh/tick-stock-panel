@@ -28,7 +28,7 @@ def _fake_repo(tmp_path):
 
 def _patch_ext(monkeypatch, rows: list[dict]) -> None:
     """替身 ext 配置读取: 免落盘, 聚焦缓存契约本身。"""
-    config = types.SimpleNamespace(id="ext_gn_ths")
+    config = types.SimpleNamespace(id="ext_gn_ths", pull=None)
     monkeypatch.setattr(rps_rotation.ExtConfigStore, "load_all", lambda self: [config])
     monkeypatch.setattr(
         rps_rotation, "_dimension_field",

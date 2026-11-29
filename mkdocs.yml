@@ -1,0 +1,46 @@
+site_name: Tick Stock Panel 文档
+site_description: 使用指南、行情架构、缓存设计与 gxquotes 接入调研
+site_url: https://seuzxh.github.io/tick-stock-panel/
+repo_url: https://github.com/seuzxh/tick-stock-panel
+edit_uri: edit/docs/market-data-architecture/docs/
+docs_dir: docs
+site_dir: site
+exclude_docs: |
+  /zhihu/
+hooks:
+  - scripts/docs/site_hooks.py
+theme:
+  name: material
+  language: zh
+  features:
+    - navigation.sections
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+  palette:
+    - scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: 切换深色模式
+    - scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: 切换浅色模式
+plugins:
+  - search:
+      lang: [zh, en]
+markdown_extensions:
+  - tables
+  - admonition
+  - toc:
+      permalink: true
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+  - pymdownx.highlight
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format

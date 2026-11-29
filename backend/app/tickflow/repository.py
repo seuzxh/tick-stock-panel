@@ -1247,6 +1247,9 @@ class KlineRepository:
             logger.info("ETF instruments 缓存已加载: %d 只", len(df_all))
 
     def _assert_daily_usable(self, asset_type="stock", *, symbols=None, end=None) -> None:
+        from app.services.base_market_policy import require_adjustment
+
+        require_adjustment(asset_type)
         from app.services.daily_health import assert_usable
 
         root = getattr(getattr(self, "store", None), "data_dir", None)
@@ -1312,6 +1315,9 @@ class KlineRepository:
 
     def get_prepared_daily(self, asset_type: str, symbols: list[str]) -> pl.DataFrame:
         """热路径仅读有界快照与版本标记，不扫描历史文件或访问上游。"""
+        from app.services.base_market_policy import require_adjustment
+
+        require_adjustment(asset_type)
         snapshot = self.get_enriched_generation_snapshot(asset_type)
         parts = []
         with self._prepared_daily_lock:

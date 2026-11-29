@@ -42,10 +42,10 @@ class _Provider:
 
 
 def _route_provider(monkeypatch, provider):
-    monkeypatch.setattr(kline_sync.preferences, "get_daily_data_provider", lambda: "fuyao")
+    monkeypatch.setattr(kline_sync.preferences, "get_daily_data_provider", lambda: "gxquotes")
     from app.data_providers import custom
     monkeypatch.setattr(
-        custom, "provider_has_dataset", lambda name, dataset: name == "fuyao" and dataset == "daily"
+        custom, "provider_has_dataset", lambda name, dataset: name == "gxquotes" and dataset == "daily"
     )
     monkeypatch.setattr(custom, "get_provider", lambda name: provider)
 
@@ -100,33 +100,12 @@ def test_sync_reports_zero_rows_in_caller_spelling(monkeypatch, tmp_path, caplog
     assert any("入库 0 行" in r.message for r in caplog.records)
 
 
-def test_sync_tickflow_path_normalizes_and_reports_zero(monkeypatch, tmp_path):
-    _write_instruments(tmp_path, ["600000.SH"])
-    repo = KlineRepository(DataStore(tmp_path))
-    captured: dict = {}
-
-    def _fake_sync_daily_batch(symbols, **kwargs):
-        captured["symbols"] = list(symbols)
-        return pl.DataFrame()  # 上游 200 空 payload → 全部 0 行
-
-    monkeypatch.setattr(kline_sync, "sync_daily_batch", _fake_sync_daily_batch)
-    monkeypatch.setattr(
-        kline_sync.preferences, "get_daily_data_provider", lambda: "tickflow"
-    )
-    capset = SimpleNamespace(has=lambda cap: True, limits=lambda cap: None)
-    zero: list[str] = []
-
-    written = kline_sync.sync_and_persist_daily_batch(
-        ["600000", "000001.SH"], repo, capset,
-        start_date=datetime(2026, 9, 1), end_date=datetime(2026, 9, 10),
-        zero_row_out=zero,
-    )
-
-    assert written == 0
-    # 发往上游前已完成规范化: 600000 → 600000.SH
-    assert captured["symbols"] == ["600000.SH", "000001.SH"]
-    # 回报用调用方原始写法
-    assert zero == ["600000", "000001.SH"]
+def test_sync_tickflow_path_is_rejected(monkeypatch, tmp_path):
+    import pytest
+    from app.data_providers.base import ProviderRequestError
+    monkeypatch.setattr(kline_sync.preferences, "get_daily_data_provider", lambda: "tickflow")
+    with pytest.raises(ProviderRequestError):
+        kline_sync.sync_and_persist_daily_batch(["600000"], None, None)
 
 
 def test_api_sync_batch_returns_zero_row_symbols(monkeypatch, tmp_path):
@@ -134,12 +113,7 @@ def test_api_sync_batch_returns_zero_row_symbols(monkeypatch, tmp_path):
 
     _write_instruments(tmp_path, ["600000.SH"])
     repo = KlineRepository(DataStore(tmp_path))
-    monkeypatch.setattr(
-        kline_sync, "sync_daily_batch", lambda symbols, **kwargs: pl.DataFrame()
-    )
-    monkeypatch.setattr(
-        kline_sync.preferences, "get_daily_data_provider", lambda: "tickflow"
-    )
+    _route_provider(monkeypatch, _Provider([]))
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
         repo=repo, capabilities=SimpleNamespace(has=lambda cap: True, limits=lambda cap: None),
     )))

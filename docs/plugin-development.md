@@ -439,3 +439,11 @@ Fuyao 股票批量历史日K固定请求 `interval=1d&adjust=none`，并核对�
 
 注册后, 插件和用户 YAML 自定义源走**完全相同的路由路径**(services 层的
 `provider_has_dataset` / `get_provider` 调用), 无需额外集成代码。
+
+## GXQuotes 基础行情接入
+
+本项目基础行情同步仅允许 GXQuotes，显式旧源选择也会报错。
+外部包示例见 `examples/gxquotes-data-source`。
+该包只声明 daily；全量标的目录、ETF 日 K 和除权事件因子不可用。
+缺因子时，复权计算和旧 enriched 缓存读取均明确失败。
+完整单位、安装、错误及测试契约见 [基础行情接入](gxquotes-base-market-data.md)。

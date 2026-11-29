@@ -202,6 +202,7 @@ def test_pipeline_records_catalog_failure(context, tmp_path, monkeypatch):
     monkeypatch.setattr(custom, 'provider_has_dataset', lambda name, dataset: dataset == 'daily')
     monkeypatch.setattr(daily_pipeline.instrument_sync, 'sync_instruments', lambda *_: 0)
     monkeypatch.setattr(daily_pipeline, '_resolve_universe', lambda *_: [])
+    monkeypatch.setattr(daily_pipeline, 'run_pipeline', lambda **kwargs: 0)
     monkeypatch.setattr(daily_pipeline, '_invalidate', lambda *_: None)
     monkeypatch.setattr(daily_pipeline, '_refresh_views', lambda *_: None)
     monkeypatch.setattr(daily_pipeline, '_refresh_single_view', lambda *_: None)

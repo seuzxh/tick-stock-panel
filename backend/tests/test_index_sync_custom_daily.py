@@ -3,7 +3,7 @@
 修复前 sync_and_persist_index_daily / sync_and_persist_etf_daily 经
 kline_sync.sync_daily_batch 硬编码走 TickFlow, 无视日K数据源偏好;
 修复后与个股 sync_and_persist_daily_batch 同一路由语义:
-声明了 daily 数据集的自定义源接管 (asset_type=index/etf), 空手而归回退 TickFlow。
+声明了 daily 数据集的自定义源接管 (asset_type=index/etf), 空响应不回退 TickFlow。
 """
 from types import SimpleNamespace
 
@@ -83,8 +83,8 @@ class _FakeRepo:
 
 @pytest.fixture
 def harness(tmp_path, monkeypatch):
-    """路由到 fake_src 并隔离 TickFlow 路径副作用; 返回可配置的测试上下文。"""
-    monkeypatch.setattr(preferences, "get_daily_data_provider", lambda: "fake_src")
+    """路由到 gxquotes 并隔离 TickFlow 路径副作用; 返回可配置的测试上下文。"""
+    monkeypatch.setattr(preferences, "get_daily_data_provider", lambda: "gxquotes")
     # TickFlow 路径副作用隔离: 限速/批量计算与网络调用全部替身化
     tickflow_calls: list[list[str]] = []
 
@@ -93,7 +93,7 @@ def harness(tmp_path, monkeypatch):
         return pl.DataFrame()
 
     monkeypatch.setattr(kline_sync, "sync_daily_batch", _fake_sync_daily_batch)
-    monkeypatch.setattr(index_sync, "compute_enriched", lambda df, factors=None, instruments=None: df)
+    monkeypatch.setattr(index_sync, "compute_enriched", lambda df, factors=None, instruments=None, **kwargs: df)
     monkeypatch.setattr(index_sync, "resolve_limit", lambda capset, cap, **kw: SimpleNamespace(batch=100, rpm=600))
     monkeypatch.setattr(index_sync, "min_batch", lambda size, limit: 50)
     monkeypatch.setattr(index_sync, "sleep_between_batches", lambda i, rpm: None)
@@ -103,7 +103,7 @@ def harness(tmp_path, monkeypatch):
 def _route(harness, provider):
     from app.data_providers import custom as custom_sources
 
-    harness.monkeypatch.setattr(custom_sources, "provider_has_dataset", lambda name, ds: name == "fake_src" and ds == "daily")
+    harness.monkeypatch.setattr(custom_sources, "provider_has_dataset", lambda name, ds: name == "gxquotes" and ds == "daily")
     harness.monkeypatch.setattr(custom_sources, "get_provider", lambda name: provider)
 
 
@@ -151,8 +151,8 @@ def test_custom_index_daily_via_get_daily_only_provider(harness):
     assert harness.tickflow_calls == []
 
 
-def test_custom_provider_stock_only_falls_back_to_tickflow(harness):
-    """源对 asset_type=index 空手而归 (fuyao/tdxquant/amber 均如此) → 回退 TickFlow。"""
+def test_custom_provider_stock_only_does_not_fall_back(harness):
+    """源对 asset_type=index 空响应时不回退 TickFlow。"""
     provider = _FakeProvider(frames=[])
     _route(harness, provider)
     repo = _FakeRepo(harness.tmp_path)
@@ -161,34 +161,29 @@ def test_custom_provider_stock_only_falls_back_to_tickflow(harness):
 
     assert rows == 0
     assert repo.index_rows == []
-    assert len(harness.tickflow_calls) >= 1  # 回退到 TickFlow 路径
-    assert repo.refreshed == 1
+    assert harness.tickflow_calls == []
+    assert repo.refreshed == 0
 
 
-def test_provider_without_daily_dataset_falls_back(harness):
+def test_provider_without_daily_dataset_is_unavailable(harness):
     from app.data_providers import custom as custom_sources
 
     harness.monkeypatch.setattr(custom_sources, "provider_has_dataset", lambda name, ds: False)
     repo = _FakeRepo(harness.tmp_path)
 
-    rows = index_sync.sync_and_persist_index_daily(repo, _Caps(ok=True))
+    with pytest.raises(kline_sync.DailySourceUnavailableError):
+        index_sync.sync_and_persist_index_daily(repo, _Caps(ok=True))
+    assert harness.tickflow_calls == []
 
-    assert rows == 0
-    assert len(harness.tickflow_calls) >= 1
 
-
-def test_tickflow_provider_keeps_original_path(harness):
+def test_tickflow_provider_is_rejected(harness):
+    from app.data_providers.base import ProviderRequestError
     harness.monkeypatch.setattr(preferences, "get_daily_data_provider", lambda: "tickflow")
-    repo = _FakeRepo(harness.tmp_path)
-
-    rows = index_sync.sync_and_persist_index_daily(repo, _Caps(ok=True))
-
-    assert rows == 0
-    assert len(harness.tickflow_calls) >= 1
-    assert repo.index_rows == []
+    with pytest.raises(ProviderRequestError):
+        index_sync.sync_and_persist_index_daily(_FakeRepo(harness.tmp_path), _Caps(ok=True))
+    assert harness.tickflow_calls == []
 
 
-# ---------------------------------------------------------------- ETF 日K
 def test_custom_provider_takes_over_etf_daily(harness):
     provider = _FakeProvider(frames=[_etf_df()])
     _route(harness, provider)
@@ -203,7 +198,7 @@ def test_custom_provider_takes_over_etf_daily(harness):
     assert harness.tickflow_calls == []
 
 
-def test_custom_etf_stock_only_falls_back_to_tickflow(harness):
+def test_custom_etf_stock_only_does_not_fall_back(harness):
     provider = _FakeProvider(frames=[])
     _route(harness, provider)
     repo = _FakeRepo(harness.tmp_path)
@@ -211,4 +206,4 @@ def test_custom_etf_stock_only_falls_back_to_tickflow(harness):
     rows = index_sync.sync_and_persist_etf_daily(repo, _Caps(ok=True))
 
     assert rows == 0
-    assert len(harness.tickflow_calls) >= 1
+    assert harness.tickflow_calls == []

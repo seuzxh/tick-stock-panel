@@ -1127,7 +1127,5 @@ def rows_to_parquet(
 
 
 def is_retired_concept(config: ExtConfig, data_dir: Path) -> bool:
-    """GXQuotes 概念配置存在时，旧同花顺预设只保留存档。"""
-    return config.id == "ext_gn_ths" and (
-        data_dir / "ext_data" / "ext_gn_gx" / "config.json"
-    ).is_file()
+    """旧同花顺预设永久停用，删除 GXQuotes 配置不能重新开放旧源。"""
+    return config.id == "ext_gn_ths"

@@ -135,27 +135,127 @@ def test_package_installs_registers_collector_and_restarts(tmp_path):
         assert not ExtConfigStore(tmp_path).get('ext_gn_ths').pull.enabled
 
 
-def test_legacy_data_and_pull_are_blocked_without_deleting(tmp_path):
+@pytest.mark.parametrize('gx_state', ['present', 'deleted', 'never_created'])
+@pytest.mark.parametrize('entry', ['snapshot', 'overview', 'sector', 'pull'])
+def test_legacy_data_and_pull_are_blocked_without_deleting(tmp_path, monkeypatch, gx_state, entry):
     import asyncio
+    from types import SimpleNamespace
+
+    import polars as pl
+    from fastapi import HTTPException
+
+    from app.api.ext_data import _read_ext_dataframe
+    from app.services import ext_pull
+    from app.services.ext_data import ExtConfigStore
+    from app.services.ext_presets import _concept_preset
+    from app.services.ext_pull import fetch_and_ingest
+    from app.services.market_overview_builder import _read_ext_rows
+    from app.services.sector_monitor import SectorMonitorService
+
+    if gx_state != 'never_created':
+        extension.ensure_gx_concept_config(tmp_path)
+    if gx_state == 'deleted':
+        assert ExtConfigStore(tmp_path).delete(service.EXT_CONFIG_ID)
+    # Persist an enabled factory preset, as restored old configurations can be.
+    preset = _concept_preset()
+    preset.pull.enabled = True
+    ExtConfigStore(tmp_path).upsert(preset)
+    cfg = ExtConfigStore(tmp_path).get('ext_gn_ths')
+    marker = tmp_path / 'ext_data/ext_gn_ths/part.parquet'
+    pl.DataFrame({'symbol': ['000001.SZ'], '概念': ['旧概念']}).write_parquet(marker)
+    before = marker.read_bytes()
+
+    async def no_request(*args, **kwargs):
+        pytest.fail('retired concept attempted a source request')
+
+    monkeypatch.setattr(ext_pull, '_request_json', no_request)
+    if entry == 'overview':
+        assert _read_ext_rows(tmp_path, cfg, '概念') == []
+    elif entry == 'sector':
+        repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+        assert SectorMonitorService(repo)._read_ext_dataframe(cfg).is_empty()
+    elif entry == 'snapshot':
+        with pytest.raises(HTTPException) as e:
+            _read_ext_dataframe(cfg, tmp_path)
+        assert e.value.status_code == 409
+        assert '停用' in e.value.detail
+    else:
+        with pytest.raises(ValueError, match='停用'):
+            asyncio.run(fetch_and_ingest(cfg, tmp_path))
+    assert marker.read_bytes() == before
+    assert ExtConfigStore(tmp_path).get('ext_gn_ths').pull.enabled
+
+
+def test_legacy_guard_survives_process_restart(tmp_path):
+    import subprocess
+    import textwrap
+
+    import polars as pl
+
+    from app.services.ext_data import ExtConfigStore
+    from app.services.ext_presets import _concept_preset
+
+    extension.ensure_gx_concept_config(tmp_path)
+    ExtConfigStore(tmp_path).upsert(_concept_preset())
+    marker = tmp_path / 'ext_data/ext_gn_ths/part.parquet'
+    pl.DataFrame({'symbol': ['000001.SZ'], '概念': ['旧概念']}).write_parquet(marker)
+    before = marker.read_bytes()
+    assert ExtConfigStore(tmp_path).delete(service.EXT_CONFIG_ID)
+    code = textwrap.dedent('''
+        import asyncio
+        import sys
+        from pathlib import Path
+        from types import SimpleNamespace
+        from fastapi import HTTPException
+        from app.api.ext_data import _read_ext_dataframe
+        from app.services.ext_data import ExtConfigStore, is_retired_concept
+        from app.services.ext_pull import fetch_and_ingest
+        from app.services.market_overview_builder import _read_ext_rows
+        from app.services.sector_monitor import SectorMonitorService
+        root = Path(sys.argv[1])
+        assert ExtConfigStore(root).get('ext_gn_gx') is None
+        cfg = ExtConfigStore(root).get('ext_gn_ths')
+        assert is_retired_concept(cfg, root)
+        assert _read_ext_rows(root, cfg, '概念') == []
+        repo = SimpleNamespace(store=SimpleNamespace(data_dir=root))
+        assert SectorMonitorService(repo)._read_ext_dataframe(cfg).is_empty()
+        try:
+            _read_ext_dataframe(cfg, root)
+        except HTTPException as exc:
+            assert exc.status_code == 409
+            assert '停用' in exc.detail
+        else:
+            raise AssertionError('retired snapshot was readable after restart')
+        try:
+            asyncio.run(fetch_and_ingest(cfg, root))
+        except ValueError as exc:
+            assert '停用' in str(exc)
+        else:
+            raise AssertionError('retired pull was accepted after restart')
+    ''')
+    result = subprocess.run(
+        [sys.executable, '-c', code, str(tmp_path)],
+        capture_output=True, text=True, timeout=30, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert marker.read_bytes() == before
+
+
+@pytest.mark.parametrize('config_id', ['ext_gn_gx', 'ext_custom_concept'])
+def test_other_concept_snapshots_remain_readable(tmp_path, config_id):
+    import polars as pl
 
     from app.api.ext_data import _read_ext_dataframe
     from app.services.ext_data import ExtConfigStore, is_retired_concept
-    from app.services.ext_pull import fetch_and_ingest
-    from app.services.market_overview_builder import _read_ext_rows
-    from fastapi import HTTPException
-    extension.ensure_gx_concept_config(tmp_path)
-    extension.disable_ths_concept_preset(tmp_path)
-    cfg = ExtConfigStore(tmp_path).get('ext_gn_ths')
-    assert is_retired_concept(cfg, tmp_path)
-    marker = tmp_path / 'ext_data/ext_gn_ths/part.parquet'
-    marker.write_bytes(b'old snapshot')
-    assert _read_ext_rows(tmp_path, cfg, '概念') == []
-    with pytest.raises(HTTPException) as e:
-        _read_ext_dataframe(cfg, tmp_path)
-    assert e.value.status_code == 409
-    with pytest.raises(ValueError, match='停用'):
-        asyncio.run(fetch_and_ingest(cfg, tmp_path))
-    assert marker.read_bytes() == b'old snapshot'
+
+    cfg = extension.build_default_gx_concept_config()
+    cfg.id = config_id
+    ExtConfigStore(tmp_path).upsert(cfg)
+    expected = pl.DataFrame({'symbol': ['000001.SZ'], '概念': ['中焯概念']})
+    expected.write_parquet(tmp_path / 'ext_data' / config_id / 'part.parquet')
+    assert not is_retired_concept(cfg, tmp_path)
+    frame, _ = _read_ext_dataframe(cfg, tmp_path)
+    assert frame.to_dicts() == expected.to_dicts()
 
 
 def test_snapshot_replaces_removed_member_and_preserves_on_failure(tmp_path):

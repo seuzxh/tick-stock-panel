@@ -485,7 +485,8 @@ def _get_financials(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         raise ValueError("数据目录未就绪。")
     df = get_financial_df(ctx.data_dir, table)
     if df is None or df.is_empty():
-        return {"symbol": symbol, "table": table, "rows": [], "note": "本地暂无财务数据, 可在数据页同步。"}
+        from app.data_providers.financial import financial_unavailable_reason
+        return {"symbol": symbol, "table": table, "rows": [], "note": financial_unavailable_reason() or "本地暂无财务数据。"}
     sub = df.filter(pl.col("symbol") == symbol)
     if sub.is_empty():
         return {"symbol": symbol, "table": table, "rows": [], "note": "本地财务数据中没有该标的。"}
@@ -1117,7 +1118,8 @@ def _check_data_coverage(args: dict[str, Any], ctx: ToolContext) -> dict[str, An
             "latest_period": _clean_value(df[period].max()) if period else None,
         }
     if not any_financial:
-        issues.append("本地没有任何财务数据, 财务问答需先同步财务表。")
+        from app.data_providers.financial import financial_unavailable_reason
+        issues.append(financial_unavailable_reason() or "本地没有任何财务数据。")
 
     result: dict[str, Any] = {
         "today": today.isoformat(),
@@ -1283,6 +1285,10 @@ def _get_sync_status(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     if fs is not None:
         out["financial_syncing"] = bool(getattr(fs, "is_syncing", False))
         out["financial_last_sync"] = _clean_obj(getattr(fs, "last_sync", None) or {})
+    from app.data_providers.financial import financial_unavailable_reason
+    if reason := financial_unavailable_reason():
+        out["financial_last_sync"] = {}
+        out["financial_unavailable_reason"] = reason
     if not active_id and not out.get("financial_syncing"):
         out["note"] = "当前没有正在运行的数据任务。"
     return out
@@ -1350,11 +1356,12 @@ async def _sync_data(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     target = None if table == "all" else table
     detail = await asyncio.to_thread(fs.trigger, target)
     return {
-        "started": True,
+        "started": bool(detail.get("started")),
         "kind": kind,
         "table": table,
         "detail": _clean_obj(detail),
-        "note": "财务表同步已在后台执行(全量需数分钟), 可用 get_sync_status 查看进度。",
+        "note": ("财务表同步已在后台执行(全量需数分钟), 可用 get_sync_status 查看进度。"
+                 if detail.get("started") else str(detail.get("reason") or "财务同步未启动")),
     }
 
 
@@ -1590,7 +1597,7 @@ def _local_tool_schemas() -> list[dict[str, Any]]:
             "check_data_coverage",
             "检查本地数据完整性: 日线/指标(enriched)/分钟K的覆盖区间与新旧、财务表覆盖、"
             "正在运行的同步任务, 返回问题清单 issues(为空即数据完整)。"
-            "发现『数据停留在旧交易日』『指标落后日线』『无财务数据』等缺口时, 建议用户补全。",
+            "行情缺口可建议补全；财务不可用时说明返回原因，不建议同步、升级或切换旧源。",
             {"symbol": {"type": "string", "description": "可选: 顺带检查单只标的的日线/财务覆盖"}},
             [],
         ),

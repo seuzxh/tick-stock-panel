@@ -209,7 +209,11 @@ def test_nested_dependency_plan_tracks_child_formula_edits():
 @pytest.mark.parametrize("compact", [False, True])
 @pytest.mark.parametrize("available", [False, True])
 @pytest.mark.parametrize("has_raw_close", [False, True])
-def test_custom_financial_dependency_keeps_announcement_gate(tmp_path, compact, available, has_raw_close):
+def test_custom_financial_dependency_keeps_announcement_gate(tmp_path, compact, available, has_raw_close, monkeypatch):
+    from app.data_providers import financial
+
+    # 仅验证公告日算法；生产来源门控另有独立覆盖。
+    monkeypatch.setattr(financial, "financial_unavailable_reason", lambda: None)
     from app.backtest.fundamentals import FUNDAMENTAL_FACTORS
 
     raw = _panel(5)

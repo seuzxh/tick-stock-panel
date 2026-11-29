@@ -250,11 +250,7 @@ def _probe_real(tiers: dict) -> tuple[CapabilitySet, list[str], set[Cap]]:
              lambda: tf.depth.batch([_PROBE_SYMBOL]),
              defaults(Cap.DEPTH5_BATCH))
 
-    # financial — SDK 提供 income / balance_sheet / cash_flow / metrics / shares
-    # 用 metrics 探测(单据最小)
-    try_call(Cap.FINANCIAL,
-             lambda: tf.financials.metrics([_PROBE_SYMBOL], latest=True, as_dataframe=False),
-             defaults(Cap.FINANCIAL))
+    # 财务旧源已停用；不向 TickFlow 发起财务能力探测。
 
     # adj_factor — 实际在 klines.ex_factors
     try_call(Cap.ADJ_FACTOR,
@@ -263,7 +259,7 @@ def _probe_real(tiers: dict) -> tuple[CapabilitySet, list[str], set[Cap]]:
 
     # websocket 不在探测期试连接(成本太高且阻塞),按档位默认推断
     # 若 expert 的其他 cap 都通,则推断 websocket 也可用
-    if (Cap.FINANCIAL in available and Cap.INTRADAY_BATCH in available):
+    if Cap.INTRADAY_BATCH in available:
         available[Cap.WEBSOCKET] = CapabilityLimits(
             subscribe=defaults(Cap.WEBSOCKET).get("subscribe", 100),
         )
@@ -316,13 +312,14 @@ _DATASET_CAP_MAP: tuple[tuple[str, Cap], ...] = (
     ("adj_factor", Cap.ADJ_FACTOR),
     ("minute", Cap.KLINE_MINUTE_BATCH),
     ("depth5", Cap.DEPTH5_BATCH),
-    ("financial", Cap.FINANCIAL),
     ("full_minute", Cap.INTRADAY_UNIVERSE),
 )
 
 
 def _augment_custom_sources(capset: CapabilitySet) -> None:
     """根据用户配置的数据源, 补充对应能力 (不覆盖 TickFlow 已有的)。"""
+    # 包括旧缓存及 Expert 探测结果，均不能授予未核验的财务能力。
+    capset.revoke(Cap.FINANCIAL)
     try:
         from app.services import preferences
         from app.data_providers import custom as custom_sources

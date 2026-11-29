@@ -94,12 +94,12 @@ def test_depth5_custom_source_grants_depth_batch(monkeypatch):
     assert capset.has(Cap.DEPTH5_BATCH)
 
 
-def test_financial_custom_source_grants_financial(monkeypatch):
+def test_financial_custom_source_cannot_grant_financial(monkeypatch):
     _set_providers(monkeypatch, financial="mock_src")
     _set_datasets(monkeypatch, {"financial"})
     capset = CapabilitySet()
     _augment_custom_sources(capset)
-    assert capset.has(Cap.FINANCIAL)
+    assert not capset.has(Cap.FINANCIAL)
 
 
 def test_provider_active_but_dataset_not_declared_no_grant(monkeypatch):

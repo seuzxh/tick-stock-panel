@@ -46,6 +46,8 @@ def _get_symbols(data_dir: Path) -> list[str]:
 
 def _financial_is_custom() -> bool:
     """当前财务数据源是否走 custom (用于绕过 TickFlow Expert 套餐门槛)。"""
+    if financial_unavailable_reason():
+        return False
     from app.services import preferences
     provider = preferences.get_financial_provider()
     if provider == "tickflow":

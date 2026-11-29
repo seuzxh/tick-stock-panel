@@ -934,6 +934,9 @@ def delete_data_source(name: str, request: Request) -> dict:
 @router.post("/data-sources/test")
 def test_data_source(req: CustomSourceTestIn) -> dict:
     """试拉自定义数据源，不写盘。"""
+    if req.dataset == "financial":
+        from app.data_providers.financial import financial_unavailable_reason
+        raise HTTPException(503, financial_unavailable_reason(req.provider))
     from app.data_providers import custom as custom_sources
 
     temporary = req.config is not None

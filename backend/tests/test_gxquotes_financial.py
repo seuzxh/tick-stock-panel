@@ -65,6 +65,8 @@ def test_status_and_reads_hide_legacy_data(isolated, tmp_path):
     status = client.get("/api/financials/status").json()
     assert status["available"] is False
     assert status["tables"] == {}
+    assert "不可用" in status["reason"]
+    assert "历史换手率为空" in status["historical_turnover_reason"]
     for endpoint in ["metrics", "income", "balance-sheet", "cash-flow", "shares"]:
         assert client.get(f"/api/financials/{endpoint}").status_code == 503
     provider.assert_not_called()
@@ -158,41 +160,22 @@ async def test_running_schedule_rechecks_source(isolated, monkeypatch, caplog):
 
 
 @pytest.mark.parametrize("result", ["normal", "empty", "error"])
-def test_supported_source_sync_outcomes(isolated, monkeypatch, tmp_path, result):
-    client, scheduler, provider_factory, tickflow = isolated
-    monkeypatch.setattr(preferences, "load", lambda: {"financial_data_provider": "verified-test"})
-    inst = tmp_path / "instruments" / "instruments.parquet"
-    inst.parent.mkdir()
-    pl.DataFrame({"symbol": ["600000.SH"]}).write_parquet(inst)
-    frame = pl.DataFrame({"symbol": ["600000.SH"], "period_end": ["2024-12-31"],
-                          "announce_date": ["2025-04-01"], "roe": [10.0],
-                          "bps": [5.0], "revenue_yoy": [8.0],
-                          "debt_to_asset_ratio": [0.5], "gross_margin": [0.3],
-                          "net_income_yoy": [0.1], "net_margin": [0.2]})
-    provider = provider_factory.return_value
-    provider.get_financials.return_value = frame
-    assert scheduler.run_now("metrics") == {"metrics": 1}
-    assert client.get("/api/financials/metrics").json()["data"] == frame.to_dicts()
-    assert load_fundamental_snapshot(tmp_path) is not None
-    path = tmp_path / "financials" / "metrics" / "part.parquet"
-    before = path.read_bytes(), path.stat().st_mtime_ns
-    timestamps = scheduler.last_sync
+def test_legacy_source_never_requested(isolated, monkeypatch, tmp_path, result):
+    client, scheduler, factory, tickflow = isolated
+    monkeypatch.setattr(preferences, "load", lambda: {"financial_data_provider": "fuyao"})
+    provider = factory.return_value
+    provider.get_financials.return_value = pl.DataFrame({"symbol": ["600000.SH"]}) if result == "normal" else pl.DataFrame()
     if result == "error":
         provider.get_financials.side_effect = ValueError("private payload")
-        with pytest.raises(RuntimeError, match="所选数据源请求异常"):
-            scheduler.run_now("metrics")
-    else:
-        provider.get_financials.return_value = frame if result == "normal" else pl.DataFrame()
-        assert scheduler.run_now("metrics") == {"metrics": 1 if result == "normal" else 0}
-    if result != "normal":
-        assert (path.read_bytes(), path.stat().st_mtime_ns) == before
-        assert scheduler.last_sync == timestamps
-    assert not scheduler.is_syncing
-    assert pl.read_parquet(path).height == 1
+    for _ in range(2):
+        assert client.post("/api/financials/sync/all").status_code == 503
+    assert scheduler.last_sync == {}
+    assert not (tmp_path / "financials").exists()
+    factory.assert_not_called()
     tickflow.assert_not_called()
 
 
-def test_switch_to_gxquotes_during_fetch_prevents_write(isolated, monkeypatch, tmp_path):
+def test_legacy_history_sync_rejected_before_fetch(isolated, monkeypatch, tmp_path):
     _, scheduler, provider_factory, tickflow = isolated
     selected = {"financial_data_provider": "verified-test"}
     monkeypatch.setattr(preferences, "load", lambda: selected)

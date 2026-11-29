@@ -131,10 +131,9 @@ def _declared_sources() -> list[dict]:
             "status": "ok",
             "kind": "custom",
         })
-    # QUANT-120 尚未证明 GXQuotes 财务五表，不能因插件自报而开放。
+    # 财务仅允许 GXQuotes；五表证据未齐，任何来源均不得声明可用。
     for row in rows:
-        if row["name"] == "gxquotes":
-            row["datasets"].discard("financial")
+        row["datasets"].discard("financial")
     return rows
 
 
@@ -167,7 +166,7 @@ def build_capability_matrix(current: dict[str, str], tickflow_tier: str = "none"
     for cap in CAPABILITY_REGISTRY:
         # field=None → 不可路由能力 (仅 TickFlow 提供, 无路由偏好), 生效源恒为默认
         effective = current.get(cap["field"], cap["default"]) if cap["field"] else cap["default"]
-        tf_available = tier_rank >= _TIER_RANK[cap["tf_tier"]]
+        tf_available = cap["id"] != "financial" and tier_rank >= _TIER_RANK[cap["tf_tier"]]
         candidates: list[dict] = []
         pending: list[dict] = []
         if tf_available:
@@ -251,7 +250,7 @@ def resolve_capability_sources(tickflow_tier: str = "none") -> list[dict]:
         if not field:
             continue
         effective = current.get(field, cap["default"])
-        tf_available = tier_rank >= _TIER_RANK[cap["tf_tier"]]
+        tf_available = cap["id"] != "financial" and tier_rank >= _TIER_RANK[cap["tf_tier"]]
         provider_names = {"tickflow"} if tf_available else set()
         provider_names |= {
             s["name"] for s in sources

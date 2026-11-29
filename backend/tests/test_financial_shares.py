@@ -14,8 +14,13 @@ from app.tickflow.capabilities import CapabilitySet
 
 @pytest.fixture(autouse=True)
 def financial_source(monkeypatch):
+    from app.data_providers import financial
     from app.services import preferences
 
+    # 仅验证历史合并算法，线上来源门控由 test_financial_review 覆盖。
+    monkeypatch.setattr(financial_sync, "require_financial_source", lambda *args: None)
+    monkeypatch.setattr(financial_sync, "financial_unavailable_reason", lambda: None)
+    monkeypatch.setattr(financial, "financial_unavailable_reason", lambda: None)
     monkeypatch.setattr(preferences, "get_financial_provider", lambda: "tickflow")
 
 

@@ -178,7 +178,7 @@ function CapabilityCard({ cap, pendingKey, onSelect }: {
         {unmet ? (
           <span
             className="inline-flex items-center gap-1 text-[11px] font-medium text-warning truncate"
-            title={`「${cap.label}」当前路由的源无法提供该能力 — 可切换下方可用源, 或在数据源区接入其他源`}
+            title={cap.id === 'financial' ? 'GXQuotes 财务报表尚未核验，旧财务来源已停用' : `「${cap.label}」当前路由的源无法提供该能力 — 可切换下方可用源, 或在数据源区接入其他源`}
           >
             <AlertTriangle className="h-3 w-3 shrink-0" />
             {cap.effective_display || '未选择来源'} · 能力不可用
@@ -1225,13 +1225,13 @@ function TickFlowDetail({ active, matrix }: { active: boolean; matrix?: Capabili
                       <span className="text-xs text-foreground">{cap.label}</span>
                       <span className="ml-1.5 text-[10px] text-muted/60">{cap.desc}</span>
                     </div>
-                    <TierReqChip tier={cap.tf_tier} currentLabel={tier} />
+                    {cap.id !== 'financial' && <TierReqChip tier={cap.tf_tier} currentLabel={tier} />}
                     {cap.tf_available ? (
                       <span className="w-[52px] text-right text-[10px] text-bear inline-flex items-center justify-end gap-0.5 shrink-0">
                         <Check className="h-2.5 w-2.5" />可用
                       </span>
                     ) : (
-                      <span className="w-[52px] text-right text-[10px] text-warning/80 shrink-0">未解锁</span>
+                      <span className="w-[52px] text-right text-[10px] text-warning/80 shrink-0">{cap.id === 'financial' ? '已停用' : '未解锁'}</span>
                     )}
                   </div>
                 )

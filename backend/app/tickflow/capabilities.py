@@ -63,6 +63,10 @@ class CapabilitySet:
         if cap not in self._caps:
             self._caps[cap] = limits or CapabilityLimits()
 
+    def revoke(self, cap: Cap) -> None:
+        """撤销当前路由不可用的能力。"""
+        self._caps.pop(cap, None)
+
     def to_dict(self) -> dict[str, dict]:
         return {
             str(cap): {

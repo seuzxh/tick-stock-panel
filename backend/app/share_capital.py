@@ -1,6 +1,6 @@
 """历史股本解析。
 
-财务股本按公告日可用，历史缺失时回退 instruments 最新流通股本。
+财务能力不可用时，历史股本留空，不用当前股本回填。
 """
 from __future__ import annotations
 
@@ -36,10 +36,20 @@ def apply_historical_float_shares(
 ) -> pl.DataFrame:
     """为行情行解析有效流通股本。
 
-    当日保留 rows.float_shares；历史日期使用公告日不晚于交易日的最新股本，
-    找不到历史记录时继续使用 rows.float_shares。
+    财务能力不可用时仅保留当日 rows.float_shares，历史日期留空。
+    经核验来源才进入原有公告日解析算法。
     """
     required = {"symbol", "date", "float_shares"}
+    from app.data_providers.financial import financial_unavailable_reason
+
+    if required <= set(rows.columns) and financial_unavailable_reason():
+        # 未核验股本不能用当前快照回填历史换手率；当日行情仍可使用当日股本。
+        return rows.with_columns(
+            pl.when(pl.col("date").cast(pl.Date, strict=False) == pl.lit(today))
+            .then(pl.col("float_shares"))
+            .otherwise(None)
+            .alias("float_shares")
+        )
     if (
         rows.is_empty()
         or not required <= set(rows.columns)

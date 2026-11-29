@@ -11,8 +11,20 @@ from __future__ import annotations
 from datetime import date
 
 import polars as pl
+import pytest
 
 from app.custom.assistant import tools as assistant_tools
+
+
+@pytest.fixture(autouse=True)
+def isolated_sorting(monkeypatch):
+    # 排序契约使用内存替身，不证明真实财务源已开放。
+    from app.services import financial_sync
+    monkeypatch.setattr(financial_sync, "get_financial_df", lambda data_dir, table:
+                        pl.read_parquet(data_dir / "financials" / table / "part.parquet")
+                        if (data_dir / "financials" / table / "part.parquet").exists()
+                        else pl.DataFrame())
+
 
 _PERIODS = [
     date(2024, 9, 30), date(2024, 12, 31), date(2025, 3, 31),

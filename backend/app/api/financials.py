@@ -44,7 +44,11 @@ def financial_status(request: Request):
     """返回各财务表的同步状态。无需 FINANCIAL 权限（前端根据 available 决定是否展示）。"""
     capset = request.app.state.capabilities
     if not _financial_allowed(capset):
-        return {"available": False, "tables": {}}
+        return {
+            "available": False, "tables": {},
+            "reason": financial_unavailable_reason(),
+            "historical_turnover_reason": "历史股本不可用：新计算的历史换手率为空，不使用当前股本回填",
+        }
 
     data_dir = request.app.state.repo.store.data_dir
     tables = {}

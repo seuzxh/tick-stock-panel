@@ -1,0 +1,17 @@
+name: gxquotes_minute
+version: 1.0.0
+plugin_api_version: 1
+display_name: GXQuotes 单股分钟 K
+runtime: none
+entry: provider:Provider
+check: provider:availability
+requires_app: '>=0.4.3'
+requires_python: '>=3.11'
+platforms: [any]
+requires: ['httpx>=0.27', 'polars>=1.44,<1.45']
+datasets: [minute]
+description: 沪深个股一分钟原价 K 线。个股快照、指数快照及全市场分钟暂不可用。
+usage_notes:
+  - 在后端环境配置 GXQUOTES_BASE_URL；地址不写入插件包。
+  - 仅选择分钟能力；历史覆盖不足会明确报错，不切换其他来源。
+  - 盘中时延和跨日深度未获实测保证；空结果不代表停市。

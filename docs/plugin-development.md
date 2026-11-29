@@ -4,6 +4,10 @@
 
 Provider 在接口边界完成单位、标的和复权口径转换。新增来源沿用现有路由及服务接口。
 
+GXQuotes 单股分钟外部插件见 [接入与验证](gxquotes-realtime-minute-data.md)。
+该包仅声明 `minute`，支持沪深个股 `1m` 原价数据；
+快照及全市场分钟暂不声明，历史覆盖不足明确报错。
+
 > 无代码接入(纯 HTTP YAML 配置)请看 [custom-data-source.md](./custom-data-source.md),
 > 两种方式遵循同一套内部数据契约。
 
@@ -208,11 +212,32 @@ class MyProvider:
     def get_instruments(self, asset_type="stock") -> list[dict]:
         """(可选)标的维表: 返回 tickflow Instrument 形状的行, 供 instrument_sync 复用 flatten"""
 
+    # 仅在完整名册经过核验后声明对应资产类型；默认不声明。
+    complete_instrument_types: tuple[str, ...] = ()
+
     def test_dataset(self, dataset: str, symbols=None) -> dict:
         """(强烈建议)设置页"试拉"按钮。
         返回 {provider, dataset, rows, columns, preview, error?}; 未支持的数据集
         返回 error 字段说明会回退 TickFlow。"""
 ```
+
+指数与 ETF 清单仅允许 GXQuotes。
+显式选择其他日 K 源时，同步报不可用，不请求旧源。
+`get_instruments("index"/"etf")` 返回完整、当前的名册快照。
+只有 `complete_instrument_types` 包含对应资产类型才允许请求和写入。
+声明前应核验市场覆盖、分页完整性、代码唯一性和更新语义。
+不能用排行榜、核心四指数或单只 ETF 行情样本代替完整名册。
+GXQuotes 在 QUANT-120 中尚未核验完整名册，当前不得声明这两类。
+
+行必须包含非空 `name` 和六位代码加 `.SH/.SZ/.BJ` 的 `symbol`。
+`type` 或 `asset_type` 缺省或为 `None` 时采用请求类型；
+非空值必须与请求类型相同，空字符串仍拒绝。
+相同记录去重；重复代码名称冲突、空目录、异常返回均拒绝更新。
+宿主沿用 `instruments_index`、`instruments_etf` 维表。
+失败保留旧维表，不将旧数据标为本轮已更新，不回退其他源。
+HTTP 同步入口返回 503，`detail` 含 `INSTRUMENT_CATALOG_UNAVAILABLE`。
+后台同步沿用阶段错误与任务失败状态。
+未实现此可选声明的旧插件仍能运行其他能力，但指数、ETF 清单同步不可用。
 
 `get_depth_batch` 返回结构如下。价格和数量数组均按一档到五档排列;数量单位为“手”,
 `timestamp` 为毫秒 Unix 时间戳。服务层按 capability 的 `batch` / `rpm` 统一分片限速,

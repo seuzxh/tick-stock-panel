@@ -482,6 +482,16 @@ test('capture preview identifies the source and does not advertise a strategy ru
   expect(checked?.textContent).not.toContain('单次回测')
 })
 
+test('unsupported external daily source is visible and cannot be submitted', async () => {
+  const message = '外部 Python 数据源包暂不可用于引擎日 K；当前研究输入不可用，不会切换来源或读取本地行情缓存'
+  vi.mocked(api.previewEngineJob).mockRejectedValue(new ApiError(message, 409))
+  await render(form(vi.fn(), captureRequest))
+  await click('检查输入与预算')
+  expect(host.querySelector('[role=alert]')?.textContent).toContain(message)
+  expect(host.textContent).not.toContain('提交研究任务')
+  expect(api.submitEngineJob).not.toHaveBeenCalled()
+})
+
 test('legacy repository plans display the declared local source and retain the price basis', async () => {
   const source = captureRequest.nodes[0].capture!.datasets[0]
   if (source.kind !== 'tsp_daily') throw new Error('expected daily fixture')

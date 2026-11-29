@@ -58,6 +58,9 @@ def test_matrix_without_third_party_sources(monkeypatch):
     assert matrix["tickflow_tier"] == "expert"
     assert len(matrix["capabilities"]) == 7
     for cap in matrix["capabilities"]:
+        if cap["id"] == "depth5":
+            assert not cap["usable"] and cap["candidates"] == []
+            continue
         names = [c["name"] for c in cap["candidates"]]
         assert names == ["tickflow"]
         assert cap["candidates"][0]["kind"] == "builtin"
@@ -203,24 +206,19 @@ def test_adj_factor_routes_independently(monkeypatch):
 
 
 def test_depth5_capability_semantics(monkeypatch):
-    """五档可独立路由到声明 depth5 的插件, 不受 TickFlow 档位限制。"""
+    """五档未经核验，插件声明与 TickFlow 档位均不能解锁。"""
     _fake_sources(
         monkeypatch,
         [{"name": "depth_src", "display_name": "Depth", "datasets": ["depth5"],
           "available": True, "status": "ok"}],
     )
-    # pro 档: TickFlow 进候选, 默认路由 tickflow → usable
-    cap = _by_id(build_capability_matrix(dict(DEFAULT_CURRENT), tickflow_tier="pro"))["depth5"]
-    assert cap["tf_available"] is True
-    assert [c["name"] for c in cap["candidates"]] == ["tickflow", "depth_src"]
-    assert cap["usable"] is True
-    # starter 档: TickFlow 不可供, 但显式路由到插件后仍可用
-    current = dict(DEFAULT_CURRENT, depth5_data_provider="depth_src")
-    cap = _by_id(build_capability_matrix(current, tickflow_tier="starter"))["depth5"]
-    assert cap["tf_available"] is False
-    assert [c["name"] for c in cap["candidates"]] == ["depth_src"]
-    assert cap["effective"] == "depth_src"
-    assert cap["usable"] is True
+    for tier in ("pro", "expert", "starter"):
+        current = dict(DEFAULT_CURRENT, depth5_data_provider="depth_src")
+        cap = _by_id(build_capability_matrix(current, tickflow_tier=tier))["depth5"]
+        assert cap["tf_available"] is False
+        assert cap["candidates"] == []
+        assert cap["effective"] == "gxquotes"
+        assert cap["usable"] is False
 
 
 def test_unknown_current_display_falls_back_to_name(monkeypatch):

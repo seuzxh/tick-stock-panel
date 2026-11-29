@@ -613,7 +613,7 @@ function MonitorMenu({ stock, direction, sealMode, monitorRule, anchorRect, hasD
           {!hasDepth && (
             <div className="flex items-start gap-1.5 rounded border border-amber-400/30 bg-amber-400/5 px-2 py-1.5 text-[10px] leading-relaxed text-amber-400/90">
               <AlertCircle className="h-3 w-3 shrink-0 mt-px" />
-              <span>当前 Key 权限无法获取五档行情,后续会适配免费数据源</span>
+              <span>GXQuotes 五档盘口尚未核验，封单判定暂不可用</span>
             </div>
           )}
         </div>

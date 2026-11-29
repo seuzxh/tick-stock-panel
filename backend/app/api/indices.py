@@ -132,7 +132,10 @@ def get_index_minute(
 def sync_index_instruments(request: Request):
     """同步 CN_Index 指数标的列表。"""
     repo = request.app.state.repo
-    count = index_sync.sync_index_instruments(repo)
+    try:
+        count = index_sync.sync_index_instruments(repo)
+    except index_sync.InstrumentCatalogUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     return {"status": "ok", "count": count}
 
 
@@ -148,6 +151,9 @@ def sync_index_daily(
         raise HTTPException(status_code=403, detail="需要 Pro+ 权限 (batch K-line)")
     end = datetime.now()
     start = end - timedelta(days=days)
-    count = index_sync.sync_index_instruments(repo)
+    try:
+        count = index_sync.sync_index_instruments(repo)
+    except index_sync.InstrumentCatalogUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     rows = index_sync.sync_and_persist_index_daily(repo, capset, start_date=start, end_date=end)
     return {"status": "ok", "index_count": count, "rows_written": rows}

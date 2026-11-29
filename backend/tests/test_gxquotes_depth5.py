@@ -107,3 +107,97 @@ def test_api_reports_result_and_invalidates_overview(service, monkeypatch, ok):
     assert response.status_code == 200
     assert response.json() == result
     invalidate.assert_called_once()
+
+
+def test_empty_limit_list_is_success_and_preserves_history(service, monkeypatch):
+    old = date(2026, 11, 26)
+    today = date(2026, 11, 27)
+    service._seal_locked({'A': {'ask_volumes': [0], 'bid_volumes': [2.35]}}, ['A'], [], old, True)
+    service._repo.get_enriched_latest = lambda: (pl.DataFrame({'symbol': ['A'], 'signal_limit_up': [False]}), today)
+    fetch = MagicMock(side_effect=AssertionError('no targets'))
+    monkeypatch.setattr(service, '_call_depth_batch', fetch)
+    assert service.run_once() == {'ok': True, 'count': 0, 'msg': '已修正 0 只'}
+    assert service.get_sealed_map(old, False)['A']['vol'] == 2.35
+    fetch.assert_not_called()
+
+
+def test_fractional_lots_survive_restart(service, monkeypatch):
+    d = date(2026, 11, 27)
+    service._seal_locked({'A': {'ask_volumes': [0.25], 'bid_volumes': [2.35]}}, ['A'], [], d, True)
+    restarted = DepthService()
+    restarted.set_repo(service._repo)
+    monkeypatch.setattr(restarted, '_has_capability', lambda: True)
+    restarted._restore_from_parquet(d)
+    assert restarted.get_sealed_map(d, False)['A']['vol'] == 2.35
+    assert restarted.get_sealed_map(d, True)['A']['vol'] == 0.25
+
+
+@pytest.mark.parametrize('source', ['tickflow', 'fuyao', 'gxquotes', 'missing', ''])
+def test_depth_disabled_even_if_old_source_or_plugin_claims_support(monkeypatch, source):
+    from app.data_providers import capabilities as caps
+    monkeypatch.setattr(preferences, 'load', lambda: {'depth5_data_provider': source})
+    monkeypatch.setattr(caps, '_declared_sources', lambda: [{'name': source, 'display': source, 'datasets': {'depth5'}, 'available': True, 'kind': 'plugin', 'status': 'ok'}])
+    matrix = caps.build_capability_matrix({'depth5_data_provider': source}, 'expert')
+    row = next(c for c in matrix['capabilities'] if c['id'] == 'depth5')
+    assert row['effective'] == 'gxquotes'
+    assert row['usable'] is False
+    assert row['candidates'] == []
+    assert caps.capability_gate('depth5', 'expert')[0] is False
+    lookup = MagicMock(side_effect=AssertionError('no legacy calls'))
+    monkeypatch.setattr('app.data_providers.registry.get_provider', lookup)
+    monkeypatch.setattr('app.data_providers.custom.get_provider', lookup)
+    assert DepthService()._call_depth_batch(['A']) == {}
+    lookup.assert_not_called()
+
+
+def test_empty_enriched_preserves_history(service, monkeypatch):
+    d = date(2026, 11, 26)
+    service._seal_locked({'A': {'ask_volumes': [0], 'bid_volumes': [2.35]}}, ['A'], [], d, True)
+    service._repo.get_enriched_latest = lambda: (pl.DataFrame(), date(2026, 11, 27))
+    fetch = MagicMock()
+    monkeypatch.setattr(service, '_call_depth_batch', fetch)
+    assert service.run_once()['ok'] is False
+    assert service._fetch_unavailable is False
+    assert service.get_sealed_map(d, False)['A']['vol'] == 2.35
+    fetch.assert_not_called()
+
+
+@pytest.mark.parametrize('path,body', [
+    ('limit-ladder-monitor', {'enabled': True}),
+    ('depth-polling-interval', {'interval': 30}),
+    ('depth-finalize-time', {'hour': 15, 'minute': 10}),
+])
+def test_depth_settings_reject_before_write(monkeypatch, path, body):
+    from app.api.settings import router
+    app = FastAPI()
+    app.include_router(router)
+    save = MagicMock()
+    monkeypatch.setattr(preferences, 'save', save)
+    response = TestClient(app).put('/api/settings/preferences/' + path, json=body)
+    assert response.status_code == 503
+    assert 'GXQuotes' in response.json()['detail']
+    save.assert_not_called()
+
+
+def test_monitor_can_be_disabled(monkeypatch):
+    from app.api.settings import router
+    app = FastAPI()
+    app.include_router(router)
+    save = MagicMock()
+    monkeypatch.setattr(preferences, 'save', save)
+    response = TestClient(app).put('/api/settings/preferences/limit-ladder-monitor', json={'enabled': False})
+    assert response.status_code == 200
+    save.assert_called_once_with({'limit_ladder_monitor_enabled': False})
+
+
+def test_legacy_integer_parquet_remains_readable(service, monkeypatch):
+    d = date(2026, 11, 27)
+    service._seal_locked({'A': {'ask_volumes': [0], 'bid_volumes': [2]}}, ['A'], [], d, True)
+    path = service._repo.store.data_dir / 'depth5' / f'date={d}' / 'part.parquet'
+    legacy = pl.read_parquet(path).with_columns(pl.col('ask1_vol', 'bid1_vol').cast(pl.Int64))
+    legacy.write_parquet(path)
+    restarted = DepthService()
+    restarted.set_repo(service._repo)
+    monkeypatch.setattr(restarted, '_has_capability', lambda: True)
+    restarted._restore_from_parquet(d)
+    assert restarted.get_sealed_map(d, False)['A']['vol'] == 2

@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
-import { usePreferences, useCapabilities } from '@/lib/useSharedQueries'
+import { usePreferences, useCapabilities, useCapabilityMatrix } from '@/lib/useSharedQueries'
 import { MissingCapChip } from '@/lib/capability-labels'
 
 /**
@@ -17,8 +17,9 @@ export function DepthConfigContent({ disabled }: { disabled?: boolean }) {
   const qc = useQueryClient()
   const prefs = usePreferences()
   const caps = useCapabilities()
+  const matrix = useCapabilityMatrix()
 
-  const hasDepth = !!caps.data?.capabilities?.['depth5.batch']
+  const hasDepth = !!matrix.data?.capabilities.find(c => c.id === 'depth5')?.usable
   // 能力判定(非档位): 具备实时推送能力的数据源允许更快的盘口轮询
   const fastPolling = !!caps.data?.capabilities?.['websocket']
   const range = fastPolling ? { lo: 3, hi: 120 } : { lo: 10, hi: 120 }
@@ -52,7 +53,7 @@ export function DepthConfigContent({ disabled }: { disabled?: boolean }) {
       <div className="space-y-2">
         <p className="text-xs text-muted leading-relaxed">
           真假涨停判定依赖五档盘口实时快照,该数据当前不可用。
-          配置提供五档盘口的数据源后,连板梯队将自动区分真封板(显示封单量)与假涨停(归入炸板)。
+          GXQuotes 五档盘中、停牌及多市场覆盖尚未核验，暂不提供封单判定。
         </p>
         <MissingCapChip capKey="depth5.batch" />
       </div>

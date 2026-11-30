@@ -104,12 +104,20 @@ def _verify(client, release, day):
     samples = _sample(release, day)
     capabilities = _json(client.get("/api/settings/capability-matrix"))["capabilities"]
     assert {c["id"] for c in capabilities} == samples.keys()
-    assert all(c["usable"] and c["effective"] == NAME for c in capabilities)
+    for cap in capabilities:
+        if cap["id"] == "depth5":
+            assert not cap["usable"] and cap["effective"] == "gxquotes"
+        else:
+            assert cap["usable"] and cap["effective"] == NAME
     routes = resolve_capability_sources()
     assert {row["id"]: row["source"] for row in routes if row["usable"]} == dict.fromkeys(
-        samples, NAME
+        [dataset for dataset in samples if dataset != "depth5"], NAME
     )
     for dataset, expected in samples.items():
+        if dataset == "depth5":
+            response = client.post("/api/settings/data-sources/test", json={"provider": NAME, "dataset": dataset})
+            assert response.status_code == 503
+            continue
         preview = _json(
             client.post(
                 "/api/settings/data-sources/test",
@@ -218,5 +226,6 @@ def test_all_declared_routes_survive_cold_upgrades_and_rollback(tmp_path, monkey
             source.shutdown()
             worker.join()
     # Four checks against release 1, two against release 2, for every dataset.
-    # Each check makes one settings probe and one request through the provider method.
-    assert calls == {(v, ds): n for v, n in (("1", 8), ("2", 4)) for ds in _sample(1, day)}
+    # Depth settings probes are rejected; low-level provider compatibility is still tested.
+    assert calls == {(v, ds): n // 2 if ds == "depth5" else n
+                     for v, n in (("1", 8), ("2", 4)) for ds in _sample(1, day)}

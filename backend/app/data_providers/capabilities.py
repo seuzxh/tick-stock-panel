@@ -25,6 +25,8 @@ from __future__ import annotations
 
 from app.data_providers import custom as custom_sources
 
+DEPTH5_UNAVAILABLE_REASON = "GXQuotes 五档盘口不可用：盘中、停牌及多市场尚未核验"
+
 CAPABILITY_REGISTRY: list[dict] = [
     {
         "id": "daily",
@@ -135,6 +137,8 @@ def _declared_sources() -> list[dict]:
 
 
 def _display_of(sources: list[dict], name: str) -> str:
+    if name == "gxquotes":
+        return "GXQuotes"
     if name == "tickflow":
         return "TickFlow"
     for s in sources:
@@ -148,7 +152,7 @@ def build_capability_matrix(current: dict[str, str], tickflow_tier: str = "none"
 
     current 为 {偏好字段: 当前值}, 由 API 层经 preferences getters 注入;
     getters 保留非法值 (未注册源), 由 usable 标记不可用。effective
-    即当前值本身 (每个能力独立路由, 无跟随/派生特殊值)。
+    通常为当前值本身；五档固定为未核验的 GXQuotes，不允许旧源。
 
     tickflow_tier 为 TickFlow 当前档位基础名 (none/free/starter/pro/expert),
     由 API 层从 tickflow policy 注入。当前档位不提供的能力里 TickFlow
@@ -180,6 +184,10 @@ def build_capability_matrix(current: dict[str, str], tickflow_tier: str = "none"
                 "note": None if s["available"] else (s["status"] or "不可用"),
             }
             (candidates if s["available"] else pending).append(entry)
+        if cap["id"] == "depth5":
+            effective, tf_available, candidates = "gxquotes", False, []
+            pending = [{"name": "gxquotes", "display": "GXQuotes", "kind": "plugin",
+                        "available": False, "status": "unverified", "note": DEPTH5_UNAVAILABLE_REASON}]
         usable = any(c["name"] == effective for c in candidates)
         capabilities.append({
             "id": cap["id"],
@@ -253,6 +261,8 @@ def resolve_capability_sources(tickflow_tier: str = "none") -> list[dict]:
             s["name"] for s in sources
             if cap["id"] in s["datasets"] and s["available"]
         }
+        if cap["id"] == "depth5":
+            effective, tf_available, provider_names = "gxquotes", False, set()
         rows.append({
             "id": cap["id"],
             "label": cap["label"],
@@ -274,6 +284,8 @@ def capability_gate(cap_id: str, tickflow_tier: str | None = None) -> tuple[bool
     可用性以生效源为准 (与设置页 usable 同口径): 路由到已声明的插件即可用,
     路由到 TickFlow 但档位不够则不可用。
     """
+    if cap_id == "depth5":
+        return False, DEPTH5_UNAVAILABLE_REASON
     if tickflow_tier is None:
         from app.tickflow import policy
         tickflow_tier = policy.base_tier_name()

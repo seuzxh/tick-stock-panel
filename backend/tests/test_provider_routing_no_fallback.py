@@ -41,7 +41,7 @@ def test_invalid_selection_survives_reads_and_restart(client, value):
     assert set(_current_routing().values()) == {expected}
     assert preferences.load() == dict.fromkeys(FIELDS, value)
     caps = client.get('/api/settings/capability-matrix').json()['capabilities']
-    assert all(c['effective'] == expected and not c['usable'] for c in caps)
+    assert all(c['effective'] == ('gxquotes' if c['id'] == 'depth5' else expected) and not c['usable'] for c in caps)
 
 
 def test_unset_and_explicit_tickflow_keep_legacy_default(client):

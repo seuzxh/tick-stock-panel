@@ -15,7 +15,7 @@ import { PageHeader } from '@/components/PageHeader'
 import { EmptyState } from '@/components/EmptyState'
 import { ErrorState } from '@/components/ErrorState'
 import { useTheme } from '@/lib/theme'
-import { useCapabilities, usePreferences } from '@/lib/useSharedQueries'
+import { useCapabilityMatrix, usePreferences } from '@/lib/useSharedQueries'
 import { SealedBadge } from '@/components/SealedBadge'
 import { useDialogBackdrop } from '@/lib/useDialogBackdrop'
 import type { ExtColumnDisplayConfig } from '@/lib/watchlist-columns'
@@ -212,8 +212,8 @@ const STATUS_STYLE: Record<string, { bg: string; bar: string; nameCls: string; c
  *  (否则休市日/节假日会把最新交易日误判为历史)。
  */
 function useSealedDegrade(asOf: string, latestDate: string | undefined, sealedReady: boolean | undefined, sealedCounts?: { real: number; fake: number; pending: number }) {
-  const { data: caps } = useCapabilities()
-  const hasDepth = !!caps?.capabilities?.['depth5.batch']
+  const matrix = useCapabilityMatrix()
+  const hasDepth = !!matrix.data?.capabilities.find(c => c.id === 'depth5')?.usable
   // 历史判定: 用户主动选了早于最新交易日的日期
   const isHistorical = !!asOf && !!latestDate && asOf < latestDate
   // 降级: 无能力 / 历史日期 / 最新日但 sealed 未就绪
@@ -613,7 +613,7 @@ function MonitorMenu({ stock, direction, sealMode, monitorRule, anchorRect, hasD
           {!hasDepth && (
             <div className="flex items-start gap-1.5 rounded border border-amber-400/30 bg-amber-400/5 px-2 py-1.5 text-[10px] leading-relaxed text-amber-400/90">
               <AlertCircle className="h-3 w-3 shrink-0 mt-px" />
-              <span>当前 Key 权限无法获取五档行情,后续会适配免费数据源</span>
+              <span>GXQuotes 五档盘口尚未核验，封单判定暂不可用</span>
             </div>
           )}
         </div>

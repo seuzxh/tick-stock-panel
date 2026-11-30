@@ -12,6 +12,7 @@ import {
   usePreferences,
   useQuoteStatus,
   useQuoteInterval,
+  useCapabilityMatrix,
   useCapabilities,
 } from '@/lib/useSharedQueries'
 import { useUpdateQuoteInterval, useToggleRealtimeQuotes } from '@/lib/useSharedMutations'
@@ -48,6 +49,7 @@ export function SettingsMonitoringPanel({ highlight }: { highlight?: string } = 
   const qc = useQueryClient()
   const { data: prefs } = usePreferences()
   const { data: caps } = useCapabilities()
+  const matrix = useCapabilityMatrix()
   const { data: quoteStatus } = useQuoteStatus()
   const { data: intervalData } = useQuoteInterval()
   const updateInterval = useUpdateQuoteInterval()
@@ -69,7 +71,7 @@ export function SettingsMonitoringPanel({ highlight }: { highlight?: string } = 
   })
   const refreshPages = prefs?.sse_refresh_pages ?? {}
   const limitLadderMonitor = prefs?.limit_ladder_monitor_enabled ?? false
-  const hasDepth = !!caps?.capabilities?.['depth5.batch']
+  const hasDepth = !!matrix.data?.capabilities.find(c => c.id === 'depth5')?.usable
   // 全量分钟 = intraday.universe 能力 (TickFlow Expert 专有): 标的池单请求拉全市场当日分钟,
   // 修复轮的 intraday.batch 与其同档, 见后端 minute_refresh 服务
   const hasFullMinuteCap = !!caps?.capabilities?.['intraday.universe']

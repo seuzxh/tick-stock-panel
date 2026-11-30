@@ -8,7 +8,7 @@
 
 数据流:
   盘中轮询线程(交易时段, 独立 sleep, 不绑行情轮询):
-    读 enriched 内存缓存(线程安全) → 涨跌停名单 → tf.depth.batch
+    读 enriched 内存缓存(线程安全) → 涨跌停名单 → 五档能力门控（GXQuotes 待核验）
     → 算 sealed → 更新内存缓存(不落盘) → sealed_ready=True
   盘后定版 job(可配置时间, 默认15:02):
     最后拉一次 → 落盘 depth5 parquet(定版)
@@ -25,20 +25,13 @@ import math
 import os
 import threading
 import time
-from datetime import date, time as dt_time
-
-from app.market_time import cn_now, cn_today
-from pathlib import Path
+from datetime import date
+from datetime import time as dt_time
 
 import polars as pl
 
-from app.tickflow.capabilities import Cap
-from app.tickflow.rate_limits import (
-    apply_safety_rpm,
-    chunked,
-    resolve_limit,
-    sleep_between_batches,
-)
+from app.market_time import cn_now, cn_today
+from app.tickflow.rate_limits import apply_safety_rpm
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +68,7 @@ class DepthService:
         # SealedEntry = {sealed_up, sealed_down, ask1_vol, bid1_vol, status, fetched_ts}
         self._sealed_cache: dict[str, dict] = {}
         self._sealed_ready = False
+        self._fetch_unavailable = False
         self._sealed_date: date | None = None     # sealed 数据对应的交易日(可能是昨天,如休市)
         self._sealed_fetched_ts: float = 0.0   # 上次拉取的 perf_counter
         self._sealed_fetched_at: float = 0.0   # 上次拉取的 wall-clock 时间戳
@@ -101,7 +95,7 @@ class DepthService:
     def boot_check(self) -> None:
         """启动补跑: 当天 depth5 文件不存在则 finalize 一次; 已存在则恢复内存缓存。"""
         if not self._has_capability():
-            logger.info("depth sealed: %s 不可用, 跳过启动补跑", self._capability_label())
+            logger.info("depth sealed: %s, 跳过启动补跑", self._capability_label())
             return
         today = cn_today()
         if self._persisted_for_date(today):
@@ -190,9 +184,10 @@ class DepthService:
         返回 {"ok": bool, "count": int, "msg": str}
         """
         if not self._has_capability():
-            return {"ok": False, "count": 0, "msg": f"{self._capability_label()} 不可用"}
+            return {"ok": False, "count": 0, "msg": self._capability_label()}
         try:
-            self._fetch_and_seal(persist=True)  # 落盘, 刷新页面不丢
+            if not self._fetch_and_seal(persist=True):
+                return {"ok": False, "count": 0, "msg": "五档盘口不可用：本轮无有效数据"}
             with self._lock:
                 count = len(self._sealed_cache)
             return {"ok": True, "count": count, "msg": f"已修正 {count} 只"}
@@ -204,7 +199,7 @@ class DepthService:
     # 核心拉取
     # ================================================================
 
-    def _fetch_and_seal(self, persist: bool = False) -> None:
+    def _fetch_and_seal(self, persist: bool = False) -> bool:
         """拉一次 depth.batch, 算 sealed, 更新内存缓存(可选落盘)。
 
         persist=True: 盘后定版, 写 depth5 parquet
@@ -214,12 +209,27 @@ class DepthService:
         run_once/轮询/finalize 互相阻塞); 锁内只做 sealed 计算与缓存替换/落盘,
         parquet 写串行化语义不变。
         """
-        prepared = self._fetch_depth_snapshot()
+        if not self._has_capability():
+            self._mark_unavailable()
+            return False
+        try:
+            prepared = self._fetch_depth_snapshot()
+        except Exception:
+            self._mark_unavailable()
+            raise
         if prepared is None:
-            return
+            return False
         depth_data, syms_up, syms_down, enriched_date = prepared
         with self._fetch_lock:
             self._seal_locked(depth_data, syms_up, syms_down, enriched_date, persist)
+        return True
+
+    def _mark_unavailable(self) -> None:
+        # 旧文件保留，但失败后不能再被展示成当前可用盘口。
+        with self._lock:
+            self._sealed_ready = False
+            self._fetch_unavailable = True
+        self._notify_depth_updated(0)
 
     def _fetch_depth_snapshot(self):
         """锁外阶段: 读 enriched 涨跌停名单 + 批量拉取 depth (网络调用不进锁)。"""
@@ -228,7 +238,7 @@ class DepthService:
 
         # 只读 enriched 内存缓存(线程安全, 避免和 quote_service 写盘竞态)
         enriched, enriched_date = self._repo.get_enriched_latest()
-        if enriched.is_empty():
+        if enriched.is_empty() or not {"signal_limit_up", "signal_limit_down"}.intersection(enriched.columns):
             return None
 
         # 筛涨跌停名单(用 fill_null 防止列缺失)
@@ -245,14 +255,15 @@ class DepthService:
 
         all_syms = list(dict.fromkeys(syms_up + syms_down))  # 去重保序
         if not all_syms:
-            logger.debug("depth sealed: 当日无涨跌停股, 跳过")
-            return None
+            logger.debug("depth sealed: 当日无涨跌停股, 返回空快照")
+            return {}, [], [], enriched_date
 
         # 拉 depth(涨跌停一次拉, 按 capset batch 切片)
         depth_data = self._call_depth_batch(all_syms)
         if not depth_data:
-            logger.warning("depth sealed: depth.batch 返回空")
-            return None
+            raise RuntimeError("五档盘口返回空，当前封单不可用")
+        if not isinstance(depth_data, dict) or any(not isinstance(row, dict) for row in depth_data.values()):
+            raise ValueError("五档盘口返回格式无效")
         return depth_data, syms_up, syms_down, enriched_date
 
     def _seal_locked(self, depth_data, syms_up, syms_down, enriched_date, persist) -> None:
@@ -286,6 +297,7 @@ class DepthService:
         with self._lock:
             self._sealed_cache = new_cache
             self._sealed_ready = True
+            self._fetch_unavailable = False
             self._sealed_date = enriched_date  # 记录数据对应的交易日(可能是昨天,如休市)
             self._sealed_fetched_ts = now_perf
             self._sealed_fetched_at = now_wall
@@ -301,58 +313,9 @@ class DepthService:
             self._persist(enriched_date)
 
     def _call_depth_batch(self, symbols: list[str]) -> dict:
-        """按独立五档路由取数; 所有 provider 共用分片限速且失败不跨源回退。"""
-        from app.services import preferences
-
-        provider_name = preferences.get_depth5_data_provider()
-        if provider_name == "tickflow":
-            from app.data_providers.registry import get_provider
-
-            provider = get_provider("tickflow")
-        else:
-            from app.data_providers import custom as custom_sources
-
-            try:
-                if not custom_sources.provider_has_dataset(provider_name, "depth5"):
-                    logger.warning("depth provider %s 未声明 depth5, 跳过本轮", provider_name)
-                    return {}
-                provider = custom_sources.get_provider(provider_name)
-            except Exception as e:
-                logger.warning("depth provider %s 解析失败, 跳过本轮: %s", provider_name, e)
-                return {}
-
-        fetch_depth = getattr(provider, "get_depth_batch", None)
-        if not callable(fetch_depth):
-            logger.warning("depth provider %s 未实现 get_depth_batch, 跳过本轮", provider_name)
-            return {}
-
-        capset = self._get_capset()
-        limit = resolve_limit(capset, Cap.DEPTH5_BATCH, default_batch=100, default_rpm=30)
-
-        result: dict = {}
-        chunks = chunked(symbols, limit.batch)
-        for i, chunk in enumerate(chunks):
-            sleep_between_batches(i, limit.rpm, default_interval=2.0)
-            try:
-                data = fetch_depth(chunk)
-                if isinstance(data, dict):
-                    result.update(data)
-                else:
-                    logger.warning(
-                        "depth provider %s 第 %d 批返回非 dict, 已跳过",
-                        provider_name,
-                        i + 1,
-                    )
-            except Exception as e:  # noqa: BLE001
-                logger.warning(
-                    "depth provider %s 第 %d 批失败(%d 只): %s",
-                    provider_name,
-                    i + 1,
-                    len(chunk),
-                    e,
-                )
-                # 单批失败不影响其他批
-        return result
+        """GXQuotes 五档未核验，禁止请求任何行情源。"""
+        # GXQuotes 五档尚未核验；直接调用也不得绕过门控请求旧源。
+        return {}
 
     def finalize(self) -> None:
         """盘后定版: 拉一次 + 落盘。"""
@@ -389,8 +352,8 @@ class DepthService:
             "symbol": pl.Utf8,
             "sealed_up": pl.Boolean,
             "sealed_down": pl.Boolean,
-            "ask1_vol": pl.Int64,
-            "bid1_vol": pl.Int64,
+            "ask1_vol": pl.Float64,
+            "bid1_vol": pl.Float64,
             "status": pl.Utf8,
             "fetched_at": pl.Float64,
         })
@@ -424,8 +387,10 @@ class DepthService:
         ready: sealed 数据是否就绪(False→降级标识)
         age: 距上次拉取秒数(盘后定版为 None)
         """
+        if not self._has_capability() or self._fetch_unavailable:
+            return {}
         # 内存缓存(sealed 数据对应的交易日 = target_date 时才用)
-        if self._sealed_date and target_date == self._sealed_date and self._sealed_ready and self._sealed_cache:
+        if self._sealed_date and target_date == self._sealed_date and self._sealed_ready:
             return self._read_from_memory(is_down)
         # parquet(历史或盘后定版)
         return self._read_from_parquet(target_date, is_down)
@@ -478,6 +443,8 @@ class DepthService:
 
     def is_sealed_ready(self, target_date: date) -> bool:
         """sealed 数据是否就绪(供前端降级判定)。"""
+        if not self._has_capability() or self._fetch_unavailable:
+            return False
         # 内存缓存对应的数据日 == 查询日 → 看内存就绪状态
         if self._sealed_date and target_date == self._sealed_date:
             return self._sealed_ready
@@ -486,6 +453,8 @@ class DepthService:
 
     def get_sealed_age(self, target_date: date) -> float | None:
         """返回 sealed 数据 age(秒), 盘后定版为 None。"""
+        if not self._has_capability() or self._fetch_unavailable:
+            return None
         if self._sealed_date and target_date == self._sealed_date and self._sealed_ready and self._sealed_fetched_ts:
             return time.perf_counter() - self._sealed_fetched_ts
         return None
@@ -631,18 +600,13 @@ class DepthService:
     # ================================================================
 
     def _has_capability(self) -> bool:
-        """五档能力是否可用 — 以【生效源】为准, 与取数路径 (_call_depth_batch) 同口径。
-
-        不能只看 TickFlow 档位: 五档路由到声明了 depth5 的插件 (如 tdxquant) 时,
-        TickFlow 档位无关; 反之路由到 TickFlow 但档位不足时, 插件声明不该算数。
-        本轮修复前此处只查 capset, 导致「五档已切到插件但启动补跑被跳过」。
-        """
+        """五档由统一门控判定；GXQuotes 尚未核验时不可用。"""
         from app.data_providers.capabilities import capability_gate
         ok, _ = capability_gate("depth5")
         return ok
 
     def _capability_label(self) -> str:
-        """门禁日志标签: "五档盘口 ← fuyao" / "…(档位不足)", 便于判断该切哪个源。"""
+        """返回五档不可用原因。"""
         from app.data_providers.capabilities import capability_gate
         _, label = capability_gate("depth5")
         return label

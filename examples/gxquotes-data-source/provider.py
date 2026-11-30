@@ -165,7 +165,11 @@ class Provider:
                 raise DataError("Reversed datetime range")
             kind, key, minutes = FREQUENCIES[freq]
             for i, sym in enumerate(symbols):
-                params = {**parameters(sym, kind), f"{kind}.count": -1500}
+                # The gateway can return an old 60-minute segment for legal
+                # large windows (for example -1500). A 1000-row first page
+                # stays on the latest segment and the locator is then the
+                # authoritative way to walk backwards for every frequency.
+                params = {**parameters(sym, kind), f"{kind}.count": -1000}
                 previous = None
                 locators = set()
                 covered = False
@@ -198,6 +202,10 @@ class Provider:
                     if not selected.is_empty():
                         yield selected
                     if earliest <= target or (start_time is None and earliest <= end):
+                        if start_time is not None and selected.is_empty() and previous is None:
+                            raise DataError(
+                                "Minute page is entirely before the requested range"
+                            )
                         covered = True
                         break
                     previous = earliest
@@ -216,6 +224,8 @@ class Provider:
                     params[f"{kind}.locator"] = token
                     if on_chunk_done:
                         on_chunk_done(i, len(symbols))
+                else:
+                    raise DataError("Minute pagination page limit reached")
                 if not covered:
                     raise DataError("Requested minute history coverage not reached")
                 if on_chunk_done:

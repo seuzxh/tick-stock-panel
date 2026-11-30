@@ -43,7 +43,15 @@ def bar(stamp=20261130093100, close=10_500_000):
 def response(rows=None, *, key="Min1KLine", locator=None, code="600519", market=1):
     data = {key: [rows if rows is not None else [bar()]], "StockCode": [code], "MarketSN": [market]}
     if locator is not None:
-        data["501.locator" if key == "Min1KLine" else "500.locator"] = [[locator, "end"]]
+        locator_kinds = {
+            "DayKLine": "500",
+            "Min1KLine": "501",
+            "Min5KLine": "502",
+            "Min15KLine": "565",
+            "Min30KLine": "566",
+            "Min60KLine": "567",
+        }
+        data[f"{locator_kinds[key]}.locator"] = [[locator, "end"]]
     return data
 
 
@@ -239,6 +247,70 @@ def test_minute_locator_progress_and_range(gx):
         rows = [r for f in frames for r in f.to_dicts()]
         assert len(rows) == 3
         assert {r["datetime"].minute for r in rows} == {31, 32, 33}
+    finally:
+        provider.close()
+
+
+def test_60m_uses_safe_page_size_and_locator_for_older_history(gx):
+    calls = 0
+
+    def handler(request):
+        nonlocal calls
+        calls += 1
+        p = request.url.params
+        assert p["klinetype"] == "567"
+        assert p["567.count"] == "-1000"
+        if calls == 1:
+            assert "567.locator" not in p
+            data = response(
+                [bar(20261130103000), bar(20261130113000)],
+                key="Min60KLine",
+                locator="older",
+            )
+        else:
+            assert p["567.locator"] == "older"
+            data = response(
+                [bar(20261129143000), bar(20261130103000)],
+                key="Min60KLine",
+                locator="oldest",
+            )
+        return httpx.Response(200, json=data)
+
+    provider = gx.provider.Provider(client=make_client(gx, handler))
+    try:
+        frame = provider.get_minute(
+            ["600519.SH"],
+            datetime(2026, 11, 29, 14, 30),
+            datetime(2026, 11, 30, 11, 30),
+            freq="60m",
+        )
+        assert frame["datetime"].to_list() == [
+            datetime(2026, 11, 29, 14, 30),
+            datetime(2026, 11, 30, 10, 30),
+            datetime(2026, 11, 30, 11, 30),
+        ]
+    finally:
+        provider.close()
+
+
+def test_minute_page_before_requested_range_is_not_empty_success(gx):
+    provider = gx.provider.Provider(
+        client=make_client(
+            gx,
+            lambda request: httpx.Response(
+                200,
+                json=response([bar(20261030103000)], key="Min60KLine"),
+            ),
+        )
+    )
+    try:
+        with pytest.raises(Exception, match=r"range|范围|coverage|覆盖"):
+            provider.get_minute(
+                ["600519.SH"],
+                datetime(2026, 11, 30, 10, 30),
+                datetime(2026, 11, 30, 11, 30),
+                freq="60m",
+            )
     finally:
         provider.close()
 

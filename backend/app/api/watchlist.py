@@ -698,12 +698,14 @@ def watchlist_enriched(
         db = repo.store.db
         data_dir = repo.store.data_dir
         from app.api.ext_data import _read_ext_dataframe
-        from app.services.ext_data import ExtConfigStore, collapse_ext_rows_at
+        from app.services.ext_data import ExtConfigStore, collapse_ext_rows_at, is_retired_concept
 
         ext_store = ExtConfigStore(data_dir)
         configs = {c.id: c for c in ext_store.load_all()}
 
         for config_id, field_name, at in ext_specs:
+            if is_retired_concept(config_id, data_dir):
+                continue
             view_name = f"ext_{config_id}"
             ext_col_name = f"{config_id}__{field_name}"
             try:

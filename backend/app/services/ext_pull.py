@@ -679,6 +679,10 @@ async def backfill_history(
     start: date,
     end: date,
 ) -> dict:
+    from app.services.ext_data import is_retired_concept
+
+    if is_retired_concept(config, data_dir):
+        raise ValueError("同花顺概念预设已停用，请使用中焯概念页面；旧快照仅作存档")
     async with _pull_client_scope():
         return await _backfill_history(config, data_dir, start, end)
 

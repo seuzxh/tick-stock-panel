@@ -144,3 +144,19 @@ def test_conflicting_times_return_400(client, path, params):
     response = client.get(path, params={**params, "ext_columns": f"{_FIELD}@09:20,{_FIELD}@09:25"})
     assert response.status_code == 400
     assert "时刻" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(("path", "params"), _ENDPOINTS, ids=["up", "down", "watchlist"])
+def test_retired_view_is_not_queried_without_config(client, path, params, monkeypatch):
+    repo = client.app.state.repo
+    queried = []
+
+    def query(sql):
+        queried.append(sql)
+        raise AssertionError('retired view queried')
+
+    monkeypatch.setattr(repo.store, 'db', SimpleNamespace(query=query))
+    response = client.get(path, params={**params, 'ext_columns': 'ext_gn_ths.所属概念'})
+    assert response.status_code == 200
+    assert queried == []
+    assert all('ext_gn_ths__所属概念' not in row for row in _rows(response))

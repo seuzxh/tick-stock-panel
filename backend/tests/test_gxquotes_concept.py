@@ -429,3 +429,57 @@ def test_retired_value_maps_ignore_cache_and_database(tmp_path, monkeypatch, cac
     db = SimpleNamespace(query=lambda _: pytest.fail('retired database view read'))
     repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path, db=db))
     assert screener._load_ext_value_maps(repo, 'ext_gn_ths.所属概念') == {}
+
+
+@pytest.mark.parametrize('gx_state', ['present', 'deleted', 'never_created'])
+@pytest.mark.parametrize('mode', ['snapshot', 'timeseries'])
+def test_retired_backfill_never_requests_source(tmp_path, monkeypatch, gx_state, mode):
+    from types import SimpleNamespace
+
+    from app.api import ext_data as api
+    from app.services import ext_pull
+    from app.services.ext_data import ExtConfigStore
+    from app.services.ext_presets import _concept_preset
+
+    if gx_state != 'never_created':
+        extension.ensure_gx_concept_config(tmp_path)
+    if gx_state == 'deleted':
+        assert ExtConfigStore(tmp_path).delete(service.EXT_CONFIG_ID)
+    cfg = _concept_preset()
+    cfg.mode = mode
+    cfg.pull.date_param = 'date'
+    ExtConfigStore(tmp_path).upsert(cfg)
+
+    async def no_request(*args, **kwargs):
+        pytest.fail('retired backfill requested source')
+
+    monkeypatch.setattr(ext_pull, 'fetch_rows_for_date', no_request)
+    monkeypatch.setattr('app.services.dragon_tiger._local_trading_days', lambda _: [service.cn_today()])
+    app = FastAPI()
+    app.state.repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    app.include_router(api.router)
+    day = service.cn_today().isoformat()
+    result = TestClient(app).post('/api/ext-data/ext_gn_ths/backfill', params={'start': day, 'end': day})
+    assert result.status_code == 400
+    assert '停用' in result.json()['detail']
+    assert not list((tmp_path / 'ext_data/ext_gn_ths').rglob('*.parquet'))
+
+
+def test_retired_rotation_flow_is_not_read(tmp_path, monkeypatch):
+    from app.services import sector_rotation
+    from app.services.ext_data import ExtConfigStore
+    from app.services.ext_presets import _concept_preset
+
+    ExtConfigStore(tmp_path).upsert(_concept_preset())
+    path = tmp_path / 'ext_data/ext_gn_ths/part.parquet'
+    path.write_bytes(b'archived snapshot')
+    calls = []
+
+    def read(*args, **kwargs):
+        calls.append(args)
+        raise AssertionError('retired rotation cache read')
+
+    monkeypatch.setattr(sector_rotation.pl, 'read_parquet', read)
+    assert sector_rotation._load_sector_flow(tmp_path, 'ext_gn_ths.value') is None
+    assert calls == []
+    assert path.read_bytes() == b'archived snapshot'

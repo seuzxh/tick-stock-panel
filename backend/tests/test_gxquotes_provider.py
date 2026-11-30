@@ -621,6 +621,114 @@ def test_board_catalog_rejects_changing_pagination(gx):
         provider.close()
 
 
+def test_board_members_exclude_board_itself_and_page_stably(gx):
+    calls = 0
+
+    def handler(request):
+        nonlocal calls
+        calls += 1
+        p = request.url.params
+        assert p["Action"] == "10005"
+        assert p["block"] == "991002"
+        assert p["block.type"] == "1"
+        assert p["block.include"] == "0"
+        assert p["routemarkets"] == "0,1,103"
+        offset = int(p["start"])
+        return httpx.Response(
+            200,
+            json={
+                "max": "3",
+                "start": str(offset),
+                "StockCode": ["000779", "002811"] if calls == 1 else ["600667"],
+                "MarketSN": [0, 0] if calls == 1 else [1],
+                "StockName": ["甘咨询", "郑中设计"] if calls == 1 else ["太极实业"],
+            },
+        )
+
+    provider = gx.provider.Provider(client=make_client(gx, handler), batch_size=2)
+    try:
+        rows = provider.get_board_members("industry", "991002")
+        assert [row["symbol"] for row in rows] == [
+            "000779.SZ",
+            "002811.SZ",
+            "600667.SH",
+        ]
+        assert {row["board_id"] for row in rows} == {"gxquotes:industry:991002"}
+        assert all(row["code"] != "991002" for row in rows)
+    finally:
+        provider.close()
+
+
+def test_stock_board_reverse_links_merge_900_901_923_without_duplicates(gx):
+    def handler(request):
+        p = request.url.params
+        assert p["Action"] == "10000"
+        assert p["props"] == "0|1|2|900|901|923"
+        assert p["900.props"] == p["901.props"] == p["923.props"] == "0|1|2"
+        return httpx.Response(
+            200,
+            json={
+                "StockCode": ["600667"],
+                "MarketSN": [1],
+                "StockName": ["太极实业"],
+                "CoIndBlkIdx": [
+                    {"StockCode": ["991002"], "MarketSN": [44], "StockName": ["工程咨询服务"]}
+                ],
+                "CoBlkIdx": [
+                    {
+                        "StockCode": ["991002", "993583"],
+                        "MarketSN": [44, 44],
+                        "StockName": ["工程咨询服务", "光伏概念"],
+                    }
+                ],
+                "RegionBlkIdx": [
+                    {"StockCode": ["992014"], "MarketSN": [44], "StockName": ["江苏"]}
+                ],
+            },
+        )
+
+    provider = gx.provider.Provider(client=make_client(gx, handler))
+    provider.get_board_catalog = lambda category: {
+        "industry": [{"code": "991002", "name": "工程咨询服务"}],
+        "concept": [{"code": "993583", "name": "光伏概念"}],
+        "region": [{"code": "992014", "name": "江苏"}],
+        "style": [],
+    }[category]
+    try:
+        rows = provider.get_stock_boards(["600667.SH"])
+        assert rows == [
+            {
+                "symbol": "600667.SH",
+                "stock_name": "太极实业",
+                "board_id": "gxquotes:concept:993583",
+                "category": "concept",
+                "code": "993583",
+                "name": "光伏概念",
+                "source_props": [901],
+            },
+            {
+                "symbol": "600667.SH",
+                "stock_name": "太极实业",
+                "board_id": "gxquotes:industry:991002",
+                "category": "industry",
+                "code": "991002",
+                "name": "工程咨询服务",
+                "source_props": [900, 901],
+            },
+            {
+                "symbol": "600667.SH",
+                "stock_name": "太极实业",
+                "board_id": "gxquotes:region:992014",
+                "category": "region",
+                "code": "992014",
+                "name": "江苏",
+                "source_props": [923],
+            },
+        ]
+    finally:
+        provider.close()
+
+
 def test_universe_rejects_duplicate_or_changing_pages(gx):
     universe = importlib.import_module("gxquotes_test_plugin.universe")
     with (

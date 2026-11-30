@@ -888,6 +888,7 @@ def write_ext_parquet(
     snapshot_date: date | None = None,
     *,
     keep_strategy_cache: bool = False,
+    replace_snapshot: bool = False,
 ) -> int:
     """将 DataFrame 写入扩展数据 Parquet。
 
@@ -895,10 +896,15 @@ def write_ext_parquet(
       - snapshot:  data/ext_data/{id}/part.parquet（与 config.json 同级，覆盖写）
       - timeseries: data/ext_data/{id}/timeseries/date=xxx/part.parquet（按日分区）
 
+    ``replace_snapshot`` 用于上游明确返回完整快照的场景（例如板块成分）。启用后，
+    新快照中已经消失的行不会从旧文件继承；落盘仍使用原子替换。
+
     Returns:
         写入行数。
     """
-    if df.is_empty():
+    if replace_snapshot and config.mode != "snapshot":
+        raise ValueError("replace_snapshot 仅适用于 snapshot 模式")
+    if df.is_empty() and not replace_snapshot:
         return 0
 
     # 缺省分区日期按北京日期, 与定时拉取 (ext_pull.fetch_and_ingest) 同口径
@@ -937,7 +943,7 @@ def write_ext_parquet(
     if tf and tf in df.columns and tf not in key:
         key.append(tf)
 
-    if out_path.exists():
+    if out_path.exists() and not replace_snapshot:
         existing = cast_df_to_schema(pl.read_parquet(out_path), config.fields)
         old_schema, new_schema = existing.schema, df.schema
         for name in old_schema.keys() & new_schema.keys():

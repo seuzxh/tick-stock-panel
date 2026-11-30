@@ -123,6 +123,28 @@ class Provider:
         except (GatewayError, DataError) as exc:
             raise ProviderRequestError(str(exc)) from None
 
+    def get_board_members(self, category, code):
+        from .boards import fetch_members
+
+        try:
+            return fetch_members(
+                self._client, category, code, batch_size=self.batch_size
+            )
+        except (GatewayError, DataError) as exc:
+            raise ProviderRequestError(str(exc)) from None
+
+    def get_stock_boards(self, symbols):
+        from .boards import CATEGORIES, fetch_stock_boards
+
+        try:
+            catalogs = {
+                category: self.get_board_catalog(category)
+                for category in CATEGORIES
+            }
+            return fetch_stock_boards(self._client, self._batches(symbols), catalogs)
+        except (GatewayError, DataError) as exc:
+            raise ProviderRequestError(str(exc)) from None
+
     def _page(self, sym, params, key, *, minute=False):
         data = self._client.request(params)
         if identities(data) != [sym]:

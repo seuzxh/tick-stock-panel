@@ -114,6 +114,31 @@ def test_ext_write_interrupted_keeps_existing_rows(tmp_path: Path, crash, mode: 
     assert _no_tmp_left(target)
 
 
+def test_ext_snapshot_replace_removes_rows_missing_from_new_snapshot(tmp_path: Path) -> None:
+    config = ExtConfig(
+        id="board_members",
+        label="板块成分",
+        mode="snapshot",
+        fields=[ExtField("symbol", "string"), ExtField("board", "string")],
+    )
+    target = tmp_path / "ext_data" / "board_members" / "part.parquet"
+    old = pl.DataFrame(
+        {"symbol": ["000001.SZ", "600000.SH"], "board": ["991002", "991002"]}
+    )
+    ext_svc.write_ext_parquet(old, config, tmp_path)
+
+    current = pl.DataFrame({"symbol": ["000001.SZ"], "board": ["991002"]})
+    written = ext_svc.write_ext_parquet(
+        current,
+        config,
+        tmp_path,
+        replace_snapshot=True,
+    )
+
+    assert written == 1
+    assert_frame_equal(pl.read_parquet(target), current)
+
+
 def test_fix_symbol_format_interrupted_keeps_partition(tmp_path: Path, crash) -> None:
     config = ExtConfig(
         id="hot", label="人气", mode="timeseries",

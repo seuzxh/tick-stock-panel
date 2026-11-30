@@ -604,6 +604,7 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
   const dailyPref = prefs.data?.daily_data_provider || 'tickflow'
   const adjPref = prefs.data?.adj_factor_provider || 'same_as_daily'
   const effProvider: Record<string, string> = {
+    instruments: prefs.data?.instruments_data_provider || 'tickflow',
     daily: dailyPref,
     adj_factor: adjPref === 'same_as_daily' ? dailyPref : adjPref,
     minute: prefs.data?.minute_data_provider || 'tickflow',

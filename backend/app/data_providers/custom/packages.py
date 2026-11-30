@@ -30,6 +30,7 @@ NAME = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 VERSION = re.compile(r"\d+\.\d+\.\d+(?:[a-zA-Z0-9.+-]*)\Z")
 ENTRY = re.compile(r"[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)*:[a-zA-Z_]\w*\Z")
 DATASETS = {
+    "instruments",
     "daily",
     "adj_factor",
     "minute",
@@ -218,6 +219,7 @@ def build_provider(doc: dict):
         if provider.name != doc["name"] or set(provider.config.datasets) != set(doc["datasets"]):
             raise ValueError("Provider 名称/能力声明与清单不一致")
         required = {
+            "instruments": "get_instruments",
             "daily": "get_daily",
             "adj_factor": "get_adj_factors",
             "minute": "get_minute",

@@ -14,6 +14,7 @@ from app.data_providers import custom as custom_sources
 from app.data_providers.capabilities import CAPABILITY_REGISTRY, build_capability_matrix
 
 DEFAULT_CURRENT = {
+    "instruments_data_provider": "tickflow",
     "daily_data_provider": "tickflow",
     "adj_factor_provider": "tickflow",
     "minute_data_provider": "tickflow",
@@ -23,6 +24,32 @@ DEFAULT_CURRENT = {
     "financial_data_provider": "tickflow",
     "trade_detail_data_provider": "tickflow",
 }
+
+
+def test_instruments_is_an_independently_routable_capability(monkeypatch):
+    _fake_sources(
+        monkeypatch,
+        [{
+            "name": "gxquotes",
+            "display_name": "GXQuotes",
+            "datasets": ["instruments"],
+            "available": True,
+            "status": "ok",
+        }],
+    )
+    cap = _by_id(
+        build_capability_matrix(
+            dict(DEFAULT_CURRENT, instruments_data_provider="gxquotes"),
+            tickflow_tier="none",
+        )
+    )["instruments"]
+    assert cap["field"] == "instruments_data_provider"
+    assert [candidate["name"] for candidate in cap["candidates"]] == [
+        "tickflow",
+        "gxquotes",
+    ]
+    assert cap["effective"] == "gxquotes"
+    assert cap["usable"] is True
 
 
 def _fake_sources(monkeypatch, plugins: list[dict], customs: list[dict] | None = None) -> None:
@@ -41,7 +68,7 @@ def test_registry_covers_all_routing_fields():
     assert sorted(routable) == sorted(DEFAULT_CURRENT)
     assert len(set(routable)) == len(routable)
     assert {c["id"] for c in CAPABILITY_REGISTRY} == {
-        "realtime", "daily", "minute", "full_minute", "depth5", "adj_factor", "financial",
+        "instruments", "realtime", "daily", "minute", "full_minute", "depth5", "adj_factor", "financial",
         "trade_detail",
     }
     full_minute = next(c for c in CAPABILITY_REGISTRY if c["id"] == "full_minute")
@@ -58,7 +85,7 @@ def test_matrix_without_third_party_sources(monkeypatch):
     _fake_sources(monkeypatch, [])
     matrix = build_capability_matrix(dict(DEFAULT_CURRENT), tickflow_tier="expert")
     assert matrix["tickflow_tier"] == "expert"
-    assert len(matrix["capabilities"]) == 8
+    assert len(matrix["capabilities"]) == 9
     for cap in matrix["capabilities"]:
         names = [c["name"] for c in cap["candidates"]]
         if cap["id"] == "trade_detail":
@@ -316,6 +343,7 @@ def test_api_endpoint_injects_all_routing_preferences(monkeypatch):
     from app.tickflow import policy
 
     getter_values = {
+        "instruments_data_provider": "instrument-src",
         "realtime_data_provider": "rt-src",
         "daily_data_provider": "daily-src",
         "minute_data_provider": "min-src",
@@ -326,6 +354,7 @@ def test_api_endpoint_injects_all_routing_preferences(monkeypatch):
         "trade_detail_data_provider": "trade-src",
     }
     getter_names = {
+        "instruments_data_provider": "get_instruments_data_provider",
         "realtime_data_provider": "get_realtime_data_provider",
         "daily_data_provider": "get_daily_data_provider",
         "minute_data_provider": "get_minute_data_provider",

@@ -2276,6 +2276,7 @@ export interface PluginDataSourceItem {
 
 /** 数据源路由偏好字段 (每个能力一个, 与后端能力注册表一一对应) */
 export type ProviderField =
+  | 'instruments_data_provider'
   | 'daily_data_provider'
   | 'adj_factor_provider'
   | 'minute_data_provider'
@@ -2534,6 +2535,7 @@ export interface Preferences {
   minute_sync_segment_days: number
   minute_refresh_enabled: boolean
   minute_refresh_interval: number
+  instruments_data_provider?: string
   daily_data_provider?: string
   adj_factor_provider?: string
   minute_data_provider?: string

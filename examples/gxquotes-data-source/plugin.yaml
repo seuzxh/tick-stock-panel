@@ -1,5 +1,5 @@
 name: gxquotes
-version: 0.2.0
+version: 0.3.0
 plugin_api_version: 1
 display_name: GXQuotes 中焯行情
 runtime: python
@@ -9,7 +9,7 @@ requires_app: '>=0.4.1,<0.5'
 requires_python: '>=3.11'
 platforms: [any]
 requires: ['httpx>=0.27', 'polars>=1.44,<1.45']
-datasets: [daily, minute, realtime, full_minute, depth5, trade_detail]
+datasets: [instruments, daily, minute, realtime, full_minute, depth5, trade_detail]
 homepage: https://github.com/seuzxh/GXQuotes
 description: |
   HTTP 行情适配器，使用 GXQuotes 已验证的中焯协议。提供原始日 K、分钟 K、全 A 股快照、五档盘口和当日 L1 聚合成交明细，支持按需指数和 ETF 快照。

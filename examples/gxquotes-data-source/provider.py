@@ -33,7 +33,15 @@ FREQUENCIES = {
     "30m": ("566", "Min30KLine", 30),
     "60m": ("567", "Min60KLine", 60),
 }
-DATASETS = ("daily", "minute", "realtime", "full_minute", "depth5", "trade_detail")
+DATASETS = (
+    "instruments",
+    "daily",
+    "minute",
+    "realtime",
+    "full_minute",
+    "depth5",
+    "trade_detail",
+)
 logger = logging.getLogger(__name__)
 
 
@@ -90,6 +98,16 @@ class Provider:
 
     def close(self):
         self._client.close()
+
+    def get_instruments(self, asset_type="stock"):
+        if asset_type != "stock":
+            raise ProviderRequestError(
+                f"GXQuotes instrument catalog does not support {asset_type} yet"
+            )
+        try:
+            return [dict(item) for item in self._universe.instruments()]
+        except (GatewayError, DataError) as exc:
+            raise ProviderRequestError(str(exc)) from None
 
     def _page(self, sym, params, key, *, minute=False):
         data = self._client.request(params)
@@ -423,7 +441,9 @@ class Provider:
         symbols = list(symbols or ["600519.SH"])[:3]
         today = datetime.now(SHANGHAI).date()
         try:
-            if dataset == "realtime":
+            if dataset == "instruments":
+                frame = pl.DataFrame(self.get_instruments("stock"))
+            elif dataset == "realtime":
                 frame = pl.DataFrame(self._snapshots(symbols))
             elif dataset == "full_minute":
                 frame = self.get_intraday_batch(symbols, count=3)

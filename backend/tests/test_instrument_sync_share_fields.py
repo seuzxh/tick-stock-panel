@@ -47,6 +47,30 @@ def _provider_rows(*symbols: str) -> list[dict]:
     ]
 
 
+def test_instrument_catalog_routes_independently_from_daily(monkeypatch) -> None:
+    from app.data_providers import custom as custom_sources
+    from app.services import preferences
+
+    calls: list[str] = []
+    provider = type(
+        "CatalogProvider",
+        (),
+        {"get_instruments": lambda self, asset_type: calls.append(asset_type) or []},
+    )()
+    monkeypatch.setattr(preferences, "get_daily_data_provider", lambda: "tickflow")
+    monkeypatch.setattr(
+        preferences,
+        "get_instruments_data_provider",
+        lambda: "gxquotes",
+        raising=False,
+    )
+    monkeypatch.setattr(custom_sources, "is_custom_provider", lambda name: name == "gxquotes")
+    monkeypatch.setattr(custom_sources, "get_provider", lambda name: provider)
+
+    assert isync._fetch_instruments_via_provider() == []
+    assert calls == ["stock"]
+
+
 def test_share_fields_restored_from_existing_table(tmp_path, monkeypatch) -> None:
     _write_existing(tmp_path)
     monkeypatch.setattr(

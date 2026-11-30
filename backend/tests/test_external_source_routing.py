@@ -119,12 +119,14 @@ def _verify(client, release, day):
 
     samples = _sample(release, day)
     capabilities = _json(client.get("/api/settings/capability-matrix"))["capabilities"]
-    assert {c["id"] for c in capabilities} == samples.keys()
-    assert all(c["usable"] and c["effective"] == NAME for c in capabilities)
+    by_id = {cap["id"]: cap for cap in capabilities}
+    assert set(by_id) == {*samples, "instruments"}
+    assert by_id["instruments"]["usable"]
+    assert by_id["instruments"]["effective"] == "tickflow"
+    assert all(by_id[dataset]["usable"] and by_id[dataset]["effective"] == NAME for dataset in samples)
     routes = resolve_capability_sources()
-    assert {row["id"]: row["source"] for row in routes if row["usable"]} == dict.fromkeys(
-        samples, NAME
-    )
+    expected_routes = {"instruments": "tickflow", **dict.fromkeys(samples, NAME)}
+    assert {row["id"]: row["source"] for row in routes if row["usable"]} == expected_routes
     for dataset, expected in samples.items():
         preview = _json(
             client.post(
@@ -171,14 +173,19 @@ def _session(stage, endpoint, day):
         if stage == "install":
             _install(client, _package(1, endpoint, day))
             caps = _json(client.get("/api/settings/capability-matrix"))["capabilities"]
-            choices = {c["field"]: NAME for c in caps}
-            assert _json(client.put(route_url, json=choices)) == choices
-            separate = {**choices, "financial_data_provider": "tickflow"}
+            choices = {
+                cap["field"]: NAME
+                for cap in caps
+                if any(candidate["name"] == NAME for candidate in cap["candidates"])
+            }
+            routed = {"instruments_data_provider": "tickflow", **choices}
+            assert _json(client.put(route_url, json=choices)) == routed
+            separate = {**routed, "financial_data_provider": "tickflow"}
             assert (
                 _json(client.put(route_url, json={"financial_data_provider": "tickflow"}))
                 == separate
             )
-            assert _json(client.put(route_url, json={"financial_data_provider": NAME})) == choices
+            assert _json(client.put(route_url, json={"financial_data_provider": NAME})) == routed
             _verify(client, 1, day)
             _install(client, _package(2, endpoint, day))
             assert packages.read_state(NAME)["pending"] == "2.0.0"

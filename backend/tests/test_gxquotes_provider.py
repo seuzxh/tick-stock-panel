@@ -398,6 +398,86 @@ def test_universe_uses_code_order_and_checks_total(gx):
         assert pool.symbols() == ("000001.SZ", "600519.SH", "920001.BJ")
 
 
+def test_stock_instrument_catalog_preserves_names_and_asset_identity(gx):
+    def handler(request):
+        p = request.url.params
+        assert p["Action"] == "10006"
+        assert p["markettype"] == "JHSASH"
+        assert p["routemarkets"] == "0,1,103"
+        return httpx.Response(
+            200,
+            json={
+                "max": "3",
+                "start": "0",
+                "StockCode": ["000001", "600519", "920001"],
+                "MarketSN": [0, 1, 103],
+                "StockName": ["平安银行", "贵州茅台", "北交样本"],
+            },
+        )
+
+    provider = gx.provider.Provider(client=make_client(gx, handler))
+    try:
+        assert provider.get_instruments("stock") == [
+            {
+                "symbol": "000001.SZ",
+                "name": "平安银行",
+                "code": "000001",
+                "exchange": "SZ",
+                "asset_type": "stock",
+                "type": "stock",
+                "region": "CN",
+                "ext": {},
+            },
+            {
+                "symbol": "600519.SH",
+                "name": "贵州茅台",
+                "code": "600519",
+                "exchange": "SH",
+                "asset_type": "stock",
+                "type": "stock",
+                "region": "CN",
+                "ext": {},
+            },
+            {
+                "symbol": "920001.BJ",
+                "name": "北交样本",
+                "code": "920001",
+                "exchange": "BJ",
+                "asset_type": "stock",
+                "type": "stock",
+                "region": "CN",
+                "ext": {},
+            },
+        ]
+    finally:
+        provider.close()
+
+
+def test_instrument_catalog_can_be_checked_from_data_source_settings(gx):
+    provider = gx.provider.Provider(
+        client=make_client(
+            gx,
+            lambda request: httpx.Response(
+                200,
+                json={
+                    "max": "1",
+                    "start": "0",
+                    "StockCode": ["600519"],
+                    "MarketSN": [1],
+                    "StockName": ["贵州茅台"],
+                },
+            ),
+        )
+    )
+    try:
+        result = provider.test_dataset("instruments", ["600519.SH"])
+        assert result["rows"] == 1
+        assert result["preview"][0]["asset_type"] == "stock"
+        assert "error" not in result
+    finally:
+        provider.close()
+
+
 def test_universe_rejects_duplicate_or_changing_pages(gx):
     universe = importlib.import_module("gxquotes_test_plugin.universe")
     with (
@@ -655,7 +735,15 @@ def test_package_installs_and_serves_all_declared_datasets_from_zip(gx, tmp_path
     assert provider is not None
     assert all(
         loader.provider_has_dataset("gxquotes", dataset)
-        for dataset in ("daily", "minute", "realtime", "full_minute", "depth5", "trade_detail")
+        for dataset in (
+            "instruments",
+            "daily",
+            "minute",
+            "realtime",
+            "full_minute",
+            "depth5",
+            "trade_detail",
+        )
     )
     assert not loader.provider_has_dataset("gxquotes", "adj_factor")
     module = sys.modules[type(provider._current[0]).__module__]
@@ -682,6 +770,8 @@ def test_package_installs_and_serves_all_declared_datasets_from_zip(gx, tmp_path
 
     monkeypatch.setattr(httpx.Client, "send", handle)
     try:
+        instruments = provider.get_instruments("stock")
+        assert instruments[0]["name"] == "sample"
         frame = provider.get_daily(["600519.SH"], datetime(2026, 11, 30), datetime(2026, 11, 30))
         assert frame.height == 1 and frame["volume"].item() == 100.0
         frame = provider.get_minute(
@@ -697,7 +787,7 @@ def test_package_installs_and_serves_all_declared_datasets_from_zip(gx, tmp_path
         assert depth["600519.SH"]["bid_volumes"][0] == 25.51
         details = provider.get_trade_details("600519.SH", count=2)
         assert len(details) == 2 and details[0]["symbol"] == "600519.SH"
-        assert actions == ["10002", "10002", "10006", "10000", "10000", "10000", "10003"]
+        assert actions == ["10006", "10002", "10002", "10000", "10000", "10000", "10003"]
     finally:
         provider.close()
     assert provider._client._http.is_closed

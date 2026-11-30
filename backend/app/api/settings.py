@@ -553,6 +553,7 @@ class MinuteSyncPrefs(BaseModel):
 
 
 class DataProvidersIn(BaseModel):
+    instruments_data_provider: str | None = None
     daily_data_provider: str | None = None
     adj_factor_provider: str | None = None
     minute_data_provider: str | None = None
@@ -654,6 +655,7 @@ def get_preferences() -> dict:
         "minute_refresh_enabled": preferences.get_minute_refresh_enabled(),
         "minute_refresh_interval": preferences.get_minute_refresh_interval(),
         "daily_data_provider": preferences.get_daily_data_provider(),
+        "instruments_data_provider": preferences.get_instruments_data_provider(),
         "adj_factor_provider": preferences.get_adj_factor_provider(),
         "minute_data_provider": preferences.get_minute_data_provider(),
         "full_minute_data_provider": preferences.get_full_minute_data_provider(),
@@ -730,7 +732,7 @@ def list_data_sources() -> dict:
     """列出已加载的数据源 (内置 / 插件 / 用户自定义)。"""
     from app.data_providers import custom as custom_sources
     return {
-        "builtin": [{"name": "tickflow", "display_name": "TickFlow", "datasets": ["daily", "adj_factor", "realtime", "minute"]}],
+        "builtin": [{"name": "tickflow", "display_name": "TickFlow", "datasets": ["instruments", "daily", "adj_factor", "realtime", "minute"]}],
         "plugins": custom_sources.list_plugins(),
         "custom": custom_sources.list_sources(),
         "errors": custom_sources.errors(),
@@ -752,6 +754,7 @@ def get_capability_matrix() -> dict:
 
     return build_capability_matrix(
         {
+            "instruments_data_provider": preferences.get_instruments_data_provider(),
             "realtime_data_provider": preferences.get_realtime_data_provider(),
             "daily_data_provider": preferences.get_daily_data_provider(),
             "minute_data_provider": preferences.get_minute_data_provider(),
@@ -990,6 +993,7 @@ def update_data_providers(req: DataProvidersIn, request: Request) -> dict:
         # 与插件卸载共用写锁，避免并发请求重新引用已移除的数据源。
         request.app.state.capabilities = detect_capabilities()
     return {
+        "instruments_data_provider": preferences.get_instruments_data_provider(),
         "daily_data_provider": preferences.get_daily_data_provider(),
         "adj_factor_provider": preferences.get_adj_factor_provider(),
         "minute_data_provider": preferences.get_minute_data_provider(),

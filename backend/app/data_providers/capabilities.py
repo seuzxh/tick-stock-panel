@@ -27,6 +27,14 @@ from app.data_providers import custom as custom_sources
 
 CAPABILITY_REGISTRY: list[dict] = [
     {
+        "id": "instruments",
+        "label": "标的目录",
+        "desc": "股票、ETF 与指数代码名称清单",
+        "field": "instruments_data_provider",
+        "default": "tickflow",
+        "tf_tier": "none",
+    },
+    {
         "id": "daily",
         "label": "日K",
         "desc": "历史K线与实时覆写",
@@ -226,6 +234,7 @@ def _current_routing() -> dict[str, str]:
     from app.services import preferences
 
     return {
+        "instruments_data_provider": preferences.get_instruments_data_provider(),
         "realtime_data_provider": preferences.get_realtime_data_provider(),
         "daily_data_provider": preferences.get_daily_data_provider(),
         "minute_data_provider": preferences.get_minute_data_provider(),

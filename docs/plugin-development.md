@@ -13,7 +13,7 @@ Provider 在接口边界完成单位、标的和复权口径转换。新增来�
 
 开发者可从 [源码 ZIP 模板](../examples/data-source-plugin/README.md)开始。交给 AI 时，要求它核对 `Provider.name`、清单能力和方法签名，覆盖正常、空结果、上游失败与单位转换。测试通过后再用设置页试拉对应能力。[AI 接入与验收](./ai-integration.md#开发并导入扩展)
 
-GXQuotes 外部插件示例实现日 K、分钟 K、完整实时快照、批量当日分钟、五档盘口和当日 L1 聚合成交明细，沿用本页 Provider 契约。[源码与安装说明](../examples/gxquotes-data-source/README.md) · [验证记录与上线边界](gxquotes-validation.md)。启用旧分钟库前须完成原价基准迁移；该示例未提供除权因子或财务能力。
+GXQuotes 外部插件示例实现独立标的目录、日 K、分钟 K、完整实时快照、批量当日分钟、五档盘口和当日 L1 聚合成交明细，沿用本页 Provider 契约。[源码与安装说明](../examples/gxquotes-data-source/README.md) · [验证记录与上线边界](gxquotes-validation.md)。启用旧分钟库前须完成原价基准迁移；该示例未提供除权因子或财务能力。
 
 ## 快速上手
 
@@ -36,7 +36,7 @@ display_name: "我的数据源"                 # 设置页显示名
 runtime: none                            # 运行时类型: node | python | none
 entry: app.plugins.my_source.provider:MyProvider   # provider 类的导入路径
 check: app.plugins.my_source.bridge:availability   # 可用性检测函数(可选)
-datasets: [realtime]                     # 支持: daily/adj_factor/minute/realtime/depth5/full_minute/financial/trade_detail
+datasets: [realtime]                     # 支持: instruments/daily/adj_factor/minute/realtime/depth5/full_minute/financial/trade_detail
 api_key_env: MY_SOURCE_API_KEY           # (可选)声明后设置页提供 Key 输入框
 hidden: false                            # (可选)true = 已加载但对设置页隐藏,不注册不展示
 description: |
@@ -61,6 +61,10 @@ register_url: "https://example.com/register" # (可选)详情中的「注册」�
 
 只声明真实提供的数据集;未声明的数据集 `provider_has_dataset` 返回 False,自动回退
 TickFlow。不要声明做不了的数据集(粒度含义见下文"能力声明的粒度")。
+
+`instruments` 是独立路由能力，不再隐式跟随日 K。代码插件声明后必须实现
+`get_instruments(asset_type)`；选中的目录源失败或返回空目录时保留现有维表，不能静默
+换用另一供应商。当前纯 HTTP YAML 配置尚不支持目录枚举，需使用 Python Provider。
 
 #### api_key_env(界面配置 API Key)
 
@@ -212,7 +216,8 @@ class MyProvider:
         """财务数据(声明 financial 数据集时实现, table 见 financial_sync 调用)。"""
 
     def get_instruments(self, asset_type="stock") -> list[dict]:
-        """(可选)标的维表: 返回 tickflow Instrument 形状的行, 供 instrument_sync 复用 flatten"""
+        """(声明 instruments 时实现)标的维表。
+        每行至少含 symbol/name/code/exchange/asset_type；股票可附 ext 静态字段。"""
 
     def test_dataset(self, dataset: str, symbols=None) -> dict:
         """(强烈建议)设置页"试拉"按钮。

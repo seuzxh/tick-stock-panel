@@ -2,6 +2,7 @@ import type { CapabilityRoute, ProviderField } from '@/lib/api'
 
 /** 全部可路由偏好字段的默认生效源。 */
 export const DEFAULT_ROUTING: Record<ProviderField, string> = {
+  instruments_data_provider: 'tickflow',
   daily_data_provider: 'tickflow',
   adj_factor_provider: 'tickflow',
   minute_data_provider: 'tickflow',

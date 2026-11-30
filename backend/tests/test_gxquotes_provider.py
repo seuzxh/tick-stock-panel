@@ -659,6 +659,26 @@ def test_board_members_exclude_board_itself_and_page_stably(gx):
         provider.close()
 
 
+def test_board_members_accept_empty_full_snapshot(gx):
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "max": "0",
+                "start": "0",
+                "StockCode": [],
+                "MarketSN": [],
+                "StockName": [],
+            },
+        )
+
+    provider = gx.provider.Provider(client=make_client(gx, handler))
+    try:
+        assert provider.get_board_members("industry", "991002") == []
+    finally:
+        provider.close()
+
+
 def test_stock_board_reverse_links_merge_900_901_923_without_duplicates(gx):
     def handler(request):
         p = request.url.params

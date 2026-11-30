@@ -139,4 +139,3 @@
 - [ ] 实现目录→成分和股票→板块双向校验接口；扩展快照按类别原子替换。
 - [ ] 跑全部 GXQuotes、能力矩阵、同步、扩展数据测试，Ruff、文档严格构建、前端构建和只读在线交叉样本。
 - [ ] 更新验证报告和安装/回滚说明，以 `feat(gxquotes): add board membership integration` DCO 提交。
-

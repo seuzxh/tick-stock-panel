@@ -147,7 +147,7 @@ def fetch_members(client, category: str, code: str, *, batch_size: int = 100) ->
         except (KeyError, TypeError, ValueError):
             raise DataError("Invalid board-member pagination metadata") from None
         if (
-            not 0 < total <= 20000
+            not 0 <= total <= 20000
             or start != offset
             or (expected is not None and total != expected)
         ):

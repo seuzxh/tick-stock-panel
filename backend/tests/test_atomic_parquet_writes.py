@@ -138,6 +138,15 @@ def test_ext_snapshot_replace_removes_rows_missing_from_new_snapshot(tmp_path: P
     assert written == 1
     assert_frame_equal(pl.read_parquet(target), current)
 
+    empty = pl.DataFrame(schema={"symbol": pl.Utf8, "board": pl.Utf8})
+    assert ext_svc.write_ext_parquet(
+        empty,
+        config,
+        tmp_path,
+        replace_snapshot=True,
+    ) == 0
+    assert_frame_equal(pl.read_parquet(target), empty)
+
 
 def test_fix_symbol_format_interrupted_keeps_partition(tmp_path: Path, crash) -> None:
     config = ExtConfig(

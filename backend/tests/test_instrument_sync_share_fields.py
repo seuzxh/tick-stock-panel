@@ -71,6 +71,60 @@ def test_instrument_catalog_routes_independently_from_daily(monkeypatch) -> None
     assert calls == ["stock"]
 
 
+def test_stock_catalog_requires_and_persists_exact_asset_type(monkeypatch) -> None:
+    from app.data_providers import custom as custom_sources
+    from app.services import preferences
+
+    provider = type(
+        "CatalogProvider",
+        (),
+        {
+            "get_instruments": lambda self, asset_type: [
+                {
+                    "symbol": "600000.SH",
+                    "name": "浦发银行",
+                    "code": "600000",
+                    "exchange": "SH",
+                    "asset_type": "stock",
+                }
+            ]
+        },
+    )()
+    monkeypatch.setattr(preferences, "get_instruments_data_provider", lambda: "gxquotes")
+    monkeypatch.setattr(custom_sources, "is_custom_provider", lambda name: True)
+    monkeypatch.setattr(custom_sources, "get_provider", lambda name: provider)
+
+    rows = isync._fetch_instruments_via_provider()
+
+    assert rows is not None
+    assert rows[0]["type"] == "stock"
+
+
+def test_stock_catalog_rejects_missing_asset_type(monkeypatch) -> None:
+    from app.data_providers import custom as custom_sources
+    from app.services import preferences
+
+    provider = type(
+        "CatalogProvider",
+        (),
+        {
+            "get_instruments": lambda self, asset_type: [
+                {
+                    "symbol": "600000.SH",
+                    "name": "浦发银行",
+                    "code": "600000",
+                    "exchange": "SH",
+                }
+            ]
+        },
+    )()
+    monkeypatch.setattr(preferences, "get_instruments_data_provider", lambda: "gxquotes")
+    monkeypatch.setattr(custom_sources, "is_custom_provider", lambda name: True)
+    monkeypatch.setattr(custom_sources, "get_provider", lambda name: provider)
+
+    assert isync._fetch_instruments_via_provider() == []
+
+
 def test_share_fields_restored_from_existing_table(tmp_path, monkeypatch) -> None:
     _write_existing(tmp_path)
     monkeypatch.setattr(

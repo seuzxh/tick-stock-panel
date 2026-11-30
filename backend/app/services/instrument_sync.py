@@ -22,6 +22,40 @@ logger = logging.getLogger(__name__)
 _EXCHANGES = ["SH", "SZ", "BJ"]
 
 
+def _normalize_provider_instrument(item: dict, expected_asset_type: str) -> dict:
+    """校验通用 provider 标的身份并转换为宿主维表字段。"""
+    if not isinstance(item, dict):
+        raise ValueError("instrument row is not an object")
+    symbol = item.get("symbol")
+    code = item.get("code")
+    exchange = item.get("exchange")
+    name = item.get("name")
+    if item.get("asset_type") != expected_asset_type:
+        raise ValueError("instrument asset type mismatch")
+    if (
+        not isinstance(code, str)
+        or len(code) != 6
+        or not code.isdigit()
+        or exchange not in _EXCHANGES
+        or symbol != f"{code}.{exchange}"
+        or not isinstance(name, str)
+        or not name.strip()
+    ):
+        raise ValueError("instrument identity is invalid")
+    normalized = dict(item)
+    normalized.update(
+        {
+            "symbol": symbol,
+            "name": name.strip(),
+            "code": code,
+            "exchange": exchange,
+            "asset_type": expected_asset_type,
+            "type": expected_asset_type,
+        }
+    )
+    return normalized
+
+
 def _flatten_instruments(items: list[dict], *, current_limits: bool = True) -> list[dict]:
     """把 SDK 返回的 Instrument 列表 flatten 成扁平行。"""
     rows = []
@@ -66,7 +100,10 @@ def _fetch_instruments_via_provider() -> list[dict] | None:
         logger.warning("provider %s 未实现 get_instruments", provider_name)
         return []
     try:
-        items = provider.get_instruments("stock") or []
+        items = [
+            _normalize_provider_instrument(item, "stock")
+            for item in (provider.get_instruments("stock") or [])
+        ]
     except Exception as e:  # noqa: BLE001
         logger.warning("provider %s get_instruments 失败: %s", provider_name, e)
         return []

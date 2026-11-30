@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import polars as pl
+
 from app.services import index_sync, preferences
 
 
@@ -87,3 +89,48 @@ def test_index_catalog_uses_selected_instrument_provider(monkeypatch) -> None:
     assert calls == ["index"]
     assert frame["symbol"].to_list() == ["000001.SH", "899050.BJ"]
     assert frame["asset_type"].to_list() == ["index", "index"]
+
+
+def test_custom_catalog_never_runs_tickflow_paid_supplement(monkeypatch) -> None:
+    provider = SimpleNamespace(
+        get_instruments=lambda asset_type: [
+            {
+                "symbol": "000001.SH",
+                "name": "上证指数",
+                "code": "000001",
+                "exchange": "SH",
+                "asset_type": "index",
+            }
+        ]
+    )
+    _custom(monkeypatch, provider)
+    monkeypatch.setattr(
+        "app.tickflow.policy.detect_capabilities",
+        lambda force=False: SimpleNamespace(has=lambda cap: True),
+    )
+
+    saved: list[pl.DataFrame] = []
+    repo = SimpleNamespace(
+        save_index_instruments=lambda df: saved.append(df),
+        save_etf_instruments=lambda df: None,
+        refresh_index_views=lambda: None,
+    )
+
+    assert index_sync.sync_index_instruments(repo, pull_index=True, pull_etf=False) == 1
+    assert saved[0]["symbol"].to_list() == ["000001.SH"]
+
+
+def test_index_catalog_requires_exact_asset_identity(monkeypatch) -> None:
+    provider = SimpleNamespace(
+        get_instruments=lambda asset_type: [
+            {
+                "symbol": "000001.SH",
+                "name": "上证指数",
+                "code": "000001",
+                "exchange": "SH",
+            }
+        ]
+    )
+    _custom(monkeypatch, provider)
+
+    assert index_sync._fetch_instruments_by_type("index", "index").is_empty()

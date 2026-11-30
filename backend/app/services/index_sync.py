@@ -6,8 +6,8 @@ quotes.get_by_universes 作为补充来源。日K统一走 klines.batch。
 """
 from __future__ import annotations
 
-import logging
 import gc
+import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
@@ -15,6 +15,7 @@ import polars as pl
 
 from app.indicators.pipeline import compute_enriched
 from app.services import kline_sync, preferences
+from app.services.instrument_sync import _normalize_provider_instrument
 from app.tickflow.capabilities import Cap, CapabilitySet
 from app.tickflow.client import get_client
 from app.tickflow.rate_limits import chunked, min_batch, resolve_limit, sleep_between_batches
@@ -97,17 +98,11 @@ def _fetch_instruments_by_type(instrument_type: str, asset_type_label: str) -> p
                 instrument_type
             )
             for item in items or []:
-                if not isinstance(item, dict):
-                    raise ValueError("instrument row is not an object")
-                if item.get("asset_type") not in (None, asset_type_label):
-                    raise ValueError("instrument asset type mismatch")
-                symbol = item.get("symbol")
-                if not symbol:
-                    raise ValueError("instrument symbol is missing")
+                normalized = _normalize_provider_instrument(item, asset_type_label)
                 rows.append(
                     {
-                        "symbol": str(symbol),
-                        "name": item.get("name") or str(symbol),
+                        "symbol": normalized["symbol"],
+                        "name": normalized["name"],
                     }
                 )
         except Exception as exc:  # noqa: BLE001
@@ -168,7 +163,7 @@ def sync_index_instruments(
             etf_parts.append(etf_df)
 
     # 2) 付费补充:Starter+ 用 get_by_universes 补指数(仅当开启指数拉取)
-    if pull_index:
+    if pull_index and preferences.get_instruments_data_provider() == "tickflow":
         capset = None
         try:
             from app.tickflow import policy

@@ -115,6 +115,14 @@ class Provider:
         except (GatewayError, DataError) as exc:
             raise ProviderRequestError(str(exc)) from None
 
+    def get_board_catalog(self, category):
+        from .boards import fetch_catalog
+
+        try:
+            return fetch_catalog(self._client, category, batch_size=self.batch_size)
+        except (GatewayError, DataError) as exc:
+            raise ProviderRequestError(str(exc)) from None
+
     def _page(self, sym, params, key, *, minute=False):
         data = self._client.request(params)
         if identities(data) != [sym]:

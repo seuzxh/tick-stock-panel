@@ -11,6 +11,7 @@ TSP Provider v1 源码包，适配 GXQuotes 使用的中焯 HTTP 网关。使用
 - `full_minute`：批量当日 1 分钟修复和最新几根增量更新。每批最多 100 只，复用请求限流；活跃且已成交证券缺少当日分钟时整轮报错，停牌、无成交或休市记录需有元数据佐证。
 - `depth5`：Action 10000 属性 24 `Gear10` 的前五档，价格转元、数量由股转手；保留零碎股形成的非整数手数。
 - `trade_detail`：Action 10003 属性 504 `DetailsOp` 的当日 L1 聚合成交明细。它是网关按价格/时刻聚合的记录，不是 Level-2 逐笔成交。
+- 板块目录扩展方法：`get_board_catalog(category)` 使用 Action 10007，支持 `industry/concept/region/style` 四类，保留 `gxquotes:{category}:{code}` 身份并返回涨跌幅和领涨股；市场 44 不会被伪装为 `.SH`。该方法尚不属于通用能力矩阵，板块成分及扩展表发布在下一阶段接入。
 
 不提供 `adj_factor` 或 `financial`。复权继续使用单独配置的、已验证可用的因子来源。首版验证限于 macOS 源码环境，Docker/桌面制品和完整交易时段稳定性尚未验收。
 
@@ -25,7 +26,7 @@ TSP Provider v1 源码包，适配 GXQuotes 使用的中焯 HTTP 网关。使用
 在 TSP 仓库根目录执行：
 
 ```bash
-python3 scripts/build_gxquotes_plugin.py --output /tmp/gxquotes-0.3.0.zip
+python3 scripts/build_gxquotes_plugin.py --output /tmp/gxquotes-0.4.0.zip
 ```
 
 1. 在 **后端进程** 环境配置 `KLINE_API_BASE_URL` 为自己的授权网关地址，不带 `/reqxml`。不要将地址写进 ZIP 或 Git。Docker 使用部署环境配置；桌面进程也必须实际继承该变量。
@@ -73,6 +74,8 @@ backend/.venv/bin/python scripts/probe_gxquotes.py --full-market --output /tmp/g
 【实测确认，2026-12-01，Action 10006/HSEFUND】ETF 目录使用沪深路由取得 1,747 只，代码唯一且名称非空。`510300.SH` 同轮验证得到 7 根日 K、2026-11-30 完整 240 根 1 分钟 K 和 1 条按需快照。ETF 与股票使用相同标准字段，但目录和仓库存储由 `asset_type` 隔离；本轮数量不作为长期硬编码断言。
 
 【实测确认，2026-12-01，Action 10006/JHSIND】上游目录共 1,208 项，其中 184 项为 `CES100`、`H11030` 等字母数字混合供应商代码，不符合 TSP 的“六位数字 + 交易所后缀”持久化契约，因此明确排除而不伪装成股票；最终可寻址普通指数为 1,024 只，代码唯一且名称非空。上证指数、沪深300、深证成指、创业板指、北证50、中证2000 均命中；`000001.SH` 同轮验证得到 7 根日 K、240 根 1 分钟 K 和 1 条按需快照。本轮数量不作为长期硬编码断言。
+
+【实测确认，2026-12-01，Action 10007/market 44】行业、概念、地域、风格四类目录分别取得 86、429、31、67 项，四类内部主键唯一且每项均有领涨股。请求固定 `subtype=0/1/2/3`、`props=0|1|2|514|906` 与 `906.props=0|1|2`；涨跌幅按协议原值除以 100,000 输出小数。上述数量属于本轮动态目录快照，不作为长期硬编码断言。
 
 【实测确认，2026-11-30 收盘后，600519】Gear10 返回完整十档；五档适配可保留 2551 股为 25.51 手。Action 10003 属性 504 返回 `TimeH/TimeM/TimeS/Price/Volume/Sign/TotalVolume/NumTrades`；指定历史日期的样本仍返回 2026-11-30，因此当前只声明当日聚合明细。
 

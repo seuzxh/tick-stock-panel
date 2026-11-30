@@ -11,7 +11,15 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1] / "examples" / "gxquotes-data-source"
-    names = ("plugin.yaml", "provider.py", "client.py", "normalize.py", "universe.py", "README.md")
+    names = (
+        "plugin.yaml",
+        "provider.py",
+        "client.py",
+        "normalize.py",
+        "universe.py",
+        "boards.py",
+        "README.md",
+    )
     contents = {name: (root / name).read_bytes() for name in names}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(args.output, "w", ZIP_DEFLATED) as archive:

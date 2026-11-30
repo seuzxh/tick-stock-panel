@@ -542,6 +542,85 @@ def test_index_catalog_uses_jhsind_and_preserves_exchange_identity(gx):
         provider.close()
 
 
+@pytest.mark.parametrize(
+    ("category", "subtype"),
+    [("industry", "0"), ("concept", "1"), ("region", "2"), ("style", "3")],
+)
+def test_board_catalog_keeps_market_44_identity_and_category(gx, category, subtype):
+    def handler(request):
+        p = request.url.params
+        assert p["Action"] == "10007"
+        assert p["market"] == "44"
+        assert p["routemarkets"] == "44"
+        assert p["subtype"] == subtype
+        assert p["props"] == "0|1|2|514|906"
+        assert p["906.props"] == "0|1|2"
+        return httpx.Response(
+            200,
+            json={
+                "max": "1",
+                "start": "0",
+                "StockCode": ["991002"],
+                "MarketSN": [44],
+                "StockName": ["工程咨询服务"],
+                "PxChgPct": [3196],
+                "CoLeadStock": [
+                    {
+                        "StockCode": ["600667"],
+                        "MarketSN": [1],
+                        "StockName": ["太极实业"],
+                    }
+                ],
+            },
+        )
+
+    provider = gx.provider.Provider(client=make_client(gx, handler))
+    try:
+        assert provider.get_board_catalog(category) == [
+            {
+                "board_id": f"gxquotes:{category}:991002",
+                "provider": "gxquotes",
+                "category": category,
+                "code": "991002",
+                "market": 44,
+                "name": "工程咨询服务",
+                "change_pct": 0.03196,
+                "leader_symbol": "600667.SH",
+                "leader_name": "太极实业",
+            }
+        ]
+    finally:
+        provider.close()
+
+
+def test_board_catalog_rejects_changing_pagination(gx):
+    calls = 0
+
+    def handler(request):
+        nonlocal calls
+        calls += 1
+        offset = int(request.url.params["start"])
+        return httpx.Response(
+            200,
+            json={
+                "max": "3" if calls == 1 else "4",
+                "start": str(offset),
+                "StockCode": ["990001", "990002"] if calls == 1 else ["990003"],
+                "MarketSN": [44, 44] if calls == 1 else [44],
+                "StockName": ["A", "B"] if calls == 1 else ["C"],
+                "PxChgPct": [1, 2] if calls == 1 else [3],
+                "CoLeadStock": [{}, {}] if calls == 1 else [{}],
+            },
+        )
+
+    provider = gx.provider.Provider(client=make_client(gx, handler), batch_size=2)
+    try:
+        with pytest.raises(Exception, match=r"changed|变化|pagination|分页"):
+            provider.get_board_catalog("concept")
+    finally:
+        provider.close()
+
+
 def test_universe_rejects_duplicate_or_changing_pages(gx):
     universe = importlib.import_module("gxquotes_test_plugin.universe")
     with (

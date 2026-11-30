@@ -1,5 +1,5 @@
 name: gxquotes
-version: 0.3.0
+version: 0.4.0
 plugin_api_version: 1
 display_name: GXQuotes 中焯行情
 runtime: python

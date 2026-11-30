@@ -1,6 +1,6 @@
 # GXQuotes 五档盘口处置
 
-QUANT-141；2026-11-29；交给 Review 和 QUANT-124。
+QUANT-141；2026-11-30；交给 Review 和 QUANT-124。
 结论：GXQuotes 五档暂不可用。
 所有五档业务入口禁止请求旧源；不宣称真实行情接入。
 
@@ -119,7 +119,8 @@ https://github.com/seuzxh/tick-stock-panel/actions/runs/46276600542/job/14138913
   ladder 规则创建统一使用五档门控，TickFlow 套餐不能放行。
 - 两个涨跌停标志列均缺失时返回输入未就绪；清除重复不可用文案。
 
-新增测试修复前复现三项失败。规则创建测试另覆盖有 TickFlow 权限仍被拒绝。
+开发阶段先复现三项失败，再补充规则门控测试。
+第三轮独立复审确认：四项新增回归在旧头均失败，在新头均通过。
 相关测试命令：
 
 ```bash
@@ -138,6 +139,15 @@ Polars 目录通配读取可能发生 SchemaError。
 独立复审待 Review，开发自测不替代验收结论。
 
 专项结果：五档与冷升级 29 项通过；监控规则及能力矩阵等关联 45 项通过。
+45 项的复现命令：
+
+```bash
+uv run --frozen --project backend pytest \
+  backend/tests/test_monitor_etf.py \
+  backend/tests/test_monitor_group_scope.py \
+  backend/tests/test_capability_matrix.py \
+  backend/tests/test_depth_continuous_trading.py -q
+```
 新增测试和五档服务 Ruff 通过，差异检查通过。
 settings.py 保留 4 项、monitor_rules.py 保留 8 项基准告警，无新增告警。
 
@@ -159,3 +169,34 @@ settings.py 保留 4 项、monitor_rules.py 保留 8 项基准告警，无新增
 这些失败涉及的实现和测试相对合并基线均无改动，不能把偶发通过当成已修复。
 本 PR 引入的冷升级回归已修复；上述范围外问题仍待独立处理。
 未扩大范围修复、创建任务或改写历史缓存。
+
+## 2026-11-30 第三轮复审结论与 CI 补录
+
+Review 在评论 `01a22bf6-9b25-7c6a-b8c1-fe4d6f3a6f89` 给出结论：通过。
+审核对象为 `ffc690f5a9b2753bb182fba711085a5547b79508`。
+上一轮通过条件全部满足，无必改功能问题。
+本节取代前文“独立复审待 Review”的当时状态。
+
+独立复审报告：`quant-141-rereview-report-r3.md`，见上述评论附件。
+报告记录专项 29 项、关联超集 552 项、前端 999 项及构建通过。
+四项新增回归在旧头失败、新头通过；冷升级重复检查三次通过。
+这些为 Review 独立验证结果，本轮未重复运行功能测试。
+
+开发方本轮核对上述提交的 GitHub Actions：
+[后端 CI 日志](https://github.com/seuzxh/tick-stock-panel/actions/runs/46347426783/job/141612920663)。
+结果为 **2 failed, 5279 passed, 16 skipped, 1 xfailed**。
+仅失败：
+- `test_ext_pull_time_window.py::test_default_landing_date_is_the_beijing_date`
+- `test_ext_pull_time_window.py::test_an_explicit_target_date_still_wins`
+
+两项均为 main 既有失败；冷升级回归已消除。
+其余七项检查通过，包括前端、四种独立引擎环境、Windows 锁恢复与 DCO。
+开发机另五项失败在此 CI 及 Review 机器上均未复现，原因仍未确定。
+不得将技术复审通过写成后端全量 CI 通过。
+本轮仅修改文档；以上 CI 结果绑定已审核代码提交，不冒充后续文档提交的检查结果。
+
+按复审要求更新文首日期，补全 45 项命令，并澄清四项回归的独立验证。
+本次不改功能、不迁移历史文件、不合并或部署。
+负责人仍需决定是否接受五档缓存 Float64 类型变更。
+技术复审通过不代替该决定；混存目录风险继续适用。
+是否另建单处理基线失败及本地偶发失败，也留给负责人决定。

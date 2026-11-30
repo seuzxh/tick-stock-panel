@@ -12,8 +12,8 @@ from app.services.ext_data import ExtConfig, ExtConfigStore, ExtField, PullConfi
 from app.services.screener import ScreenerService
 
 _DAY = date(2026, 11, 5)
-_FIELD = "ext_gn_ths.所属概念"
-_OUTPUT = "ext_gn_ths__所属概念"
+_FIELD = "ext_custom_concept.所属概念"
+_OUTPUT = "ext_custom_concept__所属概念"
 _PARSERS = [screener._parse_ext_columns, watchlist._parse_ext_columns]
 
 
@@ -21,20 +21,20 @@ _PARSERS = [screener._parse_ext_columns, watchlist._parse_ext_columns]
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
-        (f"{_FIELD},{_FIELD}", [("ext_gn_ths", "所属概念", None)]),
-        (f" {_FIELD} , {_FIELD} ", [("ext_gn_ths", "所属概念", None)]),
+        (f"{_FIELD},{_FIELD}", [("ext_custom_concept", "所属概念", None)]),
+        (f" {_FIELD} , {_FIELD} ", [("ext_custom_concept", "所属概念", None)]),
         (
             f"{_FIELD}@09:20,{_FIELD}@09:20:00",
-            [("ext_gn_ths", "所属概念", "09:20:00")],
+            [("ext_custom_concept", "所属概念", "09:20:00")],
         ),
         (
-            f"{_FIELD},other.所属概念,{_FIELD},ext_gn_ths.所属行业",
-            [("ext_gn_ths", "所属概念", None), ("other", "所属概念", None),
-             ("ext_gn_ths", "所属行业", None)],
+            f"{_FIELD},other.所属概念,{_FIELD},ext_custom_concept.所属行业",
+            [("ext_custom_concept", "所属概念", None), ("other", "所属概念", None),
+             ("ext_custom_concept", "所属行业", None)],
         ),
         (
             f"{_FIELD}@25:00,bad-id.field,{_FIELD}",
-            [("ext_gn_ths", "所属概念", None)],
+            [("ext_custom_concept", "所属概念", None)],
         ),
     ],
 )
@@ -66,7 +66,7 @@ def client(tmp_path, monkeypatch):
         "consecutive_limit_ups": [2, 0], "consecutive_limit_downs": [0, 2],
     })
     config = ExtConfig(
-        id="ext_gn_ths", label="测试扩展", mode="snapshot",
+        id="ext_custom_concept", label="测试扩展", mode="snapshot",
         fields=[ExtField("所属概念"), ExtField("所属行业"), ExtField("t")],
         pull=PullConfig(url="https://example.test", time_field="t"),
     )
@@ -132,11 +132,11 @@ def test_repeated_columns_match_single_column_response(client, path, params, spe
 
 @pytest.mark.parametrize(("path", "params"), _ENDPOINTS, ids=["up", "down", "watchlist"])
 def test_distinct_columns_keep_both_values(client, path, params):
-    response = client.get(path, params={**params, "ext_columns": f"{_FIELD},ext_gn_ths.所属行业"})
+    response = client.get(path, params={**params, "ext_columns": f"{_FIELD},ext_custom_concept.所属行业"})
     assert response.status_code == 200
     for row in _rows(response):
         assert row[_OUTPUT] == "最新概念"
-        assert row["ext_gn_ths__所属行业"] == "最新行业"
+        assert row["ext_custom_concept__所属行业"] == "最新行业"
 
 
 @pytest.mark.parametrize(("path", "params"), _ENDPOINTS, ids=["up", "down", "watchlist"])

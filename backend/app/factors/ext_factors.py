@@ -68,9 +68,12 @@ def _resolve_dir(data_dir: Path | None) -> Path:
 
 
 def _load_configs(data_dir: Path):
-    from app.services.ext_data import ExtConfigStore
+    from app.services.ext_data import ExtConfigStore, is_retired_concept
 
-    return ExtConfigStore(data_dir).load_all()
+    return [
+        cfg for cfg in ExtConfigStore(data_dir).load_all()
+        if not is_retired_concept(cfg, data_dir)
+    ]
 
 
 def _numeric_fields(config) -> list:
@@ -83,12 +86,14 @@ def numeric_timeseries_ext_columns(data_dir: Path | None = None, *, inputs=None)
     快照模式 (mode=snapshot) 刻意排除: 快照是"最新值", 回看历史注入即未来函数,
     帧路径的 include_snapshot=False 同理只放行时序。
     """
+    from app.services.ext_data import is_retired_concept
+
     root = _resolve_dir(data_dir)
     configs = inputs.configs() if inputs is not None else _load_configs(root)
     return frozenset(
         ext_column_name(cfg.id, f.name)
         for cfg in configs
-        if cfg.mode == "timeseries" and not cfg.market_level
+        if cfg.mode == "timeseries" and not cfg.market_level and not is_retired_concept(cfg, root)
         for f in _numeric_fields(cfg)
     )
 
@@ -297,6 +302,8 @@ def attach_ext_columns(
     include_snapshot 仅应由单日帧 (当日/盘中) 路径传 True; 多日历史帧
     传 False 以规避快照"最新值"造成的未来函数。单个配置失败只跳过该配置。
     """
+    from app.services.ext_data import is_retired_concept
+
     if df.is_empty() or "symbol" not in df.columns:
         return df
     root = _resolve_dir(data_dir)
@@ -310,7 +317,7 @@ def attach_ext_columns(
     tmp_date = False
     try:
         for cfg in configs:
-            if cfg.market_level:
+            if cfg.market_level or is_retired_concept(cfg, root):
                 continue
             fields = _signal_fields(cfg)
             if names is not None:

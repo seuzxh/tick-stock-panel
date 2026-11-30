@@ -216,6 +216,24 @@ def test_legacy_guard_survives_process_restart(tmp_path):
         assert ExtConfigStore(root).get('ext_gn_gx') is None
         cfg = ExtConfigStore(root).get('ext_gn_ths')
         assert is_retired_concept(cfg, root)
+        from app.api import ext_data as api
+        from app.factors import ext_factors
+        async def no_request(*args, **kwargs):
+            raise AssertionError('retired source requested after restart')
+        api._request_json = no_request
+        request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
+            repo=SimpleNamespace(store=SimpleNamespace(data_dir=root)))))
+        try:
+            asyncio.run(api.test_pull(request, cfg.id))
+        except HTTPException as exc:
+            assert exc.status_code == 409
+        else:
+            raise AssertionError('retired test pull accepted after restart')
+        assert not ext_factors.ext_string_field_entries(root)
+        import polars as pl
+        frame = pl.DataFrame({'symbol': ['000001.SZ']})
+        assert ext_factors.attach_ext_columns(
+            frame, include_snapshot=True, data_dir=root).to_dicts() == frame.to_dicts()
         assert _read_ext_rows(root, cfg, '概念') == []
         repo = SimpleNamespace(store=SimpleNamespace(data_dir=root))
         assert SectorMonitorService(repo)._read_ext_dataframe(cfg).is_empty()
@@ -289,3 +307,125 @@ def test_snapshot_replaces_removed_member_and_preserves_on_failure(tmp_path):
     with pytest.raises(client.GXQuotesPayloadError):
         asyncio.run(fetch_and_ingest(config, tmp_path, app_state=state))
     assert before == path.read_bytes()
+
+
+@pytest.mark.parametrize('gx_state', ['present', 'deleted', 'never_created'])
+@pytest.mark.parametrize('entry', ['test', 'run'])
+def test_legacy_pull_http_rejected(tmp_path, monkeypatch, gx_state, entry):
+    from types import SimpleNamespace
+
+    from app.api import ext_data as api
+    from app.services import ext_pull
+    from app.services.ext_data import ExtConfigStore
+    from app.services.ext_presets import _concept_preset
+
+    if gx_state != 'never_created':
+        extension.ensure_gx_concept_config(tmp_path)
+    if gx_state == 'deleted':
+        assert ExtConfigStore(tmp_path).delete(service.EXT_CONFIG_ID)
+    ExtConfigStore(tmp_path).upsert(_concept_preset())
+
+    async def no_request(*args, **kwargs):
+        pytest.fail('retired concept attempted a source request')
+
+    monkeypatch.setattr(api, '_request_json', no_request)
+    monkeypatch.setattr(ext_pull, '_request_json', no_request)
+    app = FastAPI()
+    app.state.repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    app.include_router(api.router)
+    response = TestClient(app).post(f'/api/ext-data/ext_gn_ths/pull/{entry}')
+    assert response.status_code == (409 if entry == 'test' else 400)
+    assert '停用' in response.json()['detail']
+
+
+@pytest.mark.parametrize('gx_state', ['present', 'deleted', 'never_created'])
+@pytest.mark.parametrize('config_id', ['ext_gn_ths', 'ext_gn_gx', 'ext_custom_concept'])
+@pytest.mark.parametrize('injected', [False, True])
+def test_concept_factor_entries_and_frames(tmp_path, gx_state, config_id, injected):
+    from types import SimpleNamespace
+
+    import polars as pl
+
+    from app.factors import ext_factors
+    from app.services.ext_data import ExtConfigStore, ExtField
+
+    if gx_state != 'never_created':
+        extension.ensure_gx_concept_config(tmp_path)
+    if gx_state == 'deleted':
+        assert ExtConfigStore(tmp_path).delete(service.EXT_CONFIG_ID)
+    cfg = extension.build_default_gx_concept_config()
+    cfg.id = config_id
+    cfg.fields = [ExtField('concept', 'string', '概念'), ExtField('value', 'float', '数值')]
+    ExtConfigStore(tmp_path).upsert(cfg)
+    path = tmp_path / 'ext_data' / config_id / 'part.parquet'
+    pl.DataFrame({'symbol': ['000001.SZ'], 'concept': ['测试概念'], 'value': [1.0]}).write_parquet(path)
+    before = path.read_bytes()
+    # Warm the frame cache to verify the gate also excludes already cached data.
+    ext_factors._snapshot_frame(tmp_path, cfg, cfg.fields)
+    frame = pl.DataFrame({'symbol': ['000001.SZ'], 'close': [10.0]})
+    inputs = SimpleNamespace(configs=lambda: [cfg]) if injected else None
+    out = ext_factors.attach_ext_columns(frame, include_snapshot=True, data_dir=tmp_path, inputs=inputs)
+    column = ext_factors.ext_column_name(config_id, 'concept')
+    factor = ext_factors.ext_column_name(config_id, 'value')
+    entries = {e['key'] for e in ext_factors.ext_string_field_entries(tmp_path)}
+    factors = ext_factors.ext_factor_ids(tmp_path)
+    if config_id == 'ext_gn_ths':
+        assert out.to_dicts() == frame.to_dicts()
+        assert column not in entries
+        assert factor not in factors
+    else:
+        assert out[column].to_list() == ['测试概念']
+        assert out[factor].to_list() == [1.0]
+        assert column in entries
+        assert factor in factors
+    assert path.read_bytes() == before
+
+
+def test_retired_injected_timeseries_not_whitelisted_or_read(tmp_path):
+    from types import SimpleNamespace
+
+    import polars as pl
+
+    from app.factors import ext_factors
+    from app.services.ext_data import ExtField
+
+    cfg = extension.build_default_gx_concept_config()
+    cfg.id = 'ext_gn_ths'
+    cfg.mode = 'timeseries'
+    cfg.fields = [ExtField('value', 'float', '数值')]
+    inputs = SimpleNamespace(
+        configs=lambda: [cfg],
+        legacy_frame=lambda _: pytest.fail('retired timeseries read'),
+    )
+    assert not ext_factors.numeric_timeseries_ext_columns(tmp_path, inputs=inputs)
+    frame = pl.DataFrame({'symbol': ['000001.SZ'], 'date': ['2026-11-30']})
+    out = ext_factors.attach_ext_columns(frame, include_snapshot=False, data_dir=tmp_path, inputs=inputs)
+    assert out.to_dicts() == frame.to_dicts()
+
+
+@pytest.mark.parametrize('cached', [False, True])
+@pytest.mark.parametrize('has_config', [False, True])
+def test_retired_value_maps_ignore_cache_and_database(tmp_path, monkeypatch, cached, has_config):
+    from types import SimpleNamespace
+
+    import polars as pl
+
+    from app.api import screener
+    from app.services.ext_data import ExtConfigStore
+    from app.services.ext_presets import _concept_preset
+
+    cfg = _concept_preset()
+    if has_config:
+        ExtConfigStore(tmp_path).upsert(cfg)
+    path = tmp_path / 'ext_data/ext_gn_ths/part.parquet'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pl.DataFrame({'symbol': ['000001.SZ'], '所属概念': ['旧概念']}).write_parquet(path)
+    cache = {}
+    if cached:
+        cache[('ext_gn_ths', '所属概念', '', '')] = (
+            screener._ext_parquet_signature(cfg, tmp_path), {'000001.SZ': '旧概念'},
+        )
+    monkeypatch.setattr(screener, '_ext_value_map_cache', cache)
+    db = SimpleNamespace(query=lambda _: pytest.fail('retired database view read'))
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path, db=db))
+    assert screener._load_ext_value_maps(repo, 'ext_gn_ths.所属概念') == {}

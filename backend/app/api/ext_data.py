@@ -1308,10 +1308,14 @@ def set_pull_api_key(request: Request, config_id: str, body: ApiKeyReq):
 @router.post("/{config_id}/pull/test")
 async def test_pull(request: Request, config_id: str):
     """测试拉取：请求外部 API 或运行扩展采集器并返回预览数据，不写入。"""
+    from app.services.ext_data import is_retired_concept
+
     store = _store(request)
     config = store.get(config_id)
     if not config:
         raise HTTPException(404, f"配置 '{config_id}' 不存在")
+    if is_retired_concept(config, _data_dir(request)):
+        raise HTTPException(409, "同花顺概念预设已停用，请使用中焯概念页面；旧快照仅作存档")
     if not config.pull or not config.pull.is_configured():
         raise HTTPException(400, "拉取未配置或 URL/采集器为空")
 

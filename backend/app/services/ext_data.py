@@ -1126,6 +1126,7 @@ def rows_to_parquet(
     )
 
 
-def is_retired_concept(config: ExtConfig, data_dir: Path) -> bool:
+def is_retired_concept(config: ExtConfig | str, data_dir: Path) -> bool:
     """旧同花顺预设永久停用，删除 GXQuotes 配置不能重新开放旧源。"""
-    return config.id == "ext_gn_ths"
+    config_id = config if isinstance(config, str) else config.id
+    return config_id == "ext_gn_ths"

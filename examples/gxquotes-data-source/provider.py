@@ -98,6 +98,7 @@ class Provider:
         self._catalogs = {
             "stock": self._universe,
             "etf": Universe(self._client, batch_size=batch_size, asset_type="etf"),
+            "index": Universe(self._client, batch_size=batch_size, asset_type="index"),
         }
 
     def close(self):

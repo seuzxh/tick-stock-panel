@@ -5,11 +5,12 @@ from __future__ import annotations
 import threading
 from datetime import datetime
 
-from .normalize import SHANGHAI, DataError, identities
+from .normalize import SHANGHAI, DataError, identities, symbol
 
 CATALOGS = {
     "stock": ("JHSASH", "0,1,103"),
     "etf": ("HSEFUND", "0,1"),
+    "index": ("JHSIND", "0,1,103"),
 }
 
 
@@ -28,7 +29,7 @@ class Universe:
         today = datetime.now(SHANGHAI).date()
         if self._day == today and self._instruments:
             return
-        rows, expected = [], None
+        rows, expected, raw_count = [], None, 0
         instruments = []
         market_type, route_markets = CATALOGS[self.asset_type]
         for offset in range(0, 20000, self.batch_size):
@@ -56,17 +57,36 @@ class Universe:
             ):
                 raise DataError("Universe changed during enumeration")
             expected = total
-            page = identities(raw)
+            codes = raw.get("StockCode")
+            markets = raw.get("MarketSN")
             names = raw.get("StockName")
             if (
-                len(page) != min(self.batch_size, total - offset)
+                not isinstance(codes, list)
+                or not isinstance(markets, list)
                 or not isinstance(names, list)
-                or len(names) != len(page)
+                or not len(codes) == len(markets) == len(names)
+                or len(codes) != min(self.batch_size, total - offset)
                 or any(not isinstance(name, str) or not name.strip() for name in names)
             ):
                 raise DataError("Incomplete universe page")
+            raw_count += len(codes)
+            if self.asset_type == "index":
+                # TSP's persisted symbol contract is six decimal digits plus
+                # exchange suffix. JHSIND also contains alphanumeric vendor
+                # indices (for example CES100/H11030); they remain outside the
+                # addressable TSP catalog instead of being forged as stocks.
+                supported = [
+                    (symbol(str(code), market), name)
+                    for code, market, name in zip(codes, markets, names, strict=True)
+                    if len(str(code)) == 6 and str(code).isdigit()
+                ]
+                page = [item[0] for item in supported]
+                page_names = [item[1] for item in supported]
+            else:
+                page = identities(raw)
+                page_names = names
             rows.extend(page)
-            for sym, name in zip(page, names, strict=True):
+            for sym, name in zip(page, page_names, strict=True):
                 code, exchange = sym.split(".", 1)
                 instruments.append(
                     {
@@ -80,11 +100,11 @@ class Universe:
                         "ext": {},
                     }
                 )
-            if len(rows) >= total:
+            if raw_count >= total:
                 break
         if (
-            len(rows) != expected
-            or len(set(rows)) != expected
+            raw_count != expected
+            or len(set(rows)) != len(rows)
             or [s[:6] for s in rows] != sorted(s[:6] for s in rows)
         ):
             raise DataError("Universe has missing, duplicate or out-of-order securities")

@@ -57,3 +57,33 @@ def test_selected_etf_catalog_failure_does_not_cross_source(monkeypatch) -> None
     _custom(monkeypatch, provider)
 
     assert index_sync._fetch_instruments_by_type("etf", "etf").is_empty()
+
+
+def test_index_catalog_uses_selected_instrument_provider(monkeypatch) -> None:
+    calls: list[str] = []
+    provider = SimpleNamespace(
+        get_instruments=lambda asset_type: calls.append(asset_type)
+        or [
+            {
+                "symbol": "000001.SH",
+                "name": "上证指数",
+                "code": "000001",
+                "exchange": "SH",
+                "asset_type": "index",
+            },
+            {
+                "symbol": "899050.BJ",
+                "name": "北证50",
+                "code": "899050",
+                "exchange": "BJ",
+                "asset_type": "index",
+            },
+        ]
+    )
+    _custom(monkeypatch, provider)
+
+    frame = index_sync._fetch_instruments_by_type("index", "index")
+
+    assert calls == ["index"]
+    assert frame["symbol"].to_list() == ["000001.SH", "899050.BJ"]
+    assert frame["asset_type"].to_list() == ["index", "index"]

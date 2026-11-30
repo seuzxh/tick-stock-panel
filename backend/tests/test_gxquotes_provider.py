@@ -510,6 +510,38 @@ def test_etf_catalog_uses_hsefund_and_keeps_asset_type_separate(gx):
         provider.close()
 
 
+def test_index_catalog_uses_jhsind_and_preserves_exchange_identity(gx):
+    def handler(request):
+        p = request.url.params
+        assert p["Action"] == "10006"
+        assert p["markettype"] == "JHSIND"
+        assert p["routemarkets"] == "0,1,103"
+        return httpx.Response(
+            200,
+            json={
+                "max": "4",
+                "start": "0",
+                "StockCode": ["000001", "399001", "899050", "CES100"],
+                "MarketSN": [1, 0, 103, 1],
+                "StockName": ["上证指数", "深证成指", "北证50", "中华港股通精选100"],
+            },
+        )
+
+    provider = gx.provider.Provider(client=make_client(gx, handler))
+    try:
+        rows = provider.get_instruments("index")
+        assert [row["symbol"] for row in rows] == [
+            "000001.SH",
+            "399001.SZ",
+            "899050.BJ",
+        ]
+        assert {row["asset_type"] for row in rows} == {"index"}
+        assert rows[0]["code"] == "000001"
+        assert rows[0]["exchange"] == "SH"
+    finally:
+        provider.close()
+
+
 def test_universe_rejects_duplicate_or_changing_pages(gx):
     universe = importlib.import_module("gxquotes_test_plugin.universe")
     with (

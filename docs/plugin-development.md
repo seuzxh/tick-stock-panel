@@ -13,6 +13,8 @@ Provider 在接口边界完成单位、标的和复权口径转换。新增来�
 
 开发者可从 [源码 ZIP 模板](../examples/data-source-plugin/README.md)开始。交给 AI 时，要求它核对 `Provider.name`、清单能力和方法签名，覆盖正常、空结果、上游失败与单位转换。测试通过后再用设置页试拉对应能力。[AI 接入与验收](./ai-integration.md#开发并导入扩展)
 
+GXQuotes 外部插件示例实现日 K、分钟 K、完整实时快照和批量当日分钟，沿用本页 Provider 契约。[源码与安装说明](../examples/gxquotes-data-source/README.md) · [验证记录与上线边界](gxquotes-validation.md)。启用旧分钟库前须完成原价基准迁移；该示例未提供除权因子能力。
+
 ## 快速上手
 
 如果插件已经供应工作台的 `adj_factor`，同一供应商也可以把单次除权事件提供给独立研究引擎。HTTP 接口可以使用 `cn.equity.ex-factor.events.v1` 声明，工作台研究任务通过 `tsp_factors` 使用该数据集的独立路由。需要执行专用 SDK 的第三方插件可实现并发行签名 `dataset_provider`，通过 `engine_data_provider` 接入。TSP 原有源码 ZIP 继续使用原插件安装器与接口。[HTTP 因子示例](../packages/tivelo-data/README.md#从数据源直接采集沪深除权因子) · [签名数据源示例](../packages/tivelo-data/examples/native-provider/README.md)

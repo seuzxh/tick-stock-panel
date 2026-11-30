@@ -100,3 +100,62 @@ settings.py 仍有四项原有告警，未改无关代码。
 后续启用需补足上述行情证据及适配验证。
 回滚可还原代码，无历史文件迁移。
 旧代码会恢复旧源调用和缓存风险，不能视作 GXQuotes 上线许可。
+
+## 2026-11-30 二次复审修复
+
+Review 在评论 `01a22932-6106-70f7-9015-553a22ad7eb6` 确认首次必改已闭环，
+但指出冷升级契约测试失败及落盘异常误标源故障，结论仍为未通过。
+此前交付仅报告局部测试，未披露后端 CI 失败，证据不完整。
+旧头 `d4a7b14e` 的后端 CI 确认为失败：
+https://github.com/seuzxh/tick-stock-panel/actions/runs/46276600542/job/141389135365
+审核报告区分了本 PR 引入的冷升级失败与 main 既有两项时窗失败。
+
+本轮修复：
+- 冷升级测试明确五档唯一例外；其余六类仍覆盖安装、升级、回滚和失败升级。
+  自装源的 depth5 不再可路由，这是本项目仅用 GXQuotes 的预期行为。
+- 仅取数阶段的异常标记行情源故障，落盘异常继续抛出，但不遮蔽有效内存。
+  在取数阶段验证返回记录类型，保留错误返回的失败与恢复语义。
+- 试拉接口对 depth5 返回 503，不解析、不创建或调用旧源。
+  ladder 规则创建统一使用五档门控，TickFlow 套餐不能放行。
+- 两个涨跌停标志列均缺失时返回输入未就绪；清除重复不可用文案。
+
+新增测试修复前复现三项失败。规则创建测试另覆盖有 TickFlow 权限仍被拒绝。
+相关测试命令：
+
+```bash
+uv run --frozen --project backend pytest backend/tests/test_gxquotes_depth5.py backend/tests/test_external_source_routing.py -q
+uv run --frozen --project backend pytest backend/tests -q
+```
+
+缓存兼容边界补充：Float64 与历史 Int64 仅验证了服务按单文件读取。
+Review 的混存探针发现：DuckDB 通配视图的部分谓词可能误筛；
+Polars 目录通配读取可能发生 SchemaError。
+当前五档禁用，业务不会写入新数据；本轮不迁移或改写历史文件。
+未来启用前，必须统一目录读取类型或另行授权迁移，并交 QUANT-148 评估。
+这不属于已通过的目录级兼容保证。
+
+本轮未修改前端，沿用上一头前端构建证据；真实行情仍未验证。
+独立复审待 Review，开发自测不替代验收结论。
+
+专项结果：五档与冷升级 29 项通过；监控规则及能力矩阵等关联 45 项通过。
+新增测试和五档服务 Ruff 通过，差异检查通过。
+settings.py 保留 4 项、monitor_rules.py 保留 8 项基准告警，无新增告警。
+
+全量结果（Python 3.13，本地）：5279 passed、7 failed、10 skipped、1 xfailed，1173.47 秒。
+此全量进程收集了当时的测试；随后补充的规则门控测试已纳入最终 29 项专项复测。
+未宣称全量通过。失败项及对照如下：
+
+| 失败项 | 当前分支四文件复测 | main@62ed118a 同环境复测 |
+| --- | --- | --- |
+| test_ext_pull_time_window 两项 | 均失败 | 均失败 |
+| test_task_registry::test_orphan_running_pruned_on_read | 失败 | 失败 |
+| test_pipeline_status::test_jobs_snapshot_is_bounded_sorted_and_clearable | 通过 | 失败 |
+| test_upgrade_guard::test_live_backup_follows_reverts | 失败 | 失败 |
+| test_upgrade_guard::test_failed_snapshot_keeps_previous_files_and_state[hash] | 通过 | 通过 |
+| test_upgrade_guard::test_failed_upgrade_state_commit_preserves_previous_archive | 通过 | 通过 |
+
+四文件对照复测：当前分支 42 passed / 4 failed；合并基线 41 passed / 5 failed。
+两项 upgrade_guard 全量失败未在局部复测重现，原因未确定。
+这些失败涉及的实现和测试相对合并基线均无改动，不能把偶发通过当成已修复。
+本 PR 引入的冷升级回归已修复；上述范围外问题仍待独立处理。
+未扩大范围修复、创建任务或改写历史缓存。

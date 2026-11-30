@@ -201,3 +201,46 @@ def test_legacy_integer_parquet_remains_readable(service, monkeypatch):
     monkeypatch.setattr(restarted, '_has_capability', lambda: True)
     restarted._restore_from_parquet(d)
     assert restarted.get_sealed_map(d, False)['A']['vol'] == 2
+
+
+def test_persist_failure_preserves_valid_memory(service, monkeypatch):
+    d = date(2026, 11, 27)
+    service._repo.get_enriched_latest = lambda: (pl.DataFrame({'symbol': ['A'], 'signal_limit_up': [True]}), d)
+    monkeypatch.setattr(service, '_call_depth_batch', lambda _: {'A': {'ask_volumes': [0], 'bid_volumes': [2.35]}})
+    monkeypatch.setattr(service, '_persist', MagicMock(side_effect=OSError('disk unavailable')))
+    with pytest.raises(OSError, match='disk unavailable'):
+        service._fetch_and_seal(persist=True)
+    assert service.is_sealed_ready(d)
+    assert service.get_sealed_map(d, False)['A']['vol'] == 2.35
+    assert service._fetch_unavailable is False
+
+
+def test_depth_preview_rejects_before_provider_lookup(monkeypatch):
+    from app.api.settings import router
+    app = FastAPI()
+    app.include_router(router)
+    lookup = MagicMock()
+    monkeypatch.setattr('app.data_providers.custom.get_provider', lookup)
+    response = TestClient(app).post('/api/settings/data-sources/test', json={'provider': 'tickflow', 'dataset': 'depth5', 'symbols': ['A']})
+    assert response.status_code == 503
+    lookup.assert_not_called()
+
+
+def test_missing_limit_columns_is_not_ready(service):
+    service._repo.get_enriched_latest = lambda: (pl.DataFrame({'symbol': ['A']}), date(2026, 11, 27))
+    assert service.run_once()['ok'] is False
+    assert not service._sealed_ready
+
+
+def test_ladder_monitor_rejects_even_with_tickflow_permission(monkeypatch):
+    from fastapi import HTTPException
+
+    from app.api import monitor_rules as api
+    save = MagicMock()
+    monkeypatch.setattr(api.monitor_rules, 'save_one', save)
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(repo=MagicMock(), capabilities=MagicMock())))
+    with pytest.raises(HTTPException) as exc:
+        api.save_rule(api.RuleModel(id='depth', name='封单', type='ladder'), request)
+    assert exc.value.status_code == 503
+    assert 'GXQuotes' in exc.value.detail
+    save.assert_not_called()

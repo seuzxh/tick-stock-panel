@@ -934,6 +934,8 @@ def delete_data_source(name: str, request: Request) -> dict:
 @router.post("/data-sources/test")
 def test_data_source(req: CustomSourceTestIn) -> dict:
     """试拉自定义数据源，不写盘。"""
+    if req.dataset == "depth5":
+        _require_depth5()
     from app.data_providers import custom as custom_sources
 
     temporary = req.config is not None

@@ -95,7 +95,7 @@ class DepthService:
     def boot_check(self) -> None:
         """启动补跑: 当天 depth5 文件不存在则 finalize 一次; 已存在则恢复内存缓存。"""
         if not self._has_capability():
-            logger.info("depth sealed: %s 不可用, 跳过启动补跑", self._capability_label())
+            logger.info("depth sealed: %s, 跳过启动补跑", self._capability_label())
             return
         today = cn_today()
         if self._persisted_for_date(today):
@@ -184,7 +184,7 @@ class DepthService:
         返回 {"ok": bool, "count": int, "msg": str}
         """
         if not self._has_capability():
-            return {"ok": False, "count": 0, "msg": f"{self._capability_label()} 不可用"}
+            return {"ok": False, "count": 0, "msg": self._capability_label()}
         try:
             if not self._fetch_and_seal(persist=True):
                 return {"ok": False, "count": 0, "msg": "五档盘口不可用：本轮无有效数据"}
@@ -214,15 +214,15 @@ class DepthService:
             return False
         try:
             prepared = self._fetch_depth_snapshot()
-            if prepared is None:
-                return False
-            depth_data, syms_up, syms_down, enriched_date = prepared
-            with self._fetch_lock:
-                self._seal_locked(depth_data, syms_up, syms_down, enriched_date, persist)
-            return True
         except Exception:
             self._mark_unavailable()
             raise
+        if prepared is None:
+            return False
+        depth_data, syms_up, syms_down, enriched_date = prepared
+        with self._fetch_lock:
+            self._seal_locked(depth_data, syms_up, syms_down, enriched_date, persist)
+        return True
 
     def _mark_unavailable(self) -> None:
         # 旧文件保留，但失败后不能再被展示成当前可用盘口。
@@ -238,7 +238,7 @@ class DepthService:
 
         # 只读 enriched 内存缓存(线程安全, 避免和 quote_service 写盘竞态)
         enriched, enriched_date = self._repo.get_enriched_latest()
-        if enriched.is_empty():
+        if enriched.is_empty() or not {"signal_limit_up", "signal_limit_down"}.intersection(enriched.columns):
             return None
 
         # 筛涨跌停名单(用 fill_null 防止列缺失)
@@ -262,6 +262,8 @@ class DepthService:
         depth_data = self._call_depth_batch(all_syms)
         if not depth_data:
             raise RuntimeError("五档盘口返回空，当前封单不可用")
+        if not isinstance(depth_data, dict) or any(not isinstance(row, dict) for row in depth_data.values()):
+            raise ValueError("五档盘口返回格式无效")
         return depth_data, syms_up, syms_down, enriched_date
 
     def _seal_locked(self, depth_data, syms_up, syms_down, enriched_date, persist) -> None:

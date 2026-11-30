@@ -95,17 +95,22 @@ class Provider:
         self.config = SimpleNamespace(datasets={key: {} for key in DATASETS})
         self._client = client or Client(os.environ.get("KLINE_API_BASE_URL", ""))
         self._universe = Universe(self._client, batch_size=batch_size)
+        self._catalogs = {
+            "stock": self._universe,
+            "etf": Universe(self._client, batch_size=batch_size, asset_type="etf"),
+        }
 
     def close(self):
         self._client.close()
 
     def get_instruments(self, asset_type="stock"):
-        if asset_type != "stock":
+        catalog = self._catalogs.get(asset_type)
+        if catalog is None:
             raise ProviderRequestError(
                 f"GXQuotes instrument catalog does not support {asset_type} yet"
             )
         try:
-            return [dict(item) for item in self._universe.instruments()]
+            return [dict(item) for item in catalog.instruments()]
         except (GatewayError, DataError) as exc:
             raise ProviderRequestError(str(exc)) from None
 

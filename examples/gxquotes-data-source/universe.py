@@ -1,4 +1,4 @@
-"""Stable code-ordered A-share universe, refreshed atomically each Beijing day."""
+"""Stable code-ordered instrument catalogs, refreshed atomically each Beijing day."""
 
 from __future__ import annotations
 
@@ -7,10 +7,18 @@ from datetime import datetime
 
 from .normalize import SHANGHAI, DataError, identities
 
+CATALOGS = {
+    "stock": ("JHSASH", "0,1,103"),
+    "etf": ("HSEFUND", "0,1"),
+}
+
 
 class Universe:
-    def __init__(self, client, *, batch_size=100):
+    def __init__(self, client, *, batch_size=100, asset_type="stock"):
+        if asset_type not in CATALOGS:
+            raise DataError(f"Unsupported instrument catalog: {asset_type}")
         self.client, self.batch_size = client, batch_size
+        self.asset_type = asset_type
         self._lock = threading.Lock()
         self._day = None
         self._symbols = ()
@@ -22,12 +30,13 @@ class Universe:
             return
         rows, expected = [], None
         instruments = []
+        market_type, route_markets = CATALOGS[self.asset_type]
         for offset in range(0, 20000, self.batch_size):
             raw = self.client.request(
                 dict(
                     Action=10006,
-                    markettype="JHSASH",
-                    routemarkets="0,1,103",
+                    markettype=market_type,
+                    routemarkets=route_markets,
                     props="0|1|2",
                     sort=0,
                     direction=0,
@@ -65,8 +74,8 @@ class Universe:
                         "name": name.strip(),
                         "code": code,
                         "exchange": exchange,
-                        "asset_type": "stock",
-                        "type": "stock",
+                        "asset_type": self.asset_type,
+                        "type": self.asset_type,
                         "region": "CN",
                         "ext": {},
                     }

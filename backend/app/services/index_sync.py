@@ -81,22 +81,54 @@ def _fetch_instruments_by_type(instrument_type: str, asset_type_label: str) -> p
     instrument_type: 'index' / 'etf'
     asset_type_label: 写入 instruments 表的 asset_type 标记('index' / 'etf')
     """
-    tf = get_client()
     rows: list[dict] = []
-    for ex in _EXCHANGES:
+    provider_name = preferences.get_instruments_data_provider()
+    if provider_name != "tickflow":
+        from app.data_providers import custom as custom_sources
+
+        if not (
+            custom_sources.is_custom_provider(provider_name)
+            and custom_sources.provider_has_dataset(provider_name, "instruments")
+        ):
+            logger.warning("标的目录源 %s 不可用或未声明 instruments", provider_name)
+            return pl.DataFrame()
         try:
-            items = tf.exchanges.get_instruments(ex, instrument_type=instrument_type)
-            for it in items or []:
-                item = it if isinstance(it, dict) else {}
+            items = custom_sources.get_provider(provider_name).get_instruments(
+                instrument_type
+            )
+            for item in items or []:
+                if not isinstance(item, dict):
+                    raise ValueError("instrument row is not an object")
+                if item.get("asset_type") not in (None, asset_type_label):
+                    raise ValueError("instrument asset type mismatch")
                 symbol = item.get("symbol")
                 if not symbol:
-                    continue
-                rows.append({
-                    "symbol": str(symbol),
-                    "name": item.get("name") or str(symbol),
-                })
-        except Exception as e:  # noqa: BLE001
-            logger.warning("get_instruments(%s, type=%s) failed: %s", ex, instrument_type, e)
+                    raise ValueError("instrument symbol is missing")
+                rows.append(
+                    {
+                        "symbol": str(symbol),
+                        "name": item.get("name") or str(symbol),
+                    }
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("provider %s get_instruments(%s) failed: %s", provider_name, instrument_type, exc)
+            return pl.DataFrame()
+    else:
+        tf = get_client()
+        for ex in _EXCHANGES:
+            try:
+                items = tf.exchanges.get_instruments(ex, instrument_type=instrument_type)
+                for it in items or []:
+                    item = it if isinstance(it, dict) else {}
+                    symbol = item.get("symbol")
+                    if not symbol:
+                        continue
+                    rows.append({
+                        "symbol": str(symbol),
+                        "name": item.get("name") or str(symbol),
+                    })
+            except Exception as e:  # noqa: BLE001
+                logger.warning("get_instruments(%s, type=%s) failed: %s", ex, instrument_type, e)
 
     if not rows:
         return pl.DataFrame()

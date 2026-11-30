@@ -478,6 +478,38 @@ def test_instrument_catalog_can_be_checked_from_data_source_settings(gx):
         provider.close()
 
 
+def test_etf_catalog_uses_hsefund_and_keeps_asset_type_separate(gx):
+    def handler(request):
+        p = request.url.params
+        assert p["Action"] == "10006"
+        assert p["markettype"] == "HSEFUND"
+        assert p["routemarkets"] == "0,1"
+        offset = int(p["start"])
+        return httpx.Response(
+            200,
+            json={
+                "max": "3",
+                "start": str(offset),
+                "StockCode": ["159001", "510300"] if offset == 0 else ["588000"],
+                "MarketSN": [0, 1] if offset == 0 else [1],
+                "StockName": ["货币ETF", "沪深300ETF"] if offset == 0 else ["科创50ETF"],
+            },
+        )
+
+    provider = gx.provider.Provider(client=make_client(gx, handler), batch_size=2)
+    try:
+        rows = provider.get_instruments("etf")
+        assert [row["symbol"] for row in rows] == [
+            "159001.SZ",
+            "510300.SH",
+            "588000.SH",
+        ]
+        assert {row["asset_type"] for row in rows} == {"etf"}
+        assert {row["type"] for row in rows} == {"etf"}
+    finally:
+        provider.close()
+
+
 def test_universe_rejects_duplicate_or_changing_pages(gx):
     universe = importlib.import_module("gxquotes_test_plugin.universe")
     with (

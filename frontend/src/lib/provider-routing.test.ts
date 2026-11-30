@@ -11,6 +11,7 @@ const CAPS: Pick<CapabilityRoute, 'id' | 'field'>[] = [
   { id: 'depth5', field: 'depth5_data_provider' },
   { id: 'financial', field: 'financial_data_provider' },
   { id: 'full_minute', field: 'full_minute_data_provider' },
+  { id: 'trade_detail', field: 'trade_detail_data_provider' },
 ]
 
 const ALL_FIELDS: ProviderField[] = [
@@ -21,6 +22,7 @@ const ALL_FIELDS: ProviderField[] = [
   'depth5_data_provider',
   'financial_data_provider',
   'full_minute_data_provider',
+  'trade_detail_data_provider',
 ]
 
 const DEMO = 'demo_source'
@@ -29,7 +31,7 @@ describe('buildProviderRouting', () => {
   it('接管声明过的全部能力, 包括 depth5 与 full_minute', () => {
     const routing = buildProviderRouting(
       DEMO,
-      ['realtime', 'depth5', 'daily', 'minute', 'full_minute'],
+      ['realtime', 'depth5', 'daily', 'minute', 'full_minute', 'trade_detail'],
       CAPS,
     )
     expect(routing.daily_data_provider).toBe(DEMO)
@@ -37,12 +39,13 @@ describe('buildProviderRouting', () => {
     expect(routing.minute_data_provider).toBe(DEMO)
     expect(routing.depth5_data_provider).toBe(DEMO)
     expect(routing.full_minute_data_provider).toBe(DEMO)
+    expect(routing.trade_detail_data_provider).toBe(DEMO)
   })
 
   it('未声明的能力回落默认源, 不残留上一个数据源', () => {
     const routing = buildProviderRouting(
       DEMO,
-      ['realtime', 'depth5', 'daily', 'minute', 'full_minute'],
+      ['realtime', 'depth5', 'daily', 'minute', 'full_minute', 'trade_detail'],
       CAPS,
     )
     expect(routing.adj_factor_provider).toBe('tickflow')

@@ -389,8 +389,9 @@ class DepthService:
             "symbol": pl.Utf8,
             "sealed_up": pl.Boolean,
             "sealed_down": pl.Boolean,
-            "ask1_vol": pl.Int64,
-            "bid1_vol": pl.Int64,
+            # 单位是手；零碎股可能形成小数手，不能用 Int64 静默截断。
+            "ask1_vol": pl.Float64,
+            "bid1_vol": pl.Float64,
             "status": pl.Utf8,
             "fetched_at": pl.Float64,
         })

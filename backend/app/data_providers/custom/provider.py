@@ -42,6 +42,16 @@ _REQUIRED = {
     # full_minute (全量分钟) 与 minute 同形: 当日窗口批量拉取, 字段映射一致
     "full_minute": {"symbol", "datetime", "open", "high", "low", "close", "volume"},
     "depth5": {"symbol", "asks", "bids"},
+    "trade_detail": {
+        "symbol",
+        "sequence",
+        "timestamp",
+        "price",
+        "volume_shares",
+        "cumulative_volume_shares",
+        "trade_count",
+        "sign",
+    },
     # minute/full_minute 的 amount(成交额)按契约可空 (docs/plugin-development.md:
     # 无法提供可靠成交额时应返回 null 不得伪造, 均价线降级显示 —), 不列为必填 —
     # 否则缺成交额的源整个被 validate 拒绝, 保存后源从列表消失
@@ -139,8 +149,8 @@ class GenericHTTPProvider(CheckedDailyClient):
                     errors.append(f"{dataset}: pct_unit 仅用于 realtime 数据集")
                 elif cfg.pct_unit not in ("percent", "decimal"):
                     errors.append(f"{dataset}: pct_unit 必须是 percent 或 decimal")
-            # depth5/financial 逐批只注入代码参数, 起止时间不参与请求, 不纳入重名检查
-            if dataset not in {"realtime", "depth5", "financial"}:
+            # depth5/financial/trade_detail 逐批只注入代码参数，起止时间不参与请求。
+            if dataset not in {"realtime", "depth5", "financial", "trade_detail"}:
                 request_params = [cfg.symbols_param, cfg.start_param, cfg.end_param]
                 if dataset in {"minute", "full_minute"}:
                     request_params.extend(

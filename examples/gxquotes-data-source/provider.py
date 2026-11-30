@@ -17,10 +17,12 @@ from .normalize import (
     DataError,
     bar_records,
     bars,
+    depth_books,
     empty_bars,
     identities,
     quotes,
     split_symbol,
+    trade_detail_records,
     wall_time,
 )
 
@@ -31,7 +33,7 @@ FREQUENCIES = {
     "30m": ("566", "Min30KLine", 30),
     "60m": ("567", "Min60KLine", 60),
 }
-DATASETS = ("daily", "minute", "realtime", "full_minute")
+DATASETS = ("daily", "minute", "realtime", "full_minute", "depth5", "trade_detail")
 logger = logging.getLogger(__name__)
 
 
@@ -51,7 +53,9 @@ def boundary(value, *, end=False):
     if value is None:
         value = datetime.now(SHANGHAI).replace(tzinfo=None)
     if isinstance(value, datetime):
-        return value.astimezone(SHANGHAI).replace(tzinfo=None) if value.tzinfo else value
+        return (
+            value.astimezone(SHANGHAI).replace(tzinfo=None) if value.tzinfo else value
+        )
     if isinstance(value, date):
         return datetime.combine(value, time.max if end else time.min)
     raise DataError("Expected date or datetime boundary")
@@ -96,7 +100,9 @@ class Provider:
             raise DataError("Missing K-line response column")
         return bars(chunks[0], sym, minute=minute), data
 
-    def iter_daily(self, symbols, start_time, end_time, asset_type="stock", on_chunk_done=None):
+    def iter_daily(
+        self, symbols, start_time, end_time, asset_type="stock", on_chunk_done=None
+    ):
         try:
             end = boundary(end_time, end=True).date()
             start = boundary(start_time).date() if start_time is not None else end
@@ -133,12 +139,22 @@ class Provider:
         except (GatewayError, DataError) as exc:
             raise ProviderRequestError(str(exc)) from None
 
-    def get_daily(self, symbols, start_time, end_time, asset_type="stock", on_chunk_done=None):
-        frames = list(self.iter_daily(symbols, start_time, end_time, asset_type, on_chunk_done))
+    def get_daily(
+        self, symbols, start_time, end_time, asset_type="stock", on_chunk_done=None
+    ):
+        frames = list(
+            self.iter_daily(symbols, start_time, end_time, asset_type, on_chunk_done)
+        )
         return pl.concat(frames).sort(["symbol", "date"]) if frames else empty_bars()
 
     def iter_minute(
-        self, symbols, start_time, end_time, asset_type="stock", freq="1m", on_chunk_done=None
+        self,
+        symbols,
+        start_time,
+        end_time,
+        asset_type="stock",
+        freq="1m",
+        on_chunk_done=None,
     ):
         try:
             if freq not in FREQUENCIES:
@@ -153,7 +169,9 @@ class Provider:
                 previous = None
                 locators = set()
                 covered = False
-                opening = datetime.combine(start.date(), time(9, 30)) + timedelta(minutes=minutes)
+                opening = datetime.combine(start.date(), time(9, 30)) + timedelta(
+                    minutes=minutes
+                )
                 target = max(start, opening)
                 for _ in range(256):
                     frame, raw = self._page(sym, params, key, minute=True)
@@ -162,12 +180,14 @@ class Provider:
                     listing = raw.get("ListDate")
                     if isinstance(listing, list) and len(listing) == 1 and listing[0]:
                         try:
-                            inception = datetime.strptime(str(listing[0]), "%Y%m%d").date()
+                            inception = datetime.strptime(
+                                str(listing[0]), "%Y%m%d"
+                            ).date()
                         except ValueError:
                             raise DataError("Invalid listing date") from None
-                        first_bar = datetime.combine(inception, time(9, 30)) + timedelta(
-                            minutes=minutes
-                        )
+                        first_bar = datetime.combine(
+                            inception, time(9, 30)
+                        ) + timedelta(minutes=minutes)
                         target = max(target, first_bar)
                     earliest = frame["datetime"].min()
                     if previous is not None and earliest >= previous:
@@ -204,12 +224,24 @@ class Provider:
             raise ProviderRequestError(str(exc)) from None
 
     def get_minute(
-        self, symbols, start_time, end_time, asset_type="stock", on_chunk_done=None, freq="1m"
+        self,
+        symbols,
+        start_time,
+        end_time,
+        asset_type="stock",
+        on_chunk_done=None,
+        freq="1m",
     ):
         frames = list(
-            self.iter_minute(symbols, start_time, end_time, asset_type, freq, on_chunk_done)
+            self.iter_minute(
+                symbols, start_time, end_time, asset_type, freq, on_chunk_done
+            )
         )
-        return pl.concat(frames).sort(["symbol", "datetime"]) if frames else empty_bars(True)
+        return (
+            pl.concat(frames).sort(["symbol", "datetime"])
+            if frames
+            else empty_bars(True)
+        )
 
     def _batches(self, symbols):
         symbols = list(dict.fromkeys(symbols))
@@ -237,7 +269,9 @@ class Provider:
             if {row["symbol"] for row in rows} != set(batch):
                 raise DataError("Incomplete snapshot security set")
             if any(row["timestamp"] is None for row in rows):
-                raise DataError("Missing exchange quote time; refusing an untimed current candle")
+                raise DataError(
+                    "Missing exchange quote time; refusing an untimed current candle"
+                )
             result.extend(rows)
         return result
 
@@ -258,6 +292,43 @@ class Provider:
     def get_realtime_indices(self, symbols):
         return self.get_realtime_symbols(symbols, asset_type="index")
 
+    def get_depth_batch(self, symbols):
+        try:
+            result = {}
+            for batch, params in self._batches(symbols):
+                raw = self._client.request({**params, "props": "0|1|2|24|595"})
+                books = depth_books(raw)
+                if set(books) != set(batch):
+                    raise DataError("Incomplete depth security set")
+                result.update(books)
+            return result
+        except (GatewayError, DataError) as exc:
+            raise ProviderRequestError(str(exc)) from None
+
+    def get_trade_details(self, symbol, count=100):
+        if (
+            isinstance(count, bool)
+            or not isinstance(count, int)
+            or not 1 <= count <= 1500
+        ):
+            raise ProviderRequestError("Trade-detail count must be between 1 and 1500")
+        try:
+            code, market = split_symbol(symbol)
+            raw = self._client.request(
+                {
+                    "Action": 10003,
+                    "code": code,
+                    "market": market,
+                    "detailtypes": "504",
+                    "504.count": -count,
+                    "props": "0|1|2|25|595",
+                    "outtype": 1,
+                }
+            )
+            return trade_detail_records(raw, symbol)
+        except (GatewayError, DataError) as exc:
+            raise ProviderRequestError(str(exc)) from None
+
     def get_intraday_batch(self, symbols, count=300, asset_type="stock"):
         if not 1 <= count <= 1500:
             raise ProviderRequestError("Minute count must be between 1 and 1500")
@@ -266,7 +337,12 @@ class Provider:
             today = trading_date()
             for batch, params in self._batches(symbols):
                 raw = self._client.request(
-                    {**params, "props": "0|1|2|12|30|34|595|501", "cqtype": 0, "501.count": -count}
+                    {
+                        **params,
+                        "props": "0|1|2|12|30|34|595|501",
+                        "cqtype": 0,
+                        "501.count": -count,
+                    }
                 )
                 returned = identities(raw)
                 series = raw.get("Min1KLine")
@@ -277,7 +353,9 @@ class Provider:
                 ):
                     raise DataError("Incomplete batch minute security set")
                 records = []
-                for index, (sym, items) in enumerate(zip(returned, series, strict=True)):
+                for index, (sym, items) in enumerate(
+                    zip(returned, series, strict=True)
+                ):
                     current = [
                         row
                         for row in bar_records(items, sym, minute=True)
@@ -289,7 +367,8 @@ class Provider:
                             values = data.get(key)
                             return (
                                 values[position]
-                                if isinstance(values, list) and len(values) == len(securities)
+                                if isinstance(values, list)
+                                and len(values) == len(securities)
                                 else None
                             )
 
@@ -301,7 +380,9 @@ class Provider:
                         stamp = cell("HQDateTime")
                         historical = bool(stamp) and wall_time(stamp).date() < today
                         halted = phase == 4 or suspension in (2, 3, 4, 98, 99)
-                        no_trades = volume == 0 or (volume == -999999 and phase in (0, 1, 2, 9))
+                        no_trades = volume == 0 or (
+                            volume == -999999 and phase in (0, 1, 2, 9)
+                        )
                         if not (halted or historical or no_trades):
                             raise DataError(
                                 "Missing current minute data for active or unverified security"
@@ -313,7 +394,11 @@ class Provider:
                             subset=["symbol", "datetime"], keep="last"
                         )
                     )
-            return pl.concat(frames).sort(["symbol", "datetime"]) if frames else empty_bars(True)
+            return (
+                pl.concat(frames).sort(["symbol", "datetime"])
+                if frames
+                else empty_bars(True)
+            )
         except (GatewayError, DataError) as exc:
             raise ProviderRequestError(str(exc)) from None
 
@@ -337,11 +422,22 @@ class Provider:
             elif dataset == "minute":
                 frames = [
                     self._page(
-                        sym, {**parameters(sym, "501"), "501.count": -3}, "Min1KLine", minute=True
+                        sym,
+                        {**parameters(sym, "501"), "501.count": -3},
+                        "Min1KLine",
+                        minute=True,
                     )[0]
                     for sym in symbols
                 ]
                 frame = pl.concat(frames)
+            elif dataset == "depth5":
+                rows = [
+                    {"symbol": symbol, **book}
+                    for symbol, book in self.get_depth_batch(symbols).items()
+                ]
+                frame = pl.DataFrame(rows)
+            elif dataset == "trade_detail":
+                frame = pl.DataFrame(self.get_trade_details(symbols[0], count=3))
             else:
                 raise DataError("Dataset not supported")
             return dict(
@@ -359,5 +455,10 @@ class Provider:
             )
         except (GatewayError, DataError, ProviderRequestError) as exc:
             return dict(
-                provider=self.name, dataset=dataset, rows=0, columns=[], preview=[], error=str(exc)
+                provider=self.name,
+                dataset=dataset,
+                rows=0,
+                columns=[],
+                preview=[],
+                error=str(exc),
             )

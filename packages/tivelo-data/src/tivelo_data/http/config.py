@@ -7,7 +7,14 @@ from pathlib import Path
 from typing import Any, Literal
 
 DatasetName = Literal[
-    "daily", "adj_factor", "realtime", "minute", "depth5", "full_minute", "financial"
+    "daily",
+    "adj_factor",
+    "realtime",
+    "minute",
+    "depth5",
+    "full_minute",
+    "financial",
+    "trade_detail",
 ]
 DEFAULT_TIMEOUT = 30.0
 MAX_TIMEOUT = 300.0
@@ -82,9 +89,14 @@ def minute_mapping_error(dataset: DatasetConfig, auth: AuthConfig) -> str | None
     if len(names) != len(set(names)):
         return "Minute scope, frequency, asset and authentication parameters must be distinct"
     for field_name, expression in dataset.transforms.items():
-        if (field_name not in fields or field_name not in (*MINUTE_PRICES, "volume", "amount")
-                or expression.strip() not in MINUTE_NUMERIC_SCALES):
-            return "Minute research transforms support numeric units only; supply local ISO timestamps"
+        if (
+            field_name not in fields
+            or field_name not in (*MINUTE_PRICES, "volume", "amount")
+            or expression.strip() not in MINUTE_NUMERIC_SCALES
+        ):
+            return (
+                "Minute research transforms support numeric units only; supply local ISO timestamps"
+            )
     return None
 
 
@@ -143,7 +155,16 @@ def config_from_dict(raw: dict[str, Any], path: Path | None = None) -> CustomSou
         name: _dataset_from_dict(cfg)
         for name, cfg in (raw.get("datasets") or {}).items()
         if name
-        in {"daily", "adj_factor", "realtime", "minute", "depth5", "full_minute", "financial"}
+        in {
+            "daily",
+            "adj_factor",
+            "realtime",
+            "minute",
+            "depth5",
+            "full_minute",
+            "financial",
+            "trade_detail",
+        }
         and isinstance(cfg, dict)
     }
     default_name = path.stem if path else "preview"

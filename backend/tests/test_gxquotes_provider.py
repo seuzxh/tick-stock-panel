@@ -67,6 +67,54 @@ def quote(codes=("600519",), markets=(1,)):
     )
 
 
+def gear10(levels=10):
+    return [
+        {
+            "BuyPrice": 1_465_500_000 - index * 10_000,
+            "BuyVolume": 2551 if index == 0 else (index + 1) * 100,
+            "SellPrice": 1_465_810_000 + index * 10_000,
+            "SellVolume": (index + 1) * 100,
+        }
+        for index in range(levels)
+    ]
+
+
+def trade_details():
+    return {
+        "StockCode": ["600519"],
+        "MarketSN": [1],
+        "StockName": ["贵州茅台"],
+        "MarketDate": [20261130],
+        "HQDateTime": [20261130153059],
+        "504.index_start": "4395",
+        "504.maxcount": "4400",
+        "DetailsOp": [
+            [
+                {
+                    "TimeH": 14,
+                    "TimeM": 56,
+                    "TimeS": 50,
+                    "Price": 1_465_010_000,
+                    "Volume": 700,
+                    "Sign": 2,
+                    "TotalVolume": 4_479_557,
+                    "NumTrades": 7,
+                },
+                {
+                    "TimeH": 15,
+                    "TimeM": 0,
+                    "TimeS": 0,
+                    "Price": 1_465_500_000,
+                    "Volume": 292_349,
+                    "Sign": 1,
+                    "TotalVolume": 4_775_406,
+                    "NumTrades": 516,
+                },
+            ]
+        ],
+    }
+
+
 def make_client(gx, handler, **kwargs):
     return gx.client.Client(
         "http://gateway.invalid",
@@ -327,6 +375,130 @@ def test_snapshot_validates_returned_set_and_quote_timestamp(gx):
         provider.close()
 
 
+def test_depth5_requests_gear10_and_normalizes_first_five_levels(gx):
+    def handler(request):
+        props = set(request.url.params["props"].split("|"))
+        assert {"0", "1", "2", "24", "595"} <= props
+        data = quote()
+        data["Gear10"] = [gear10()]
+        return httpx.Response(200, json=data)
+
+    provider = gx.provider.Provider(client=make_client(gx, handler))
+    try:
+        result = provider.get_depth_batch(["600519.SH"])
+    finally:
+        provider.close()
+
+    assert result == {
+        "600519.SH": {
+            "bid_prices": [1465.5, 1465.49, 1465.48, 1465.47, 1465.46],
+            "bid_volumes": [25.51, 2.0, 3.0, 4.0, 5.0],
+            "ask_prices": [1465.81, 1465.82, 1465.83, 1465.84, 1465.85],
+            "ask_volumes": [1.0, 2.0, 3.0, 4.0, 5.0],
+            "timestamp": 1796002260000,
+        }
+    }
+
+
+@pytest.mark.parametrize("malformed", ["wrong_identity", "short_book"])
+def test_depth5_rejects_incomplete_security_or_book(gx, malformed):
+    data = quote()
+    if malformed == "wrong_identity":
+        data["StockCode"] = ["000001"]
+    data["Gear10"] = [gear10(4 if malformed == "short_book" else 10)]
+    provider = gx.provider.Provider(
+        client=make_client(gx, lambda request: httpx.Response(200, json=data))
+    )
+    try:
+        with pytest.raises(Exception, match=r"security|证券|Gear|档"):
+            provider.get_depth_batch(["600519.SH"])
+    finally:
+        provider.close()
+
+
+def test_trade_detail_requests_action_10003_and_normalizes_l1_aggregates(gx):
+    def handler(request):
+        params = request.url.params
+        assert params["Action"] == "10003"
+        assert params["code"] == "600519" and params["market"] == "1"
+        assert params["detailtypes"] == "504" and params["504.count"] == "-2"
+        assert set(params["props"].split("|")) == {"0", "1", "2", "25", "595"}
+        return httpx.Response(200, json=trade_details())
+
+    provider = gx.provider.Provider(client=make_client(gx, handler))
+    try:
+        rows = provider.get_trade_details("600519.SH", count=2)
+    finally:
+        provider.close()
+
+    assert rows == [
+        {
+            "symbol": "600519.SH",
+            "sequence": 4395,
+            "timestamp": 1796021810000,
+            "price": 1465.01,
+            "volume_shares": 700,
+            "cumulative_volume_shares": 4_479_557,
+            "trade_count": 7,
+            "sign": 2,
+        },
+        {
+            "symbol": "600519.SH",
+            "sequence": 4396,
+            "timestamp": 1796022000000,
+            "price": 1465.5,
+            "volume_shares": 292_349,
+            "cumulative_volume_shares": 4_775_406,
+            "trade_count": 516,
+            "sign": 1,
+        },
+    ]
+
+
+@pytest.mark.parametrize("count", [0, 1501])
+def test_trade_detail_rejects_count_outside_protocol_limit_before_request(gx, count):
+    provider = gx.provider.Provider(
+        client=make_client(
+            gx,
+            lambda request: (_ for _ in ()).throw(AssertionError("network must not be called")),
+        )
+    )
+    try:
+        with pytest.raises(Exception, match=r"count|数量|1.*1500"):
+            provider.get_trade_details("600519.SH", count=count)
+    finally:
+        provider.close()
+
+
+@pytest.mark.parametrize(
+    ("malformed", "message"),
+    [
+        ("wrong_identity", r"identity|security|证券"),
+        ("date_mismatch", r"date|日期"),
+        ("missing_list", r"Missing.*detail|缺少.*明细"),
+        ("negative_price", r"price|价格|numeric"),
+    ],
+)
+def test_trade_detail_rejects_malformed_or_misattributed_rows(gx, malformed, message):
+    data = trade_details()
+    if malformed == "wrong_identity":
+        data["StockCode"] = ["000001"]
+    elif malformed == "date_mismatch":
+        data["MarketDate"] = [20261129]
+    elif malformed == "missing_list":
+        del data["DetailsOp"]
+    else:
+        data["DetailsOp"][0][0]["Price"] = -1
+    provider = gx.provider.Provider(
+        client=make_client(gx, lambda request: httpx.Response(200, json=data))
+    )
+    try:
+        with pytest.raises(Exception, match=message):
+            provider.get_trade_details("600519.SH", count=2)
+    finally:
+        provider.close()
+
+
 def test_batch_minutes_are_raw_today_only_and_identity_matched(gx, monkeypatch):
     def handler(request):
         p = request.url.params
@@ -411,7 +583,7 @@ def test_package_installs_and_serves_all_declared_datasets_from_zip(gx, tmp_path
     assert provider is not None
     assert all(
         loader.provider_has_dataset("gxquotes", dataset)
-        for dataset in ("daily", "minute", "realtime", "full_minute")
+        for dataset in ("daily", "minute", "realtime", "full_minute", "depth5", "trade_detail")
     )
     assert not loader.provider_has_dataset("gxquotes", "adj_factor")
     module = sys.modules[type(provider._current[0]).__module__]
@@ -427,6 +599,10 @@ def test_package_installs_and_serves_all_declared_datasets_from_zip(gx, tmp_path
             payload = quote()
             if "501" in params["props"].split("|"):
                 payload["Min1KLine"] = [[bar()]]
+            if "24" in params["props"].split("|"):
+                payload["Gear10"] = [gear10()]
+        elif params["Action"] == "10003":
+            payload = trade_details()
         else:
             key = "DayKLine" if params["klinetype"] == "500" else "Min1KLine"
             payload = response([bar()], key=key)
@@ -445,7 +621,11 @@ def test_package_installs_and_serves_all_declared_datasets_from_zip(gx, tmp_path
         assert snapshots[0]["last_price"] == 10.5
         frame = provider.get_intraday_batch(["600519.SH"], count=3)
         assert frame.height == 1 and frame["volume"].item() == 100.0
-        assert actions == ["10002", "10002", "10006", "10000", "10000"]
+        depth = provider.get_depth_batch(["600519.SH"])
+        assert depth["600519.SH"]["bid_volumes"][0] == 25.51
+        details = provider.get_trade_details("600519.SH", count=2)
+        assert len(details) == 2 and details[0]["symbol"] == "600519.SH"
+        assert actions == ["10002", "10002", "10006", "10000", "10000", "10000", "10003"]
     finally:
         provider.close()
     assert provider._client._http.is_closed

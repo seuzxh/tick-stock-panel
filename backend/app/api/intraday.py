@@ -148,6 +148,20 @@ def index_quotes(
     return {"rows": rows, "count": len(rows), "source": "realtime"}
 
 
+@router.get("/trade-details")
+def trade_details(
+    symbol: str = Query(pattern=r"^\d{6}\.(SH|SZ|BJ)$"),
+    count: int = Query(100, ge=1, le=1500),
+):
+    """Return current-session Level-1 aggregated details from the selected source."""
+    from app.services import trade_detail_service
+
+    try:
+        return trade_detail_service.get_trade_details(symbol, count=count)
+    except trade_detail_service.TradeDetailUnavailableError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
 @router.get("/stream")
 async def quote_stream(request: Request):
     """SSE 端点: 行情更新 + 告警推送 + 五档修正 + 复盘进度。

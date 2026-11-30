@@ -4,9 +4,9 @@
 
 ## 交付范围
 
-已实现 [外部插件源码及安装说明](../examples/gxquotes-data-source/README.md)：`daily`、`minute`、`realtime`、`full_minute`。插件仅负责取数、限流、规范化，沿用 TSP 的服务、缓存和落盘；未安装到生产环境、未改变生产路由。
+已实现 [外部插件源码及安装说明](../examples/gxquotes-data-source/README.md)：`daily`、`minute`、`realtime`、`full_minute`、`depth5`、`trade_detail`。插件负责取数、限流和供应商响应规范化；TSP 核心负责能力路由、五档持久化以及标准成交明细 REST 出口。未安装到生产环境、未改变生产路由。
 
-本轮属于 L2 外部数据源扩展，未修改宿主核心代码。提交基线是 `docs/market-data-architecture@4ad94c75`。收尾时核对远端 `main@62ed118a` 已有独立的 `gxquotes_minute` 插件（环境变量 `GXQUOTES_BASE_URL`）；本包名为 `gxquotes`，使用 `KLINE_API_BASE_URL`，不会替换该包或自动切换能力路由。两者的配置名与验证记录不能互换，本轮结果也不等于已在最新 main 或其发行包完成兼容验收。
+本轮属于外部数据源扩展，其中 Action 10003 只按 **L1 聚合成交明细**接入，不能称为 Level-2 逐笔。提交基线是 `docs/market-data-architecture@4ad94c75`。收尾时核对远端 `main@62ed118a` 已有独立的 `gxquotes_minute` 插件（环境变量 `GXQUOTES_BASE_URL`）；本包名为 `gxquotes`，使用 `KLINE_API_BASE_URL`，不会替换该包或自动切换能力路由。两者的配置名与验证记录不能互换，本轮结果也不等于已在最新 main 或其发行包完成兼容验收。
 
 | 组件 | 行为 |
 | --- | --- |
@@ -14,7 +14,18 @@
 | normalize | 显式交易所、原价、元/手/比例转换、北京墙钟时间；拒绝畸形列与非有限数值 |
 | universe | 10006 按代码顺序分页，核验总数/重复/排序，按北京时间每天原子刷新 |
 | provider | 有界日线/分钟迭代，完整快照及指数/ETF 补拉，批量分钟修复/最新更新 |
+| depth5 | Gear10 前五档标准化；价格为元、量为手、时间为 Unix 毫秒；非整数手不截断 |
+| trade_detail | Action 10003 / 属性 504 当日聚合记录；标准服务与 REST 路由；无 TickFlow 静默兜底 |
 | build/probe | ZIP 文件白名单打包；只读、小样本或显式全市场探测，输出脱敏 JSON |
+
+### 能力结论
+
+| 分类 | GXQuotes 能力 | 当前结论 |
+| --- | --- | --- |
+| 已接入并有协议样本 | 日 K、分钟 K、实时快照、全市场当日分钟、五档盘口、L1 聚合成交明细 | 插件声明并实现；仍须在实际部署环境切换路由后做现场验收 |
+| 已知限制 | 60 分钟历史、成交明细历史日期 | 60 分钟大窗口异常；`504.date` 样本未生效，因此只声明当前交易日 |
+| 待确认后再规划 | 集合竞价成交明细 | 尚未完成目标字段、日期、分页和宿主标准契约验证，不进入插件清单 |
+| 当前不可替换 | 除权因子、财务数据、Level-2 逐笔成交/逐笔委托/委托队列 | 没有已验证的等价协议与标准映射；Action 10003 不是 Level-2 证据 |
 
 ## 请求与字段依据
 
@@ -30,6 +41,8 @@
 | 595 / 27 时间 | 同属性表 §2：`HQDateTime` / `TimeStamp` | 【实测确认】该网关午休时 595 保持 11:29:59，27 接近服务器当前时间；采用 595，不把 27 当行情更新证明 |
 | 30 / 33 / 34 | 同属性表 §2：`NowTrdPhase` / `Instrument` / `SuspFlag` | 【实测确认】3 只停牌股开高低/量额为 -999999，交易阶段为 4，停牌标志为 2/3；映射为空，保留证券身份 |
 | 1500 上市日期 | 同属性表 §2：`ListDate`，字符串 | 【文档确认】用于已确认上市边界；【实测确认】本轮 600519 返回空字符串，不能视作通用可用的股票上市日来源 |
+| 24 Gear10 | 同属性表 §2：十档买卖盘口 | 【实测确认】600519 返回十档；标准 `depth5` 截取前五档，价格÷1e6、量÷100，2551 股保留为 25.51 手 |
+| 10003 / 504 DetailsOp | 通用业务接口文档的成交明细 Action；属性表 §2 的 `DetailsOp` | 【实测确认】`detailtypes=504`、负 `504.count` 返回当日聚合记录及分页元数据；字段含时分秒、价、量、累计量、成交笔数和原始 Sign |
 | 其他分钟频率 | 同属性表 §2：502/565/566/567 | 【实测确认】600519 当日 5/15/30 分钟为 48/16/8 根；【文档存疑】60 分钟大窗口返回旧日期，详见下文，未通过验收 |
 
 ## 实测记录
@@ -37,6 +50,10 @@
 本轮 GET 只读请求使用授权网关，无交易操作。早期 10000 两股/五资产样本确认股票、指数、ETF、北证编码；后续全市场测试显式限制为 100 只一批。
 
 【实测确认】原价/后复权 A/B：10000 与 10002 对 600519 同一根分钟 K，`cqtype=0` 原始 `ClosePrice=1464570000`；`cqtype=2` 为 `8965169000`，两种 Action 一致。这里只证明该组合的复权参数有效，不代表复权因子能力已接入。
+
+【实测确认】2026-11-30 收盘后对 600519 的最小盘口请求返回完整 Gear10。标准化取前五档，价格由微元转元，数量由股转手；样本中的 2551 股得到 25.51 手，证明持久层必须使用浮点量而不是整数截断。
+
+【实测确认】2026-11-30 收盘后 Action 10003、属性 504、`504.count=-5` 返回 `DetailsOp` 以及 `504.index_start/maxcount/locator`。每行包含 `TimeH/TimeM/TimeS/Price/Volume/Sign/TotalVolume/NumTrades`。追加 `504.date=20261127` 的样本仍返回 2026-11-30，因此当前实现只开放当日查询；`Sign` 缺少已验证枚举语义，保留原始整数而不推测主动买卖方向。
 
 【实测确认】分钟历史样本：600519，2026-11-20 09:31 至 2026-11-30 11:30，共 1,560 行；固定五标的当日修复请求曾返回 600 行，均为当前日，股票/指数/ETF/北证均有返回。
 
@@ -68,17 +85,16 @@
 
 ## 测试记录与环境边界
 
-- 基线行情路由测试：39 项通过。
-- 最终定向回归：新增适配、ZIP、HTTP 日志与探测测试 34 项，以及原有行情路由测试 39 项，合计 **73 项通过**。其中本机 HTTP 模拟网关测试需允许本机端口监听；受限沙箱内会因绑定端口被禁止而失败，获准在沙箱外运行后通过。
-- 首次后端全量测试（Homebrew Python 3.13.3）：4,987 通过、19 失败、58 报错、13 跳过、1 xfailed。失败链路指向未修改的引擎运行时验证器：Homebrew 标准库的 `libpython3.13.a` 是符号链接，被拒绝为 unverifiable file。
-- 在未修改原检出中运行 `test_tivelo_execution_integration.py::test_published_data_snapshot_drives_the_independent_daily_runner` 复现相同错误。改用隔离安装的 CPython 3.13.3 后，该用例通过。没有改动运行时验证逻辑绕过检查。
-- 中间一次隔离 Python 复测停在约 32%，未作为通过证据。最终在独立 CPython 3.13.3 环境执行完整后端回归：**5,072 项通过、13 项跳过、1 项预期失败、537 条警告**，耗时 835.62 秒；进程退出码为 0。
-- 安装 ZIP 后四类已声明能力的实际 Provider 调用、关闭连接，以及宿主外部插件冷启动/升级/回退集成测试合计 35 项通过（含上述 34 项适配测试，不重复累加）。
-- 新增 Python 文件 Ruff 检查与格式检查通过；MkDocs 严格构建通过；源码 ZIP 已生成。GitHub 交付状态以本分支提交及 PR 为准；生产路由未切换。
+- 初版 0.1.0 的 2026-11-30 基线行情路由与适配验证记录保留在 Git 历史；本节以下以 0.2.0 的最终工作树为准。
+- 盘口、持久化、插件包、能力矩阵、成交明细服务/API、检查脚本、冷升级/回滚及相关行情链路定向回归：**160 项通过**。
+- 前端能力路由 Vitest：**7 项通过**；TypeScript `tsc -b` 通过。
+- 最小真实调用：600519 Gear10 正常产出五档并保留非整数手；Action 10003 返回 5 条、8 个标准字段，证券身份一致。请求地址和完整响应未写入报告或仓库。
+- 独立 CPython 3.13.3 完整后端回归：**5,128 项通过、7 项跳过、1 项预期失败、537 条警告**，耗时 762.55 秒；进程退出码为 0。
+- 新增/相关 Python 文件 Ruff 检查与格式检查通过；MkDocs 严格构建通过；源码 ZIP 已生成。生产路由未切换。
 
-完整回归执行 `python -m pytest -q`。在全量运行期间，仅扩充了 ZIP 安装集成测试及文档，插件实现未改变；扩充后的适配与宿主生命周期测试单独复跑 35 项通过。上述计数不能相加为不同用例总数。
+完整回归执行 `python -m pytest -q`。第一次完整运行跨越北京时间午夜，捕获了一个测试日期冻结问题，同时“所有路由”测试暴露共享 HTTP 配置尚未识别第八个标准能力；分别确认根因后只补齐共享数据集契约，统一日期下单测通过，第二次完整回归退出码为 0。
 
-安装包版本 `0.1.0`，白名单内六个源码/说明文件与已检验工作树一致。交付 ZIP 的 SHA-256：`5168a3b249112a18564d3cee1108e1a1a416b812a4705f63dcd9907d95818fcd`。重新打包因 ZIP 时间戳可能得到不同摘要，须重新核验；网关配置不包含在包中。
+安装包版本 `0.2.0`，白名单内六个源码/说明文件与已检验工作树一致。交付 ZIP 的 SHA-256：`740433de5d7e788937d3f02fbf8f3887343c91d84b795a40890d8753c34dc551`。重新打包因 ZIP 时间戳可能得到不同摘要，须重新核验；网关配置不包含在包中。
 
 首次全量测试的失败项清单保留在本文末尾，以区别于本插件的定向测试结果。
 
@@ -113,7 +129,7 @@
 ```bash
 backend/.venv/bin/python scripts/probe_gxquotes.py
 backend/.venv/bin/python scripts/probe_gxquotes.py --full-market --output /tmp/gxquotes-report.json
-python3 scripts/build_gxquotes_plugin.py --output /tmp/gxquotes-0.1.0.zip
+python3 scripts/build_gxquotes_plugin.py --output /tmp/gxquotes-0.2.0.zip
 ```
 
 `KLINE_API_BASE_URL` 必须配置在运行命令的环境；不要把地址粘进仓库文件。`--full-market` 会进行完整证券枚举和行情轮询。测试在 backend 目录执行 `python -m pytest tests/test_gxquotes_provider.py -q`。
@@ -129,6 +145,33 @@ UV_MANAGED_PYTHON=1 UV_PROJECT_ENVIRONMENT=.venv-managed uv sync --frozen --extr
 ```
 
 测试中的本机 HTTP 服务和引擎子进程需要相应执行权限；不要通过删测试或绕过引擎完整性校验使环境报错消失。
+
+## 自动化数据检查
+
+`scripts/check_market_data.py` 把发布流水线和现场验收需要的只读检查统一为一份 JSON 报告：
+
+- `--mode api`：经 TSP 服务检查健康状态、数据源加载、`daily` / `minute` / `realtime` / `full_minute` / `depth5` / `trade_detail` 的最终路由、分钟刷新状态，以及样本日 K、分钟 K 和最多 20 条 L1 聚合成交明细。它不绕过宿主直接访问 GXQuotes，因此能证明实际服务路由，而不只是供应商接口可达。
+- `--mode storage`：扫描日线股票、指数、ETF 和分钟股票、ETF 的 Parquet，检查日期覆盖、业务键重复、OHLCV 合法性、分区日期和样本标的历史分钟完整性。当日分钟可能仍在形成，完整性检查会跳过当前交易日。
+- `--mode all`：同时执行上述两类检查。`--strict` 会让任何警告阻断发布。
+
+示例：
+
+```bash
+TSP_API_BASE_URL=http://127.0.0.1:3018 \
+  backend/.venv/bin/python scripts/check_market_data.py \
+  --mode api --expect-provider gxquotes \
+  --symbols 600519.SH,000001.SZ \
+  --output /tmp/market-data-api.json
+
+DATA_DIR=/path/to/tsp-data \
+  backend/.venv/bin/python scripts/check_market_data.py \
+  --mode storage --strict \
+  --output /tmp/market-data-storage.json
+```
+
+API 模式读取 `TSP_API_BASE_URL`，storage 模式读取 `DATA_DIR`；二者都可用同名命令行参数覆盖。这里的 TSP 地址不同于供应商插件读取的 `KLINE_API_BASE_URL`。报告会脱敏，不记录服务 URL、网关 URL或数据目录绝对路径。退出码 `0` 表示通过，`1` 表示数据失败或严格模式警告，`2` 表示配置、连接、响应或文件读取错误。
+
+该脚本是运行态和最终落盘抽查，不替代 `probe_gxquotes.py` 的供应商协议探测，也不宣称完成全市场、完整交易时段或长期稳定性验收。流水线使用前应准备已启动的 TSP 服务和代表性数据目录；详细命令、GitHub Actions artifact 示例及运维边界见[插件说明](../examples/gxquotes-data-source/README.md#运行时数据检查)。
 
 <details>
 <summary>首次 Homebrew 环境全量测试失败项（后续以隔离解释器复测）</summary>

@@ -1,6 +1,6 @@
 # GXQuotes 外部行情源插件
 
-TSP Provider v1 源码包，适配 GXQuotes 使用的中焯 HTTP 网关。使用宿主已有的 `httpx` 和 `polars`，不要求安装 `tzt-api`，不改 TSP 核心服务、缓存或数据库。
+TSP Provider v1 源码包，适配 GXQuotes 使用的中焯 HTTP 网关。使用宿主已有的 `httpx` 和 `polars`，不要求安装 `tzt-api`。历史 K 线继续沿用宿主缓存与数据库；五档及 L1 聚合成交明细通过标准能力路由接入。
 
 ## 能力
 
@@ -8,15 +8,23 @@ TSP Provider v1 源码包，适配 GXQuotes 使用的中焯 HTTP 网关。使用
 - `minute`：1/5/15/30 分钟已实测，宿主分钟归档使用 1 分钟。60 分钟仅保留协议映射，当前网关大窗口返回异常，未通过验收，请勿用于生产。`iter_minute` 使用 locator 向前翻页、去重并裁剪区间。
 - `realtime`：按代码排序枚举全 A 股证券池，再分批取完整快照；支持自选/详情股票、ETF 及指数补拉。
 - `full_minute`：批量当日 1 分钟修复和最新几根增量更新。每批最多 100 只，复用请求限流；活跃且已成交证券缺少当日分钟时整轮报错，停牌、无成交或休市记录需有元数据佐证。
+- `depth5`：Action 10000 属性 24 `Gear10` 的前五档，价格转元、数量由股转手；保留零碎股形成的非整数手数。
+- `trade_detail`：Action 10003 属性 504 `DetailsOp` 的当日 L1 聚合成交明细。它是网关按价格/时刻聚合的记录，不是 Level-2 逐笔成交。
 
-不提供 `adj_factor`、`depth5` 或 `financial`。复权继续使用单独配置的、已验证可用的因子来源。首版验证限于 macOS 源码环境，Docker/桌面制品和完整交易时段稳定性尚未验收。
+不提供 `adj_factor` 或 `financial`。复权继续使用单独配置的、已验证可用的因子来源。首版验证限于 macOS 源码环境，Docker/桌面制品和完整交易时段稳定性尚未验收。
+
+| 状态 | 能力 | 边界 |
+| --- | --- | --- |
+| 已接入 | 日 K、1 分钟历史、实时快照、全市场当日分钟、五档盘口、L1 聚合成交明细 | 60 分钟大窗口未通过；成交明细仅当前交易日 |
+| 待协议与实测确认 | 集合竞价明细、可指定历史日期的成交明细 | 当前网关对 `504.date` 的样本请求仍返回当日，不能声明历史能力 |
+| 不可由当前实现替换 | 除权因子、财务数据、Level-2 逐笔/委托队列 | Action 10003 不能冒充 Level-2 逐笔 |
 
 ## 构建、安装
 
 在 TSP 仓库根目录执行：
 
 ```bash
-python3 scripts/build_gxquotes_plugin.py --output /tmp/gxquotes-0.1.0.zip
+python3 scripts/build_gxquotes_plugin.py --output /tmp/gxquotes-0.2.0.zip
 ```
 
 1. 在 **后端进程** 环境配置 `KLINE_API_BASE_URL` 为自己的授权网关地址，不带 `/reqxml`。不要将地址写进 ZIP 或 Git。Docker 使用部署环境配置；桌面进程也必须实际继承该变量。
@@ -40,6 +48,10 @@ python3 scripts/build_gxquotes_plugin.py --output /tmp/gxquotes-0.1.0.zip
 
 证券池按北京时间每天首次使用重新枚举，轮内校验总数、代码顺序和唯一性；日内证券池变化需重建 Provider。固定池保证标的覆盖，不保证各批数据处于同一时刻。
 
+盘口使用属性 24 的十档结构，但标准 `depth5` 只截取一至五档。五档数量单位为手，2551 股必须保留为 25.51 手。盘口时间使用属性 595，并按北京时间转换为 Unix 毫秒；证券集合不一致或任一证券少于五档时整批失败。
+
+成交明细请求固定为 Action 10003、`detailtypes=504`、负 `504.count`，单次最多 1500 条。输出字段为 `symbol/sequence/timestamp/price/volume_shares/cumulative_volume_shares/trade_count/sign`；量保持股单位，`sign` 保留网关原始整数，不推测买卖方向。证券身份、交易日或行结构不一致会失败。宿主接口为 `GET /api/intraday/trade-details`，响应 `kind` 固定为 `l1_aggregated`，明确区别于 Level-2。
+
 ## 验证与性能
 
 在仓库根目录使用后端环境：
@@ -55,4 +67,61 @@ backend/.venv/bin/python scripts/probe_gxquotes.py --full-market --output /tmp/g
 
 【实测确认，2026-11-30 收盘后，600519】当日 5/15/30 分钟分别取得 48/16/8 根，末根均为 15:00。60 分钟 `567.count=-1500` 仅返回 2025-05-19 至 2025-10-16 的 408 根；相同参数改为 `-3` 却返回 2026-11-30 最近 3 根。此网关的大窗口 60 分钟不能据小窗口可用而视为可用，当前日期裁剪可能返回空表；其结果不应作为完整历史证明。
 
+【实测确认，2026-11-30 收盘后，600519】Gear10 返回完整十档；五档适配可保留 2551 股为 25.51 手。Action 10003 属性 504 返回 `TimeH/TimeM/TimeS/Price/Volume/Sign/TotalVolume/NumTrades`；指定历史日期的样本仍返回 2026-11-30，因此当前只声明当日聚合明细。
+
 实际验证记录、已知边界及测试结果见仓库 `docs/gxquotes-validation.md`。本包尚未自动安装到生产工作台，也没有切换其数据路由。
+
+## 运行时数据检查
+
+仓库根目录的 `scripts/check_market_data.py` 可在发布流水线或人工验收时只读检查宿主 API、最终能力路由和 Parquet 落盘结果。它通过 TSP API 验证 GXQuotes 是否真正成为生效路由，不直接请求供应商网关，也不会刷新缓存、拉取全市场或修改行情文件。
+
+```bash
+# 检查运行中的 TSP 服务、六项能力路由、刷新状态、样本日/分钟 K 和成交明细
+TSP_API_BASE_URL=http://127.0.0.1:3018 \
+  backend/.venv/bin/python scripts/check_market_data.py \
+  --mode api --expect-provider gxquotes \
+  --symbols 600519.SH,000001.SZ \
+  --output /tmp/market-data-api.json
+
+# 检查本地 Parquet 覆盖、重复、OHLCV、分区和历史分钟完整性
+DATA_DIR=/path/to/tsp-data \
+  backend/.venv/bin/python scripts/check_market_data.py \
+  --mode storage --strict \
+  --output /tmp/market-data-storage.json
+
+# 发布前同时执行两类检查
+TSP_API_BASE_URL=http://127.0.0.1:3018 DATA_DIR=/path/to/tsp-data \
+  backend/.venv/bin/python scripts/check_market_data.py \
+  --mode all --strict --expect-provider gxquotes \
+  --output market-data-check.json
+```
+
+`TSP_API_BASE_URL` 是运行中的 TSP 后端地址；它与插件使用的 `KLINE_API_BASE_URL` 不是同一个配置。`DATA_DIR` 指向 TSP 行情数据根目录。也可分别使用 `--api-base-url` 和 `--data-dir`；命令行参数优先。报告不会写入 API 地址、GXQuotes 网关地址或数据目录绝对路径。
+
+状态分为 `pass`、`warn`、`fail`、`error` 和 `skip`。默认警告不阻断发布；`--strict` 将警告升级为失败。退出码约定如下：
+
+| 退出码 | 含义 |
+| ---: | --- |
+| 0 | 所有检查通过，或仅有非严格模式警告 |
+| 1 | 数据检查失败，或严格模式下出现警告 |
+| 2 | 配置、连接、响应格式或读取执行错误 |
+
+GitHub Actions 可把 JSON 保存为流水线 artifact。API 模式要求 TSP 后端已启动；storage 模式要求流水线能访问待发布的数据目录。若某一条件不具备，应明确只运行另一模式，不能用空目录冒充完整验收。
+
+```yaml
+- name: Check market data
+  env:
+    TSP_API_BASE_URL: ${{ secrets.TSP_API_BASE_URL }}
+    DATA_DIR: ${{ runner.temp }}/tsp-data
+  run: |
+    backend/.venv/bin/python scripts/check_market_data.py \
+      --mode all --strict --expect-provider gxquotes \
+      --output market-data-check.json
+
+- name: Upload market-data report
+  if: always()
+  uses: actions/upload-artifact@v4
+  with:
+    name: market-data-check
+    path: market-data-check.json
+```

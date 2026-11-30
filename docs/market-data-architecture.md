@@ -73,6 +73,7 @@ flowchart TB
 | `minute` | 标的分钟历史、分时与监控输入 | `get_minute`，可选 `iter_minute` |
 | `full_minute` | 盘中全市场分钟落盘 | `get_intraday_batch`；可选 `get_intraday_latest` |
 | `depth5` | 五档盘口旁路 | `get_depth_batch` |
+| `trade_detail` | 单标的当日 L1 聚合成交明细 | `get_trade_details` |
 | `financial` | 财务及历史股本 | `get_financials` |
 
 Provider 通过注册表加载，以 `config.datasets` 声明能力。适配器只声明真实可用的数据集；上层依赖标准数据，不依赖供应商响应。各能力的缺失或失败处理并不完全相同，必须查看对应服务；特别是显式选择的实时源不可用时，不应假定系统会自动切到其他源。
@@ -88,6 +89,8 @@ Provider 通过注册表加载，以 `config.datasets` 声明能力。适配器�
 | `volume` | 日线、实时及现有分钟契约使用手 | 供应商若给股，显式除以 100；盘口量同样检查 |
 | `amount` | 元 | 万元、千元等在边界转换 |
 | `change_pct` | 实时入口为小数比值 | `0.0366` 表示 3.66% |
+| 五档数量 | 手，允许小数 | 2551 股应为 25.51 手，不能按整数截断 |
+| 聚合成交量 | 股 | `trade_detail` 保留股单位；不能与 K 线/盘口的手混用 |
 | `turnover_rate` | 实时入口为小数比值；enriched 为百分数值 | `0.05` 在入口表示 5%，不能重复换算 |
 | 实时 `timestamp` | Unix 毫秒 | 尽量保留供应商行情时间，避免用本地接收时间掩盖陈旧数据 |
 | 分钟 `datetime` | 北京墙钟时间，naive datetime | 显式完成时区转换，不能把 UTC 数字直接去掉时区 |
@@ -307,7 +310,7 @@ localStorage 仅持久化成功的慢变查询，例如设置、能力矩阵、�
 
 ## gxquotes 接入建议
 
-具体方案见 [GXQuotes 接入计划](gxquotes-integration-plan.md)：当前客户端使用 HTTP 拉取；外部插件的日 K、分钟 K、固定证券列表批量快照及全市场最新分钟已完成小范围或单轮实测，完整交易时段性能仍待验收。[实施与验证记录](gxquotes-validation.md)列出数据口径、停牌处理、延迟与未通过验收的能力。以下表格保留通用选型参考。
+具体方案见 [GXQuotes 接入计划](gxquotes-integration-plan.md)：当前客户端使用 HTTP 拉取；外部插件已接入日 K、分钟 K、固定证券列表批量快照、全市场最新分钟、Gear10 前五档和 Action 10003 当日 L1 聚合成交明细。五档与聚合明细走独立能力路由，后者通过 REST 按需查询，不写入 K 线 Parquet，也不进入实时快照 Polars 表。完整交易时段性能仍待验收。[实施与验证记录](gxquotes-validation.md)列出数据口径、停牌处理、延迟与未通过验收的能力。以下表格保留通用选型参考。
 
 ### 入口选择
 
@@ -335,7 +338,7 @@ localStorage 仅持久化成功的慢变查询，例如设置、能力矩阵、�
 
 使用 `GET /api/data/workload` 观察 `executed`、`cache_hit`、`shared`、`failed`、`rejected` 及缓存 entries、bytes、pending。还应记录实际源调用次数、完整轮次耗时、行情年龄、内存和磁盘增长；不能只用 HTTP 响应时间评价接入效率。
 
-验收至少覆盖：完整快照与部分补拉、股票与 ETF 隔离、指数失败保留、价格和量额转换、分钟时区、因子修订、同键并发去重、换源途中请求、发布中断以及多窗口刷新。逐笔归档和多副本集中行情服务不属于现有插件自动提供的能力，需要单独评估。
+验收至少覆盖：完整快照与部分补拉、股票与 ETF 隔离、指数失败保留、价格和量额转换、分钟时区、因子修订、盘口档位与零碎手数、聚合明细身份与日期、同键并发去重、换源途中请求、发布中断以及多窗口刷新。`trade_detail` 是按需读取的 L1 聚合记录；Level-2 逐笔归档和多副本集中行情服务不属于现有插件自动提供的能力，需要单独评估。
 
 ## 源码与验证入口
 

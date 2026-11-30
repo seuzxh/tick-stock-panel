@@ -1,4 +1,4 @@
-"""Exercise all seven workbench data routes through a real v1 ZIP across process restarts."""
+"""Exercise all eight workbench data routes through a real v1 ZIP across process restarts."""
 
 import io
 import json
@@ -19,8 +19,14 @@ ENTRY = """from pathlib import Path
 from app.data_providers.custom.config import load_config
 from app.data_providers.custom.provider import GenericHTTPProvider
 
+class Provider(GenericHTTPProvider):
+    def get_trade_details(self, symbol, count=100):
+        cfg = self._dataset("trade_detail")
+        rows = self._request_rows(cfg, symbols=[symbol])
+        return self._mapped_frame(cfg, rows).head(count).to_dicts()
+
 def create():
-    return GenericHTTPProvider(load_config(Path(__file__).with_name("source.yaml")))
+    return Provider(load_config(Path(__file__).with_name("source.yaml")))
 """
 
 
@@ -40,6 +46,16 @@ def _sample(release, day):
             symbol=SYMBOL,
             asks=[[price + level / 100, level * 10] for level in range(1, 6)],
             bids=[[price - level / 100, level * 20] for level in range(1, 6)],
+        ),
+        "trade_detail": dict(
+            symbol=SYMBOL,
+            sequence=release,
+            timestamp=1_796_007_600_000,
+            price=price,
+            volume_shares=100,
+            cumulative_volume_shares=100 * release,
+            trade_count=release,
+            sign=0,
         ),
     }
 
@@ -134,6 +150,7 @@ def _verify(client, release, day):
     assert provider.get_intraday_batch([SYMBOL])["close"].item() == samples["full_minute"]["close"]
     assert provider.get_realtime()[0]["last_price"] == samples["realtime"]["last_price"]
     assert provider.get_depth_batch([SYMBOL])[SYMBOL]["bids"] == samples["depth5"]["bids"]
+    assert provider.get_trade_details(SYMBOL, count=1) == [samples["trade_detail"]]
     assert provider.get_financials("metrics", [SYMBOL])["eps"].item() == samples["financial"]["eps"]
 
 

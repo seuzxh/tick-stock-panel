@@ -13,7 +13,7 @@ Provider 在接口边界完成单位、标的和复权口径转换。新增来�
 
 开发者可从 [源码 ZIP 模板](../examples/data-source-plugin/README.md)开始。交给 AI 时，要求它核对 `Provider.name`、清单能力和方法签名，覆盖正常、空结果、上游失败与单位转换。测试通过后再用设置页试拉对应能力。[AI 接入与验收](./ai-integration.md#开发并导入扩展)
 
-GXQuotes 外部插件示例实现日 K、分钟 K、完整实时快照和批量当日分钟，沿用本页 Provider 契约。[源码与安装说明](../examples/gxquotes-data-source/README.md) · [验证记录与上线边界](gxquotes-validation.md)。启用旧分钟库前须完成原价基准迁移；该示例未提供除权因子能力。
+GXQuotes 外部插件示例实现日 K、分钟 K、完整实时快照、批量当日分钟、五档盘口和当日 L1 聚合成交明细，沿用本页 Provider 契约。[源码与安装说明](../examples/gxquotes-data-source/README.md) · [验证记录与上线边界](gxquotes-validation.md)。启用旧分钟库前须完成原价基准迁移；该示例未提供除权因子或财务能力。
 
 ## 快速上手
 
@@ -36,7 +36,7 @@ display_name: "我的数据源"                 # 设置页显示名
 runtime: none                            # 运行时类型: node | python | none
 entry: app.plugins.my_source.provider:MyProvider   # provider 类的导入路径
 check: app.plugins.my_source.bridge:availability   # 可用性检测函数(可选)
-datasets: [realtime]                     # 支持: daily/adj_factor/minute/realtime/depth5/full_minute/financial
+datasets: [realtime]                     # 支持: daily/adj_factor/minute/realtime/depth5/full_minute/financial/trade_detail
 api_key_env: MY_SOURCE_API_KEY           # (可选)声明后设置页提供 Key 输入框
 hidden: false                            # (可选)true = 已加载但对设置页隐藏,不注册不展示
 description: |
@@ -204,6 +204,10 @@ class MyProvider:
     def get_depth_batch(self, symbols: list[str]) -> dict[str, dict]:
         """(声明 depth5 时实现)五档盘口, 返回以 symbol 为键的标准盘口字典。"""
 
+    def get_trade_details(self, symbol: str, count: int = 100) -> list[dict]:
+        """(声明 trade_detail 时实现)单标的当前交易日 L1 聚合成交明细。
+        count 必须限制在 1..1500；不得把聚合记录标为 Level-2 逐笔。"""
+
     def get_financials(self, table, symbols, latest_only=False) -> pl.DataFrame:
         """财务数据(声明 financial 数据集时实现, table 见 financial_sync 调用)。"""
 
@@ -217,6 +221,7 @@ class MyProvider:
 ```
 
 `get_depth_batch` 返回结构如下。价格和数量数组均按一档到五档排列;数量单位为“手”,
+允许零碎股换算出的非整数手数（例如 2551 股为 25.51 手），不得取整或按股数透传；
 `timestamp` 为毫秒 Unix 时间戳。服务层按 capability 的 `batch` / `rpm` 统一分片限速,
 provider 不应自行切换或回退到其他数据源。
 
@@ -231,6 +236,28 @@ provider 不应自行切换或回退到其他数据源。
     },
 }
 ```
+
+`trade_detail` 是独立可路由能力，目前没有 TickFlow 兜底。显式选中的插件不可用、
+未声明数据集或返回畸形结果时，服务返回不可用/上游错误，不得静默切换来源。
+`get_trade_details` 的每行必须包含以下字段：
+
+```python
+{
+    "symbol": "600519.SH",
+    "sequence": 42,                    # 上游批次内稳定序号
+    "timestamp": 1796007600000,        # 北京交易日/时刻换算的 Unix 毫秒
+    "price": 1465.50,                  # 元
+    "volume_shares": 100,              # 股
+    "cumulative_volume_shares": 10000, # 股
+    "trade_count": 1,
+    "sign": 0,                         # 上游原始整数；无文档依据时不推测买卖方向
+}
+```
+
+标准 REST 出口 `GET /api/intraday/trade-details` 返回
+`{provider, kind: "l1_aggregated", symbol, count, rows}`。该契约表示 L1 聚合明细，
+不等于逐笔成交、逐笔委托或委托队列；供应商若只给当前交易日，也必须在说明中明确，
+不得接受历史日期参数后仍返回当日数据。
 
 ### 历史分钟请求与流式接口
 

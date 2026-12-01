@@ -8,6 +8,7 @@
 - 【文档确认】属性 0/1/2 分别为 `StockCode`、`MarketSN`、`StockName`，来自《行情3.0股票属性ID_v1.229》第 2 章。
 - 【文档确认】`JHSASH`、`HSEFUND`、`JHSIND` 分别表示京沪深 A 股、沪深 ETF、京沪深指数，来自《行情3.0市场类型说明_v1.22》第 1、1.1 节。
 - 【实测确认】2026-12-01 已完成三类目录的全量只读分页验证，结果见[验证报告](validation.md)。
+- 【离线验证】`backend/tests/test_gxquotes_provider.py` 覆盖三类目录分页、资产隔离、无效指数代码过滤及目录变化失败。
 
 ## 资产类型与市场范围
 

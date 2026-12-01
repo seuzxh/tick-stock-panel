@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import re
-from datetime import datetime, time
+from datetime import date, datetime, time
 from zoneinfo import ZoneInfo
 
 import polars as pl
@@ -187,7 +187,9 @@ def depth_books(data: dict) -> dict[str, dict]:
     return out
 
 
-def trade_detail_records(data: dict, expected_symbol: str) -> list[dict]:
+def trade_detail_records(
+    data: dict, expected_symbol: str, expected_date: date
+) -> list[dict]:
     """Normalize current-session L1 aggregated details (property 504)."""
     if identities(data) != [expected_symbol]:
         raise DataError("Unexpected trade-detail security identity")
@@ -206,6 +208,8 @@ def trade_detail_records(data: dict, expected_symbol: str) -> list[dict]:
         raise DataError("Invalid trade-detail market date") from None
     if wall_time(quote_dates[0]).date() != trade_date:
         raise DataError("Trade-detail market date does not match quote date")
+    if trade_date != expected_date:
+        raise DataError("Trade-detail market date does not match expected session")
 
     chunks = data.get("DetailsOp")
     if (
@@ -301,6 +305,11 @@ def bar_records(items: list, sym: str, *, minute=False) -> list[dict]:
             row[field] = number(item.get(key), 1e6)
             if row[field] < 0:
                 raise DataError("Negative K-line price")
+        if not (
+            row["low"] <= row["open"] <= row["high"]
+            and row["low"] <= row["close"] <= row["high"]
+        ):
+            raise DataError("K-line OHLC falls outside the high-low envelope")
         row["volume"] = number(item.get("PeriodVolume"), 100)
         row["amount"] = number(item.get("PeriodTurnover"), 1e4, optional=True)
         if row["volume"] < 0 or (row["amount"] is not None and row["amount"] < 0):

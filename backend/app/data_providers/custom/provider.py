@@ -121,6 +121,11 @@ class GenericHTTPProvider(CheckedDailyClient):
 
     def validate(self) -> list[str]:
         errors: list[str] = []
+        if type(self) is GenericHTTPProvider and "trade_detail" in self.config.datasets:
+            errors.append(
+                "trade_detail: direct YAML sources are unsupported; "
+                "install a Python provider implementing get_trade_details"
+            )
         for dataset, cfg in self.config.datasets.items():
             if cfg.research_profile is not None and cfg.research_profile not in RESEARCH_PROFILES.get(dataset, ()):
                 errors.append(f"{dataset}: unknown research profile")

@@ -7,6 +7,7 @@ Provider 扩展方法 `get_stock_boards(symbols)` 通过 TZT Action 10000 的三
 - 【文档确认】属性 900 `CoIndBlkIdx` 为所属行业板块，901 `CoBlkIdx` 为所属板块，923 `RegionBlkIdx` 为地域板块，来自《行情3.0股票属性ID_v1.229》第 2 章。
 - 【文档确认】关联证券属性需要使用 `[propID].props` 指定内部字段，来自《通用业务接口文档_v197》“参数格式说明”。
 - 【实测确认】2026-12-01 对 600667 得到 20 条去重关系；行业与地域可分别同目录及正向成员交叉验证。
+- 【离线验证】`backend/tests/test_gxquotes_provider.py` 覆盖 900/901/923 合并、目录交叉校验、去重和 `source_props` 审计字段。
 
 ## 请求格式
 

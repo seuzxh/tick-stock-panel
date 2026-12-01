@@ -138,14 +138,55 @@ def test_ext_snapshot_replace_removes_rows_missing_from_new_snapshot(tmp_path: P
     assert written == 1
     assert_frame_equal(pl.read_parquet(target), current)
 
-    empty = pl.DataFrame(schema={"symbol": pl.Utf8, "board": pl.Utf8})
+    # Real provider extensions return ``[]`` for a legitimate empty complete
+    # snapshot, which reaches this boundary as a zero-column frame.
+    empty = pl.DataFrame()
     assert ext_svc.write_ext_parquet(
         empty,
         config,
         tmp_path,
         replace_snapshot=True,
     ) == 0
-    assert_frame_equal(pl.read_parquet(target), empty)
+    assert_frame_equal(
+        pl.read_parquet(target),
+        pl.DataFrame(schema={"symbol": pl.Utf8, "board": pl.Utf8}),
+    )
+
+
+def test_ext_snapshot_replace_keeps_multiple_boards_per_symbol(tmp_path: Path) -> None:
+    config = ExtConfig(
+        id="stock_boards",
+        label="个股板块关系",
+        mode="snapshot",
+        fields=[
+            ExtField("symbol", "string"),
+            ExtField("board_id", "string"),
+            ExtField("name", "string"),
+        ],
+    )
+    current = pl.DataFrame(
+        {
+            "symbol": ["600667.SH", "600667.SH"],
+            "board_id": [
+                "gxquotes:industry:991002",
+                "gxquotes:concept:993583",
+            ],
+            "name": ["工程咨询服务", "光伏概念"],
+        }
+    )
+
+    written = ext_svc.write_ext_parquet(
+        current,
+        config,
+        tmp_path,
+        replace_snapshot=True,
+    )
+
+    assert written == 2
+    assert_frame_equal(
+        pl.read_parquet(tmp_path / "ext_data" / "stock_boards" / "part.parquet"),
+        current,
+    )
 
 
 def test_fix_symbol_format_interrupted_keeps_partition(tmp_path: Path, crash) -> None:

@@ -8,6 +8,7 @@ TSP 的 `full_minute` 能力通过 Provider `get_intraday_batch` 和 `get_intrad
 - 【文档确认】属性 501 为 `Min1KLine`，来自《行情3.0股票属性ID_v1.229》第 2 章。
 - 【文档确认】`[propID].count` 可控制记录属性数量，记录类请求单次最多 1,500 条。
 - 【实测确认】2026-11-30/12-01 已验证多证券当日 1 分钟 K 与项目解析。
+- 【离线验证】`backend/tests/test_gxquotes_provider.py` 覆盖批量形状、当日过滤、活跃证券缺失失败以及停牌/无成交空列表。
 
 ## 请求格式
 

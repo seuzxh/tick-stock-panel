@@ -7,6 +7,7 @@ TSP 的 `depth5` 能力通过 Provider `get_depth_batch` 调用 TZT Action 10000
 - 【文档确认】Action 10000 多证券格式来自《通用业务接口文档_v197》。
 - 【文档确认】属性 24 名称为 `Gear10`，类型为 10 档数组，来自《行情3.0股票属性ID_v1.229》第 2 章。
 - 【实测确认】2026-11-30 已验证五档价格、量和交易所时间的解析。
+- 【离线验证】`backend/tests/test_gxquotes_provider.py` 覆盖十档取前五档、非整数手、证券集合、档位长度和时间校验。
 
 ## 请求格式
 
@@ -37,14 +38,17 @@ GET {KLINE_API_BASE_URL}/reqxml?Action=10000&codes=600519|1,000001|0&routemarket
 
 ```json
 {
-  "symbol": "600519.SH",
-  "bid_prices": [1465.5, 1465.49, 1465.48, 1465.47, 1465.46],
-  "bid_volumes": [25.51, 2.0, 3.0, 4.0, 5.0],
-  "ask_prices": [1465.81, 1465.82, 1465.83, 1465.84, 1465.85],
-  "ask_volumes": [1.0, 2.0, 3.0, 4.0, 5.0],
-  "timestamp": 1796021810000
+  "600519.SH": {
+    "bid_prices": [1465.5, 1465.49, 1465.48, 1465.47, 1465.46],
+    "bid_volumes": [25.51, 2.0, 3.0, 4.0, 5.0],
+    "ask_prices": [1465.81, 1465.82, 1465.83, 1465.84, 1465.85],
+    "ask_volumes": [1.0, 2.0, 3.0, 4.0, 5.0],
+    "timestamp": 1796021810000
+  }
 }
 ```
+
+`get_depth_batch` 以标准证券代码为外层键，盘口对象本身不重复携带 `symbol`。
 
 - `BuyPrice` / `SellPrice` ÷ 1e6，得到元；
 - `BuyVolume` / `SellVolume` ÷ 100，得到手；

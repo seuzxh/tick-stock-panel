@@ -8,6 +8,7 @@ TSP 的 `daily` 能力通过 Provider `get_daily` / `iter_daily` 调用 TZT Acti
 - 【文档确认】属性 500 名称为 `DayKLine`，来自《行情3.0股票属性ID_v1.229》第 2 章。
 - 【文档确认】K 线等记录类请求单次最多 1,500 条，来自《通用业务接口文档_v197》参数格式说明 PS。
 - 【实测确认】2026-11-30/12-01 已验证股票、ETF、普通指数的原价日 K 请求与项目解析。
+- 【离线验证】`backend/tests/test_gxquotes_provider.py` 覆盖原价参数、日期分段、单位换算、身份核验和异常 OHLC 拒绝。
 
 ## 日期范围请求
 

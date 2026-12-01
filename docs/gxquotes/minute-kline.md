@@ -8,6 +8,7 @@ TSP 的 `minute` 能力通过 Provider `get_minute` / `iter_minute` 调用 TZT A
 - 【文档确认】分钟属性映射来自《行情3.0股票属性ID_v1.229》第 2 章。
 - 【文档确认】记录类单次最多 1,500 条；负 `count` 表示从 locator 向前取。
 - 【实测确认】2026-11-30 已验证 1/5/15/30 分钟；2026-12-01 已验证 60 分钟的分段异常和 `-1000 + locator` 兼容方案。
+- 【离线验证】`backend/tests/test_gxquotes_provider.py` 覆盖五种频率、locator 前进、范围覆盖、页边界去重和异常 OHLC 拒绝。
 
 ## 频率映射
 
@@ -55,10 +56,10 @@ GET {KLINE_API_BASE_URL}/reqxml?Action=10002&code=600519&market=1&klinetype=567&
 下一页只透传服务端给出的起始 locator：
 
 ```http
-GET {KLINE_API_BASE_URL}/reqxml?Action=10002&code=600519&market=1&klinetype=567&cqtype=0&567.count=-1000&567.locator=<opaque-start-locator>&outtype=1
+GET {KLINE_API_BASE_URL}/reqxml?Action=10002&code=600519&market=1&klinetype=567&cqtype=0&props=0|1|2|3|4|191|190|519|1500&567.count=-1000&567.locator=<opaque-start-locator>&outtype=1&rights=0
 ```
 
-locator 是不透明令牌，调用方不能自行计算、解码或跨证券复用。
+后续页保留首屏的 `props`、`rights=0` 及其余请求参数，只追加服务端返回的 locator。locator 是不透明令牌，调用方不能自行计算、解码或跨证券复用；HTTP 客户端负责 URL 编码。
 
 ## 分页流程
 

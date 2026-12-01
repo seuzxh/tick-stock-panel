@@ -8,6 +8,7 @@ TSP 的 `trade_detail` 能力通过 Provider `get_trade_details(symbol,count)` �
 - 【文档确认】属性 504 名称为 `DetailsOp`、含义为盘中明细；属性 25 为市场日期，属性 595 为当前行情时间，来自《行情3.0股票属性ID_v1.229》第 2 章。
 - 【文档确认】记录类请求单次最多 1,500 条。
 - 【实测确认】2026-11-30 已验证当日成交明细、索引起点和字段换算。
+- 【离线验证】`backend/tests/test_gxquotes_provider.py` 覆盖请求上限、标准字段、过期场次、周末场次、身份和畸形记录拒绝。
 
 ## 请求格式
 
@@ -58,9 +59,9 @@ GET {KLINE_API_BASE_URL}/reqxml?Action=10003&code=600519&market=1&detailtypes=50
   "sequence": 4395,
   "timestamp": 1796021810000,
   "price": 1465.01,
-  "volume": 700,
-  "total_volume": 4479557,
-  "num_trades": 7,
+  "volume_shares": 700,
+  "cumulative_volume_shares": 4479557,
+  "trade_count": 7,
   "sign": 2
 }
 ```
@@ -69,9 +70,9 @@ GET {KLINE_API_BASE_URL}/reqxml?Action=10003&code=600519&market=1&detailtypes=50
 | --- | --- | --- |
 | `MarketDate` + `TimeH/M/S` | `timestamp` | 组合为北京时间后转 Unix 毫秒 |
 | `Price` | `price` | ÷ 1e6，元 |
-| `Volume` | `volume` | 保留原始股数，不转为手 |
-| `TotalVolume` | `total_volume` | 保留原始累计股数 |
-| `NumTrades` | `num_trades` | 该聚合记录包含的成交笔数 |
+| `Volume` | `volume_shares` | 保留原始股数，不转为手 |
+| `TotalVolume` | `cumulative_volume_shares` | 保留原始累计股数 |
+| `NumTrades` | `trade_count` | 该聚合记录包含的成交笔数 |
 | `Sign` | `sign` | 保留供应商整数枚举，不自行猜测买卖方向 |
 
 成交量在这里保留“股”，有意不同于快照和 K 线标准输出中的“手”。调用方不能混用单位。
@@ -80,7 +81,7 @@ GET {KLINE_API_BASE_URL}/reqxml?Action=10003&code=600519&market=1&detailtypes=50
 
 - `count` 必须为整数 1–1,500，布尔值也不接受；
 - 响应证券必须与请求完全一致；
-- `MarketDate` 必须与 `HQDateTime` 的日期一致；
+- `MarketDate` 必须与 `HQDateTime` 的日期一致，并匹配 Provider 预期的当前交易所场次；工作日拒绝旧日或未来场次，周末只接受上一个周五；
 - `DetailsOp` 必须为单证券的二维列表；合法空列表返回空结果；
 - `504.index_start` 必须是非负整数；
 - 时间分量必须构成合法时刻，价格必须大于 0，量与成交笔数不得为负；

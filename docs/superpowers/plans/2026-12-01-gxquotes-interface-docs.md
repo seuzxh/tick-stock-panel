@@ -65,7 +65,7 @@
 - [ ] Document Action 10002 day-K request windows, `cqtype=0`, `DayKLine` response fields, unit conversion and date clipping in `daily-kline.md`.
 - [ ] Document all five minute frequencies, locator paging, `count=-1000`, coverage/fail-closed rules and the 60-minute discrepancy in `minute-kline.md`.
 - [ ] For each file, verify all Action/props/market claims against official documents and mark evidence as 【文档确认】/【实测确认】/【文档存疑】.
-- [ ] Run `rg -n "KLINE_API_BASE_URL=http|101\.230\.91\.21" docs/gxquotes`; expected: no output.
+- [ ] From the repository root, run `git grep -n -E 'KLINE_API_BASE_URL[[:space:]]*=[[:space:]]*https?://' -- .`; when the private `KLINE_API_BASE_URL` is present in the environment, also scan the entire repository and generated site with an exact fixed-string match. Expected: no output.
 - [ ] Commit with DCO: `docs(gxquotes): document catalogs and kline interfaces`.
 
 ### Task 3: 实时、批量分钟、盘口和成交明细文档

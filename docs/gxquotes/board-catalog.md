@@ -8,6 +8,7 @@ Provider 扩展方法 `get_board_catalog(category)` 通过 TZT Action 10007 获�
 - 【文档确认】`subtype=0/1/2/3` 分别代表行业、概念、地域、风格板块，来自同文档“参数格式说明”。
 - 【文档确认】属性 906 为 `CoLeadStock` 领涨股，属性 514 为 `PxChgPct` 涨跌幅，来自《行情3.0股票属性ID_v1.229》第 2 章。
 - 【实测确认】2026-12-01 当次网关得到行业 86、概念 429、地域 31、风格 67 项，四类都能解析领涨股。这些是现场快照，不是协议常量。
+- 【离线验证】`backend/tests/test_gxquotes_provider.py` 覆盖四类 subtype、market 44 身份、领涨股、分页总数变化和类别隔离。
 
 ## 分类和身份
 

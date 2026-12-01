@@ -7,8 +7,11 @@ Provider 扩展方法 `get_board_members(category,code)` 通过 TZT Action 10005
 - 【文档确认】Action 10005 来自《通用业务接口文档_v197》“板块菜单排行接口（多股票）——10005”。
 - 【文档确认】`block.type=1` 表示按板块指数代码查询，`block.include=0` 表示不把板块指数自身混入结果，来自同文档“参数格式说明”。
 - 【实测确认】2026-12-01 对行业板块 991002 得到 48 只唯一成分，不含 991002 本身。
+- 【离线验证】`backend/tests/test_gxquotes_provider.py` 覆盖分类目录预检、稳定分页、排除板块自身和合法空快照。
 
 ## 请求格式
+
+Provider 先调用[板块目录](board-catalog.md)确认 `code` 确实属于调用方给出的 `category`，再发起成分请求。Action 10005 本身只接收板块代码，无法单独证明分类；目录中不存在的“分类 + 代码”组合会在请求成分前失败。
 
 ```http
 GET {KLINE_API_BASE_URL}/reqxml?Action=10005&block=991002&block.type=1&block.include=0&routemarkets=0,1,103&props=0|1|2&sort=0&direction=0&start=0&count=100&outtype=1

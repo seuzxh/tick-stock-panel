@@ -183,6 +183,12 @@ def test_bar_raw_units_and_no_zero_fabrication(gx):
         gx.normalize.bars([bad], "600519.SH", minute=True)
 
 
+def test_bar_rejects_ohlc_outside_high_low_envelope(gx):
+    bad = bar(close=95_000_000)
+    with pytest.raises(gx.normalize.DataError, match=r"OHLC|high|low|高|低"):
+        gx.normalize.bars([bad], "600519.SH", minute=True)
+
+
 def test_transport_errors_are_redacted_and_missing_errorno_is_success(gx):
     with make_client(gx, lambda r: httpx.Response(200, json={"StockCode": []})) as client:
         assert client.request({"Action": 10000}) == {"StockCode": []}
@@ -646,6 +652,9 @@ def test_board_members_exclude_board_itself_and_page_stably(gx):
         )
 
     provider = gx.provider.Provider(client=make_client(gx, handler), batch_size=2)
+    provider.get_board_catalog = lambda category: [
+        {"code": "991002", "name": "工程咨询服务"}
+    ]
     try:
         rows = provider.get_board_members("industry", "991002")
         assert [row["symbol"] for row in rows] == [
@@ -673,8 +682,40 @@ def test_board_members_accept_empty_full_snapshot(gx):
         )
 
     provider = gx.provider.Provider(client=make_client(gx, handler))
+    provider.get_board_catalog = lambda category: [
+        {"code": "991002", "name": "工程咨询服务"}
+    ]
     try:
         assert provider.get_board_members("industry", "991002") == []
+    finally:
+        provider.close()
+
+
+def test_board_members_reject_code_from_a_different_category_before_request(gx):
+    called = False
+
+    def handler(request):
+        nonlocal called
+        called = True
+        return httpx.Response(
+            200,
+            json={
+                "max": "0",
+                "start": "0",
+                "StockCode": [],
+                "MarketSN": [],
+                "StockName": [],
+            },
+        )
+
+    provider = gx.provider.Provider(client=make_client(gx, handler))
+    provider.get_board_catalog = lambda category: [
+        {"code": "993583", "name": "光伏概念"}
+    ]
+    try:
+        with pytest.raises(Exception, match=r"catalog|目录|category|分类"):
+            provider.get_board_members("concept", "991002")
+        assert not called
     finally:
         provider.close()
 
@@ -839,7 +880,7 @@ def test_depth5_rejects_incomplete_security_or_book(gx, malformed):
         provider.close()
 
 
-def test_trade_detail_requests_action_10003_and_normalizes_l1_aggregates(gx):
+def test_trade_detail_requests_action_10003_and_normalizes_l1_aggregates(gx, monkeypatch):
     def handler(request):
         params = request.url.params
         assert params["Action"] == "10003"
@@ -848,6 +889,7 @@ def test_trade_detail_requests_action_10003_and_normalizes_l1_aggregates(gx):
         assert set(params["props"].split("|")) == {"0", "1", "2", "25", "595"}
         return httpx.Response(200, json=trade_details())
 
+    monkeypatch.setattr(gx.provider, "trading_date", lambda: datetime(2026, 11, 30).date())
     provider = gx.provider.Provider(client=make_client(gx, handler))
     try:
         rows = provider.get_trade_details("600519.SH", count=2)
@@ -902,7 +944,9 @@ def test_trade_detail_rejects_count_outside_protocol_limit_before_request(gx, co
         ("negative_price", r"price|价格|numeric"),
     ],
 )
-def test_trade_detail_rejects_malformed_or_misattributed_rows(gx, malformed, message):
+def test_trade_detail_rejects_malformed_or_misattributed_rows(
+    gx, monkeypatch, malformed, message
+):
     data = trade_details()
     if malformed == "wrong_identity":
         data["StockCode"] = ["000001"]
@@ -912,12 +956,49 @@ def test_trade_detail_rejects_malformed_or_misattributed_rows(gx, malformed, mes
         del data["DetailsOp"]
     else:
         data["DetailsOp"][0][0]["Price"] = -1
+    monkeypatch.setattr(gx.provider, "trading_date", lambda: datetime(2026, 11, 30).date())
     provider = gx.provider.Provider(
         client=make_client(gx, lambda request: httpx.Response(200, json=data))
     )
     try:
         with pytest.raises(Exception, match=message):
             provider.get_trade_details("600519.SH", count=2)
+    finally:
+        provider.close()
+
+
+def test_trade_detail_rejects_response_outside_expected_session(gx, monkeypatch):
+    monkeypatch.setattr(gx.provider, "trading_date", lambda: datetime(2026, 12, 1).date())
+    provider = gx.provider.Provider(
+        client=make_client(
+            gx,
+            lambda request: httpx.Response(200, json=trade_details()),
+        )
+    )
+    try:
+        with pytest.raises(Exception, match=r"session|date|日期|交易日"):
+            provider.get_trade_details("600519.SH", count=2)
+    finally:
+        provider.close()
+
+
+def test_trade_detail_accepts_previous_friday_during_weekend(gx, monkeypatch):
+    data = trade_details()
+    data["MarketDate"] = [20261204]
+    data["HQDateTime"] = [20261204153059]
+    monkeypatch.setattr(gx.provider, "trading_date", lambda: datetime(2026, 12, 6).date())
+    provider = gx.provider.Provider(
+        client=make_client(
+            gx,
+            lambda request: httpx.Response(200, json=data),
+        )
+    )
+    try:
+        rows = provider.get_trade_details("600519.SH", count=2)
+        assert len(rows) == 2
+        assert datetime.fromtimestamp(
+            rows[0]["timestamp"] / 1000, tz=gx.normalize.SHANGHAI
+        ).date() == datetime(2026, 12, 4).date()
     finally:
         provider.close()
 

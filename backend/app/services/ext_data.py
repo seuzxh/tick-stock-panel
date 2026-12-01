@@ -936,10 +936,26 @@ def write_ext_parquet(
     if tf and (tf not in df.columns or df[tf].null_count()):
         raise ValueError(f"扩展数据时间字段 '{tf}' 缺失或为空, 原数据保持不变")
 
+    # A complete provider snapshot may legitimately be ``[]``.  Construct its
+    # declared zero-row shape explicitly: adding scalar null literals to a
+    # zero-column frame would otherwise manufacture one all-null row.
+    if df.is_empty() and not df.columns:
+        df = pl.DataFrame(
+            schema={
+                field.name: _POLARS_DTYPE_MAP.get(field.dtype, pl.Utf8)
+                for field in config.fields
+            }
+        )
+
     # Normalize configured types before merging: an initially empty float column
     # and a later integer/float observation still belong to the same field.
     df = cast_df_to_schema(df, config.fields)
     key = ["symbol" if "symbol" in df.columns else df.columns[0]]
+    # Complete relationship snapshots are one-to-many by symbol.  Their
+    # provider-scoped board identity is part of the business key, otherwise a
+    # stock belonging to multiple boards is silently collapsed to one row.
+    if replace_snapshot and "board_id" in df.columns and "board_id" not in key:
+        key.append("board_id")
     if tf and tf in df.columns and tf not in key:
         key.append(tf)
 

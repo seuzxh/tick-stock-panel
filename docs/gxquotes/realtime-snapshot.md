@@ -8,6 +8,7 @@ TSP 的 `realtime` 能力通过 Provider `get_realtime`、`get_realtime_symbols`
 - 【文档确认】快照属性名称和单位来自《行情3.0股票属性ID_v1.229》第 1.2 节和第 2 章。
 - 【文档确认】多证券接口默认上限为 100 只；当前 Provider 也把 `batch_size` 限制为 1–100。
 - 【实测确认】2026-11-30/12-01 已验证沪、深、北股票快照、交易所时间与字段换算。
+- 【离线验证】`backend/tests/test_gxquotes_provider.py` 覆盖固定列表批次、缺证券、缺行情时间、停牌哨兵和补拉失败保留旧值。
 
 ## 请求格式
 

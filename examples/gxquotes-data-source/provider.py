@@ -49,6 +49,12 @@ def trading_date():
     return datetime.now(SHANGHAI).date()
 
 
+def trade_detail_session_date(day=None):
+    """Expected current exchange session; weekends retain Friday's close."""
+    day = day or trading_date()
+    return day - timedelta(days=day.weekday() - 4) if day.weekday() >= 5 else day
+
+
 def availability():
     return (
         (True, "")
@@ -127,6 +133,12 @@ class Provider:
         from .boards import fetch_members
 
         try:
+            # Action 10005 receives only the board code and cannot prove its
+            # category.  Resolve the provider-scoped identity first so callers
+            # cannot relabel an industry snapshot as concept/style/region.
+            catalog = self.get_board_catalog(category)
+            if not any(str(item.get("code")) == str(code) for item in catalog):
+                raise DataError("Board code is absent from the requested category catalog")
             return fetch_members(
                 self._client, category, code, batch_size=self.batch_size
             )
@@ -389,7 +401,7 @@ class Provider:
                     "outtype": 1,
                 }
             )
-            return trade_detail_records(raw, symbol)
+            return trade_detail_records(raw, symbol, trade_detail_session_date())
         except (GatewayError, DataError) as exc:
             raise ProviderRequestError(str(exc)) from None
 

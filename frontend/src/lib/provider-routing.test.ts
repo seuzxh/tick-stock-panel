@@ -4,6 +4,7 @@ import { DEFAULT_ROUTING, buildProviderRouting } from '@/lib/provider-routing'
 
 /** 与后端能力注册表同形的路由能力 (id = 数据集名, field = 偏好字段)。 */
 const CAPS: Pick<CapabilityRoute, 'id' | 'field'>[] = [
+  { id: 'instruments', field: 'instruments_data_provider' },
   { id: 'daily', field: 'daily_data_provider' },
   { id: 'adj_factor', field: 'adj_factor_provider' },
   { id: 'realtime', field: 'realtime_data_provider' },
@@ -11,9 +12,11 @@ const CAPS: Pick<CapabilityRoute, 'id' | 'field'>[] = [
   { id: 'depth5', field: 'depth5_data_provider' },
   { id: 'financial', field: 'financial_data_provider' },
   { id: 'full_minute', field: 'full_minute_data_provider' },
+  { id: 'trade_detail', field: 'trade_detail_data_provider' },
 ]
 
 const ALL_FIELDS: ProviderField[] = [
+  'instruments_data_provider',
   'daily_data_provider',
   'adj_factor_provider',
   'realtime_data_provider',
@@ -21,6 +24,7 @@ const ALL_FIELDS: ProviderField[] = [
   'depth5_data_provider',
   'financial_data_provider',
   'full_minute_data_provider',
+  'trade_detail_data_provider',
 ]
 
 const DEMO = 'demo_source'
@@ -29,20 +33,22 @@ describe('buildProviderRouting', () => {
   it('接管声明过的全部能力, 包括 depth5 与 full_minute', () => {
     const routing = buildProviderRouting(
       DEMO,
-      ['realtime', 'depth5', 'daily', 'minute', 'full_minute'],
+      ['instruments', 'realtime', 'depth5', 'daily', 'minute', 'full_minute', 'trade_detail'],
       CAPS,
     )
     expect(routing.daily_data_provider).toBe(DEMO)
+    expect(routing.instruments_data_provider).toBe(DEMO)
     expect(routing.realtime_data_provider).toBe(DEMO)
     expect(routing.minute_data_provider).toBe(DEMO)
     expect(routing.depth5_data_provider).toBe(DEMO)
     expect(routing.full_minute_data_provider).toBe(DEMO)
+    expect(routing.trade_detail_data_provider).toBe(DEMO)
   })
 
   it('未声明的能力回落默认源, 不残留上一个数据源', () => {
     const routing = buildProviderRouting(
       DEMO,
-      ['realtime', 'depth5', 'daily', 'minute', 'full_minute'],
+      ['realtime', 'depth5', 'daily', 'minute', 'full_minute', 'trade_detail'],
       CAPS,
     )
     expect(routing.adj_factor_provider).toBe('tickflow')

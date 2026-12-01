@@ -92,7 +92,7 @@ Parquet 的逻辑唯一键不能写成数据库强制主键。没有约束或默
 
 转换必须明确表达式或算法，不能仅写“归一化”。重点核实证券代码、资产类型、交易日、时间戳、成交量、成交额、比例／百分数、原价／复权价、单次／累计因子及可选字段语义。不得使用根据数值大小猜测单位的转换规则。
 
-gxquotes SDK 来源及映射已整理于[转换契约](market-data-research/provider-contracts.md)和[接入计划](gxquotes-integration-plan.md)；真实网关权限、时间字段与完整市场覆盖仍需探测。当前不是已实现的插件。
+gxquotes SDK 来源及映射已整理于[转换契约](market-data-research/provider-contracts.md)和[接入计划](gxquotes/integration-plan.md)；插件代码已实现，真实网关权限、时间字段与完整市场覆盖仍需在安装和生产切换前验收。
 
 ### 3.2 贯穿同一数据的样例链
 
@@ -179,7 +179,7 @@ docs/market-data-research/
     └── inspect_runtime.py
 ```
 
-另有 [gxquotes 接入阶段计划](gxquotes-integration-plan.md)，与现有[架构概述](market-data-architecture.md)互相补充；不创建重复的空目录树。
+另有 [GXQuotes 接口与改造文档](gxquotes/README.md)及[接入阶段计划](gxquotes/integration-plan.md)，与现有[架构概述](market-data-architecture.md)互相补充。
 
 ## 六、证据与完成标准
 

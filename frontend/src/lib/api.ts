@@ -2276,6 +2276,7 @@ export interface PluginDataSourceItem {
 
 /** 数据源路由偏好字段 (每个能力一个, 与后端能力注册表一一对应) */
 export type ProviderField =
+  | 'instruments_data_provider'
   | 'daily_data_provider'
   | 'adj_factor_provider'
   | 'minute_data_provider'
@@ -2283,6 +2284,7 @@ export type ProviderField =
   | 'depth5_data_provider'
   | 'realtime_data_provider'
   | 'financial_data_provider'
+  | 'trade_detail_data_provider'
 
 /** 能力路由矩阵中的一个候选源 (candidates 只含当前确实可提供该能力的源) */
 export interface CapabilityCandidate {
@@ -2315,6 +2317,25 @@ export interface CapabilityRoute {
 export interface CapabilityMatrix {
   tickflow_tier?: string                           // TickFlow 当前档位基础名 (none/free/...)
   capabilities: CapabilityRoute[]
+}
+
+export interface TradeDetailRow {
+  symbol: string
+  sequence: number
+  timestamp: number
+  price: number
+  volume_shares: number
+  cumulative_volume_shares: number
+  trade_count: number
+  sign: number
+}
+
+export interface TradeDetailResponse {
+  provider: string
+  kind: 'l1_aggregated'
+  symbol: string
+  count: number
+  rows: TradeDetailRow[]
 }
 
 export interface DataSourceLoadError {
@@ -2514,6 +2535,7 @@ export interface Preferences {
   minute_sync_segment_days: number
   minute_refresh_enabled: boolean
   minute_refresh_interval: number
+  instruments_data_provider?: string
   daily_data_provider?: string
   adj_factor_provider?: string
   minute_data_provider?: string
@@ -2524,6 +2546,8 @@ export interface Preferences {
   depth5_data_provider?: string
   realtime_data_provider?: string
   financial_data_provider?: string
+  /** 当前交易日 L1 聚合成交明细生效源；不是 Level-2 逐笔。 */
+  trade_detail_data_provider?: string
   data_source_job_timeout_s: number
   data_source_long_job_timeout_s: number
   minute_batch_compress: boolean
@@ -3320,6 +3344,10 @@ export const api = {
     request<{ rows: IndexQuote[]; count: number }>(
       `/api/intraday/indices${symbols?.length ? `?symbols=${encodeURIComponent(symbols.join(','))}` : ''}`,
     ),
+  tradeDetails: (symbol: string, count = 100) => {
+    const qs = new URLSearchParams({ symbol, count: String(count) })
+    return request<TradeDetailResponse>(`/api/intraday/trade-details?${qs.toString()}`)
+  },
   updateRealtimeMonitorConfig: (cfg: {
     sse_refresh_pages?: Record<string, boolean>
     strategy_monitor_enabled?: boolean

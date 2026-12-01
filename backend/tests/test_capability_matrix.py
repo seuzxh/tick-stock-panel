@@ -14,6 +14,7 @@ from app.data_providers import custom as custom_sources
 from app.data_providers.capabilities import CAPABILITY_REGISTRY, build_capability_matrix
 
 DEFAULT_CURRENT = {
+    "instruments_data_provider": "tickflow",
     "daily_data_provider": "tickflow",
     "adj_factor_provider": "tickflow",
     "minute_data_provider": "tickflow",
@@ -21,7 +22,34 @@ DEFAULT_CURRENT = {
     "depth5_data_provider": "tickflow",
     "realtime_data_provider": "tickflow",
     "financial_data_provider": "tickflow",
+    "trade_detail_data_provider": "tickflow",
 }
+
+
+def test_instruments_is_an_independently_routable_capability(monkeypatch):
+    _fake_sources(
+        monkeypatch,
+        [{
+            "name": "gxquotes",
+            "display_name": "GXQuotes",
+            "datasets": ["instruments"],
+            "available": True,
+            "status": "ok",
+        }],
+    )
+    cap = _by_id(
+        build_capability_matrix(
+            dict(DEFAULT_CURRENT, instruments_data_provider="gxquotes"),
+            tickflow_tier="none",
+        )
+    )["instruments"]
+    assert cap["field"] == "instruments_data_provider"
+    assert [candidate["name"] for candidate in cap["candidates"]] == [
+        "tickflow",
+        "gxquotes",
+    ]
+    assert cap["effective"] == "gxquotes"
+    assert cap["usable"] is True
 
 
 def _fake_sources(monkeypatch, plugins: list[dict], customs: list[dict] | None = None) -> None:
@@ -40,7 +68,8 @@ def test_registry_covers_all_routing_fields():
     assert sorted(routable) == sorted(DEFAULT_CURRENT)
     assert len(set(routable)) == len(routable)
     assert {c["id"] for c in CAPABILITY_REGISTRY} == {
-        "realtime", "daily", "minute", "full_minute", "depth5", "adj_factor", "financial",
+        "instruments", "realtime", "daily", "minute", "full_minute", "depth5", "adj_factor", "financial",
+        "trade_detail",
     }
     full_minute = next(c for c in CAPABILITY_REGISTRY if c["id"] == "full_minute")
     assert full_minute["field"] == "full_minute_data_provider"
@@ -56,13 +85,18 @@ def test_matrix_without_third_party_sources(monkeypatch):
     _fake_sources(monkeypatch, [])
     matrix = build_capability_matrix(dict(DEFAULT_CURRENT), tickflow_tier="expert")
     assert matrix["tickflow_tier"] == "expert"
-    assert len(matrix["capabilities"]) == 7
+    assert len(matrix["capabilities"]) == 9
     for cap in matrix["capabilities"]:
         names = [c["name"] for c in cap["candidates"]]
-        assert names == ["tickflow"]
-        assert cap["candidates"][0]["kind"] == "builtin"
-        assert cap["tf_available"] is True
-        assert cap["usable"] is True
+        if cap["id"] == "trade_detail":
+            assert names == []
+            assert cap["tf_available"] is False
+            assert cap["usable"] is False
+        else:
+            assert names == ["tickflow"]
+            assert cap["candidates"][0]["kind"] == "builtin"
+            assert cap["tf_available"] is True
+            assert cap["usable"] is True
         assert cap["pending"] == []
         assert cap["current"] == cap["effective"] == "tickflow"
 
@@ -223,6 +257,33 @@ def test_depth5_capability_semantics(monkeypatch):
     assert cap["usable"] is True
 
 
+def test_trade_detail_is_plugin_only_and_independently_routable(monkeypatch):
+    _fake_sources(
+        monkeypatch,
+        [{
+            "name": "gxquotes",
+            "display_name": "GXQuotes",
+            "datasets": ["trade_detail"],
+            "available": True,
+            "status": "ok",
+        }],
+    )
+    default = _by_id(
+        build_capability_matrix(dict(DEFAULT_CURRENT), tickflow_tier="expert")
+    )["trade_detail"]
+    assert default["tf_available"] is False
+    assert [candidate["name"] for candidate in default["candidates"]] == ["gxquotes"]
+    assert default["effective"] == "tickflow"
+    assert default["usable"] is False
+
+    routed = dict(DEFAULT_CURRENT, trade_detail_data_provider="gxquotes")
+    selected = _by_id(
+        build_capability_matrix(routed, tickflow_tier="expert")
+    )["trade_detail"]
+    assert selected["effective"] == "gxquotes"
+    assert selected["usable"] is True
+
+
 def test_unknown_current_display_falls_back_to_name(monkeypatch):
     """偏好指向未注册源 (正常经 getters 校验不会发生): 展示回退为原始名, 不抛异常。"""
     _fake_sources(monkeypatch, [])
@@ -282,6 +343,7 @@ def test_api_endpoint_injects_all_routing_preferences(monkeypatch):
     from app.tickflow import policy
 
     getter_values = {
+        "instruments_data_provider": "instrument-src",
         "realtime_data_provider": "rt-src",
         "daily_data_provider": "daily-src",
         "minute_data_provider": "min-src",
@@ -289,8 +351,10 @@ def test_api_endpoint_injects_all_routing_preferences(monkeypatch):
         "depth5_data_provider": "d5-src",
         "adj_factor_provider": "adj-src",
         "financial_data_provider": "fin-src",
+        "trade_detail_data_provider": "trade-src",
     }
     getter_names = {
+        "instruments_data_provider": "get_instruments_data_provider",
         "realtime_data_provider": "get_realtime_data_provider",
         "daily_data_provider": "get_daily_data_provider",
         "minute_data_provider": "get_minute_data_provider",
@@ -298,6 +362,7 @@ def test_api_endpoint_injects_all_routing_preferences(monkeypatch):
         "depth5_data_provider": "get_depth5_data_provider",
         "adj_factor_provider": "get_adj_factor_provider",
         "financial_data_provider": "get_financial_provider",
+        "trade_detail_data_provider": "get_trade_detail_provider",
     }
     for field, getter in getter_names.items():
         monkeypatch.setattr(preferences, getter, lambda f=field: getter_values[f])
@@ -336,6 +401,7 @@ def test_api_endpoint_full_minute_usable_follows_preference(monkeypatch):
         "get_realtime_data_provider", "get_daily_data_provider",
         "get_minute_data_provider", "get_depth5_data_provider",
         "get_adj_factor_provider", "get_financial_provider",
+        "get_trade_detail_provider",
     ):
         monkeypatch.setattr(preferences, name, lambda: "tickflow")
     monkeypatch.setattr(preferences, "get_full_minute_data_provider", lambda: "eltdx")

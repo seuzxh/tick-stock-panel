@@ -205,6 +205,25 @@ def test_manifest_contract_and_dependency_compatibility(isolated):
         packages.install(data, preview["digest"])
 
 
+def test_trade_detail_manifest_requires_provider_method(monkeypatch):
+    class Provider:
+        name = "demo_source"
+        config = SimpleNamespace(datasets={"trade_detail": {}})
+
+        def close(self):
+            pass
+
+    doc = {
+        "name": "demo_source",
+        "entry": "provider:Provider",
+        "datasets": ["trade_detail"],
+    }
+    monkeypatch.setattr(packages, "compatibility", lambda manifest: [])
+    monkeypatch.setattr(packages, "load_entry", lambda manifest, entry: Provider)
+    with pytest.raises(ValueError, match="缺少 trade_detail 数据方法"):
+        packages.build_provider(doc)
+
+
 def test_name_conflict_and_yaml_mutation_rejected(isolated):
     loader.plugins_dir().mkdir()
     (loader.plugins_dir() / "demo_source").mkdir()

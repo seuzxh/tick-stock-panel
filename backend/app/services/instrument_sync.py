@@ -22,6 +22,40 @@ logger = logging.getLogger(__name__)
 _EXCHANGES = ["SH", "SZ", "BJ"]
 
 
+def _normalize_provider_instrument(item: dict, expected_asset_type: str) -> dict:
+    """校验通用 provider 标的身份并转换为宿主维表字段。"""
+    if not isinstance(item, dict):
+        raise ValueError("instrument row is not an object")
+    symbol = item.get("symbol")
+    code = item.get("code")
+    exchange = item.get("exchange")
+    name = item.get("name")
+    if item.get("asset_type") != expected_asset_type:
+        raise ValueError("instrument asset type mismatch")
+    if (
+        not isinstance(code, str)
+        or len(code) != 6
+        or not code.isdigit()
+        or exchange not in _EXCHANGES
+        or symbol != f"{code}.{exchange}"
+        or not isinstance(name, str)
+        or not name.strip()
+    ):
+        raise ValueError("instrument identity is invalid")
+    normalized = dict(item)
+    normalized.update(
+        {
+            "symbol": symbol,
+            "name": name.strip(),
+            "code": code,
+            "exchange": exchange,
+            "asset_type": expected_asset_type,
+            "type": expected_asset_type,
+        }
+    )
+    return normalized
+
+
 def _flatten_instruments(items: list[dict], *, current_limits: bool = True) -> list[dict]:
     """把 SDK 返回的 Instrument 列表 flatten 成扁平行。"""
     rows = []
@@ -46,14 +80,15 @@ def _flatten_instruments(items: list[dict], *, current_limits: bool = True) -> l
 
 
 def _fetch_instruments_via_provider() -> list[dict] | None:
-    """若当前日K数据源不是 tickflow 且该 provider 提供 get_instruments, 用它拉标的维表。
+    """若标的目录源不是 tickflow, 用独立路由的 provider 拉股票维表。
 
     返回 flatten 行列表; 未命中(仍应走 tickflow)时返回 None。
-    标的维表跟随日K数据源(二者天然耦合, 无独立偏好项)。
+    None 仅表示应走 TickFlow；自定义源失败或返回空目录时返回空列表，
+    让调用方保留旧表而不是静默跨源。
     """
     from app.services import preferences
 
-    provider_name = preferences.get_daily_data_provider()
+    provider_name = preferences.get_instruments_data_provider()
     if provider_name == "tickflow":
         return None
     from app.data_providers import custom as custom_sources
@@ -62,12 +97,16 @@ def _fetch_instruments_via_provider() -> list[dict] | None:
         return None
     provider = custom_sources.get_provider(provider_name)
     if not hasattr(provider, "get_instruments"):
-        return None
+        logger.warning("provider %s 未实现 get_instruments", provider_name)
+        return []
     try:
-        items = provider.get_instruments("stock") or []
+        items = [
+            _normalize_provider_instrument(item, "stock")
+            for item in (provider.get_instruments("stock") or [])
+        ]
     except Exception as e:  # noqa: BLE001
         logger.warning("provider %s get_instruments 失败: %s", provider_name, e)
-        return None
+        return []
     rows = _flatten_instruments(items)
     logger.info("instruments via %s: %d stocks", provider_name, len(rows))
     return rows

@@ -382,6 +382,48 @@ def test_full_minute_dataset_survives_config_and_registration(tmp_path: Path, mo
         custom_loader._LOAD_ERRORS[:] = saved_errors
 
 
+def test_trade_detail_dataset_is_rejected_for_direct_yaml_source(tmp_path: Path, monkeypatch):
+    """L1 details require a Python provider method, not only an HTTP mapping."""
+    from app.data_providers.custom import loader as custom_loader
+
+    fields = (
+        "symbol",
+        "sequence",
+        "timestamp",
+        "price",
+        "volume_shares",
+        "cumulative_volume_shares",
+        "trade_count",
+        "sign",
+    )
+    path = tmp_path / "yaml_trade.yaml"
+    path.write_text(
+        "name: yaml_trade\n"
+        "datasets:\n"
+        "  trade_detail:\n"
+        "    url: https://example.test/trades\n"
+        "    field_map:\n"
+        + "".join(f"      {name}: {name}\n" for name in fields),
+        encoding="utf-8",
+    )
+
+    saved_providers = dict(custom_loader._PROVIDERS)
+    saved_errors = list(custom_loader._LOAD_ERRORS)
+    monkeypatch.setattr(custom_loader, "_load_builtin_plugins", lambda: None)
+    try:
+        custom_loader.load_all(tmp_path)
+        assert not custom_loader.provider_has_dataset("yaml_trade", "trade_detail")
+        assert any(
+            "Python" in error
+            for item in custom_loader._LOAD_ERRORS
+            for error in item.get("errors", [])
+        )
+    finally:
+        custom_loader._PROVIDERS.clear()
+        custom_loader._PROVIDERS.update(saved_providers)
+        custom_loader._LOAD_ERRORS[:] = saved_errors
+
+
 # ================================================================
 # amount 可空契约 + 保存先验后存 (用户反馈: 自定义源配全量分钟"保存不好使")
 # ================================================================

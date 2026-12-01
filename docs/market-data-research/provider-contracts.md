@@ -1,6 +1,6 @@
 # Provider 契约与 gxquotes 转换交接
 
-核查日期：2026-11-30；TSP 源码 `4ad94c756d8b3b16c89dd9ea92bb059bb39dcabd`。本页覆盖清单 02、09、10。供应商侧证据继承现有 [gxquotes 接入计划](../gxquotes-integration-plan.md) 所固定的 GXQuotes `b3a6a896`，其 SDK 源码结论不等于目标网关实测。该计划仍是工作区文档，未将其作为 TSP 提交中的已实现功能。
+核查日期：2026-11-30；TSP 源码 `4ad94c756d8b3b16c89dd9ea92bb059bb39dcabd`。本页覆盖清单 02、09、10。供应商侧证据继承现有 [GXQuotes 接入计划](../gxquotes/integration-plan.md) 所固定的 GXQuotes `b3a6a896`，其 SDK 源码结论不等于目标网关实测。后续实现状态和接口级验证证据以 [GXQuotes 改造与接入文档](../gxquotes/README.md) 为准。
 
 ## 能力声明与实际调用
 
@@ -44,7 +44,7 @@
 
 ## 运行设计交接
 
-推荐外部 Python ZIP v1 插件，目录和完整阶段任务见[接入计划第 4、5 节](../gxquotes-integration-plan.md)。建议结构为 `plugin.yaml / provider.py / client.py / normalize.py / universe.py / README.md`；这是计划新增，当前仓库不存在可安装的 gxquotes 插件。Manifest 的 `name`、`entry`、`plugin_api_version`、`requires`、`config.datasets` 必须按[现有插件契约](../plugin-development.md)验收，网关地址只放后端部署配置。
+外部 Python ZIP v1 插件的目录和完整阶段任务见[接入计划第 4、5 节](../gxquotes/integration-plan.md)。当前仓库已提供 `plugin.yaml / provider.py / client.py / normalize.py / universe.py / README.md` 示例实现与构建脚本；安装、真实网关验收和生产切换仍需单独执行。Manifest 的 `name`、`entry`、`plugin_api_version`、`requires`、`config.datasets` 必须按[现有插件契约](../plugin-development.md)验收，网关地址只放后端部署配置。
 
 日线明确 `adjust=none`（底层 `cqtype=0`）；按日期窗口有界分页。分钟 SDK 按 locator 向历史翻页，适配器负责范围裁剪、重复 locator 检测、历史深度和取消。实时采用固定证券池逐批请求，整轮完整性检查后一次返回；中途失败保留上一份可读快照并暴露失败，不用排行分页充当完整全市场快照。当前已知传输是 HTTP `/reqxml`，不设计并不存在的 WebSocket 订阅。
 

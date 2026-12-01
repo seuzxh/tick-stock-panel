@@ -1,7 +1,17 @@
 # GXQuotes 行情源接入计划
 
-> 状态：调研与实施计划，尚未实现插件、连接真实网关或完成性能验收。
-> 后续执行者按任务逐项实施；执行时使用 `superpowers:executing-plans` 工作流。
+> 状态（2026-12-01 更新）：已实现外部插件和只读网关探测；60 分钟分页已修复，股票/ETF/普通指数目录及行情已接入，行业/概念/地域/风格板块目录、成分和个股反向关系已作为可选 Provider 方法实现并实测，仍需外部调用与快照发布器。交付与最新测试记录见 [实施验证记录](validation.md)。下文保留原实施计划，未勾选条目不代表最新完成状态。完整交易时段和生产上线验收仍待完成。
+> 本文保留设计依据和原始验收清单；后续执行者先查下表及验证记录，避免重复实施已完成项。
+
+| 阶段 | 当前状态 | 剩余现场验收 |
+| --- | --- | --- |
+| P0 网关探测 | 固定代码批量、5,581 只证券枚举、原价 A/B、日 K/分钟/快照已实测 | 长期历史深度、上市首日及除权日的跨来源一致性 |
+| P1 客户端与安装包 | 客户端、规范化、Provider v1 ZIP 及安装测试已完成 | Docker/桌面发行环境安装 |
+| P2 日 K | 原价、分段迭代、日期裁剪、宿主落盘与查询已验证 | 生产历史回填及与现有因子源联合验收 |
+| P3 分钟 K | locator、去重、覆盖检查、取消、分钟落盘与重复写入已验证；所有周期已统一 1,000 根分页，60 分钟真实历史验证通过 | 长期历史边界及停牌跨日连续性 |
+| P4 完整快照 | 证券池、分批完整性、真实行情时间与补拉失败隔离已验证 | 完整交易时段、冷启动/重连及 P50/P95 |
+| P5 全市场分钟 | 批量当日分钟和最新窗口已验证；原价迁移与回退说明已补充 | 生产切换、跨日缺口回补及与历史补数并行时的容量 |
+| P6 目录与板块 | 股票/ETF/普通指数独立目录，四类板块目录、正向成分和反向关系已实现并实测 | 宿主通用板块能力、自动刷新调度和生产扩展表发布 |
 
 **目标：** 通过 TSP 已有外部数据源插件接入 GXQuotes，覆盖秒级行情快照、分钟 K 线和日 K 线。
 
@@ -9,7 +19,7 @@
 
 **技术栈：** Python ≥3.11、TSP Provider v1、HTTP、Polars；现有 GXQuotes Python 包名为 `tzt-api`，版本 2.1.0。
 
-**需求与契约：** [已有架构调研](market-data-architecture.md)、[Provider 契约](plugin-development.md)、[外部 ZIP 安装](external-data-source-packages.md)、[HTTP YAML 契约](custom-data-source.md)、[二次开发边界](secondary-development.md)。本文落实用户的“秒级快照、分钟和日 K 线”需求；全市场分钟归档单独验收。
+**需求与契约：** [已有架构调研](../market-data-architecture.md)、[Provider 契约](../plugin-development.md)、[外部 ZIP 安装](../external-data-source-packages.md)、[HTTP YAML 契约](../custom-data-source.md)、[二次开发边界](../secondary-development.md)。本文落实用户的“秒级快照、分钟和日 K 线”需求；全市场分钟归档单独验收。
 
 调研日期：2026-11-29。TSP 源码基线 `4ad94c756d8b3b16c89dd9ea92bb059bb39dcabd`；GXQuotes 基线 [`b3a6a896c4523dc6d3b1f1ecbccce11181d1dbb2`](https://github.com/seuzxh/GXQuotes/commit/b3a6a896c4523dc6d3b1f1ecbccce11181d1dbb2)。下文区分已经实现的接口、官方文档描述和仍需实测的能力。
 
@@ -108,7 +118,9 @@ GXQuotes 配置默认 `cqtype=2`，即后复权。所有日 K 和分钟 K 请求
 
 ### 3.4 分钟历史与全市场更新
 
-现有 SDK 按 count / pages 从近往远取数，没有直接传入分钟起止时间的公开方法。适配器需要从 locator 连续翻页，到覆盖 `start_time` 或确认到达实际历史边界后结束，再裁剪 `[start_time,end_time]`。只取默认最近 1500 根不能代表完成任意历史区间。
+现有 SDK 按 count / pages 从近往远取数，没有直接传入分钟起止时间的公开方法。适配器需要从 locator 连续翻页，到覆盖 `start_time` 或确认到达实际历史边界后结束，再裁剪 `[start_time,end_time]`。只取单页不能代表完成任意历史区间。
+
+【实测确认，2026-12-01】当前网关对 600519 的 60 分钟属性 567 在单页跨过当时 1,092 根数据段后只返回旧段溢出部分；`-1500` 虽符合官方上限，却只返回 408 根旧数据。`-1000` 首页面向最新数据，透传起始 locator 能继续取得更早页面。因此各分钟周期统一使用 1,000 根页长更容易维护，也能避开当前已知分段问题；页间仍须校验 locator 前进、时间向早推进、边界去重和请求区间覆盖。1,092 只属于该样本和时点，不写成协议常量。
 
 大任务用 `iter_minute` 逐页或逐标的产出有界 DataFrame；不要先让 SDK 积累所有页再一次转表。记录重复 locator、无进展、页数上限和历史缺口，区分正常历史边界与请求失败。`strict=True` 可改善传输错误语义，但 SDK 的缺失响应字段仍可能返回 `None`，需要额外校验。
 
@@ -166,7 +178,7 @@ backend/tests/
 
 ### P0：网关能力探测，决定性能边界
 
-文件：计划新增 `scripts/probe_gxquotes.py`、`docs/gxquotes-validation.md`；脱敏响应存入 `backend/tests/fixtures/gxquotes/`。
+文件：计划新增 `scripts/probe_gxquotes.py`、`docs/gxquotes/validation.md`；脱敏响应存入 `backend/tests/fixtures/gxquotes/`。
 
 - [ ] 编写有界探测脚本，只输出脱敏字段、数量、时间和错误分类；默认小样本，不自动全市场循环。
 - [ ] 验证 10000 固定证券列表、代码/市场编码、标量字段、属性 27/595、沪深北股票、指数及 ETF。确认批量上限、响应缺股和鉴权要求。

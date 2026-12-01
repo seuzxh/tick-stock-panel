@@ -32,7 +32,20 @@ nav:
           - 缓存、版本与故障恢复: market-data-research/cache-consistency.md
       - GXQuotes 接入:
           - Provider 与字段转换: market-data-research/provider-contracts.md
-          - 接入实施计划: gxquotes-integration-plan.md
+          - 接口与改造总览: gxquotes/README.md
+          - 接入实施计划: gxquotes/integration-plan.md
+          - 验证记录: gxquotes/validation.md
+          - 接口说明:
+              - 证券清单: gxquotes/instruments.md
+              - 日 K 线: gxquotes/daily-kline.md
+              - 分钟 K 线: gxquotes/minute-kline.md
+              - 实时快照: gxquotes/realtime-snapshot.md
+              - 完整分时: gxquotes/full-minute.md
+              - 五档盘口: gxquotes/depth5.md
+              - 分笔成交: gxquotes/trade-detail.md
+              - 板块目录: gxquotes/board-catalog.md
+              - 板块成员: gxquotes/board-members.md
+              - 股票板块关系: gxquotes/stock-board-relations.md
       - 图集、样例与验收:
           - Archify 详细流程图: market-data-research/diagrams/README.md
           - 数据样例与复现: market-data-research/examples.md

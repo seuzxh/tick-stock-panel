@@ -27,6 +27,14 @@ from app.data_providers import custom as custom_sources
 
 CAPABILITY_REGISTRY: list[dict] = [
     {
+        "id": "instruments",
+        "label": "标的目录",
+        "desc": "股票、ETF 与指数代码名称清单",
+        "field": "instruments_data_provider",
+        "default": "tickflow",
+        "tf_tier": "none",
+    },
+    {
         "id": "daily",
         "label": "日K",
         "desc": "历史K线与实时覆写",
@@ -67,6 +75,15 @@ CAPABILITY_REGISTRY: list[dict] = [
         "field": "depth5_data_provider",
         "default": "tickflow",
         "tf_tier": "pro",
+    },
+    {
+        "id": "trade_detail",
+        "label": "L1 聚合成交明细",
+        "desc": "单证券当前交易日聚合成交记录（非 Level-2 逐笔）",
+        "field": "trade_detail_data_provider",
+        "default": "tickflow",
+        "tf_tier": "none",
+        "tf_supported": False,
     },
     {
         "id": "financial",
@@ -163,7 +180,7 @@ def build_capability_matrix(current: dict[str, str], tickflow_tier: str = "none"
     for cap in CAPABILITY_REGISTRY:
         # field=None → 不可路由能力 (仅 TickFlow 提供, 无路由偏好), 生效源恒为默认
         effective = current.get(cap["field"], cap["default"]) if cap["field"] else cap["default"]
-        tf_available = tier_rank >= _TIER_RANK[cap["tf_tier"]]
+        tf_available = cap.get("tf_supported", True) and tier_rank >= _TIER_RANK[cap["tf_tier"]]
         candidates: list[dict] = []
         pending: list[dict] = []
         if tf_available:
@@ -217,6 +234,7 @@ def _current_routing() -> dict[str, str]:
     from app.services import preferences
 
     return {
+        "instruments_data_provider": preferences.get_instruments_data_provider(),
         "realtime_data_provider": preferences.get_realtime_data_provider(),
         "daily_data_provider": preferences.get_daily_data_provider(),
         "minute_data_provider": preferences.get_minute_data_provider(),
@@ -224,6 +242,7 @@ def _current_routing() -> dict[str, str]:
         "depth5_data_provider": preferences.get_depth5_data_provider(),
         "adj_factor_provider": preferences.get_adj_factor_provider(),
         "financial_data_provider": preferences.get_financial_provider(),
+        "trade_detail_data_provider": preferences.get_trade_detail_provider(),
     }
 
 
@@ -247,7 +266,7 @@ def resolve_capability_sources(tickflow_tier: str = "none") -> list[dict]:
         if not field:
             continue
         effective = current.get(field, cap["default"])
-        tf_available = tier_rank >= _TIER_RANK[cap["tf_tier"]]
+        tf_available = cap.get("tf_supported", True) and tier_rank >= _TIER_RANK[cap["tf_tier"]]
         provider_names = {"tickflow"} if tf_available else set()
         provider_names |= {
             s["name"] for s in sources

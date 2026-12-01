@@ -402,6 +402,11 @@ def get_daily_data_provider() -> str:
     return _validated_provider(configured_daily_data_provider(), "daily_data_provider")
 
 
+def get_instruments_data_provider() -> str:
+    provider = str(load().get("instruments_data_provider", "tickflow") or "tickflow").lower()
+    return _validated_provider(provider, "instruments_data_provider")
+
+
 def get_adj_factor_provider() -> str:
     # 「跟随日K」(same_as_daily) 特殊值已下线: 存量配置里的旧值按非法值回退 tickflow
     return _validated_provider(configured_adj_factor_provider(), "adj_factor_provider")
@@ -427,6 +432,11 @@ def get_full_minute_data_provider() -> str:
 def get_depth5_data_provider() -> str:
     provider = str(load().get("depth5_data_provider", "tickflow") or "tickflow").lower()
     return _validated_provider(provider, "depth5_data_provider")
+
+
+def get_trade_detail_provider() -> str:
+    provider = str(load().get("trade_detail_data_provider", "tickflow") or "tickflow").lower()
+    return _validated_provider(provider, "trade_detail_data_provider")
 
 
 def get_realtime_data_provider() -> str:

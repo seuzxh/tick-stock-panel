@@ -33,7 +33,8 @@
 ### GXQuotes 接入
 
 - [Provider 与字段转换契约](provider-contracts.md)：接口差异、单位、配对样例和失败语义。
-- [接入实施计划](../gxquotes-integration-plan.md)：能力探测、插件实现与分阶段验收。
+- [接口与改造总览](../gxquotes/README.md)：接口清单、实现状态与逐能力文档。
+- [接入实施计划](../gxquotes/integration-plan.md)：能力探测、插件实现与分阶段验收。
 
 ### 图集、样例与验收
 
@@ -85,7 +86,7 @@
 以下事项未作为“已接入／已上线”勾选：
 
 - [ ] gxquotes 真实网关的权限、字段、时间、分页与全市场完整性验收。
-- [ ] 插件实现、安装与逐能力切换；详见[接入计划](../gxquotes-integration-plan.md) P0–P5。
+- [x] 插件代码与逐能力接入已实现；安装、真实网关验收和生产切换仍需按[接入计划](../gxquotes/integration-plan.md)执行。
 - [ ] 目标规模性能、生产部署拓扑、动态财务／扩展 Schema 和前后端业务联调。
 
 ## 已执行验证

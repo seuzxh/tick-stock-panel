@@ -29,7 +29,17 @@ from app.services.package_archive import compatibility, read_code_archive
 NAME = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 VERSION = re.compile(r"\d+\.\d+\.\d+(?:[a-zA-Z0-9.+-]*)\Z")
 ENTRY = re.compile(r"[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)*:[a-zA-Z_]\w*\Z")
-DATASETS = {"daily", "adj_factor", "minute", "full_minute", "realtime", "depth5", "financial"}
+DATASETS = {
+    "instruments",
+    "daily",
+    "adj_factor",
+    "minute",
+    "full_minute",
+    "realtime",
+    "depth5",
+    "financial",
+    "trade_detail",
+}
 # Once per process: never activate a staged update during a settings reload.
 _started: set[str] = set()
 
@@ -208,7 +218,16 @@ def build_provider(doc: dict):
     try:
         if provider.name != doc["name"] or set(provider.config.datasets) != set(doc["datasets"]):
             raise ValueError("Provider 名称/能力声明与清单不一致")
-        required = {"daily": "get_daily", "adj_factor": "get_adj_factors", "minute": "get_minute", "realtime": "get_realtime", "depth5": "get_depth_batch", "financial": "get_financials"}
+        required = {
+            "instruments": "get_instruments",
+            "daily": "get_daily",
+            "adj_factor": "get_adj_factors",
+            "minute": "get_minute",
+            "realtime": "get_realtime",
+            "depth5": "get_depth_batch",
+            "financial": "get_financials",
+            "trade_detail": "get_trade_details",
+        }
         for dataset in doc["datasets"]:
             methods = ("get_intraday_batch", "get_minute") if dataset == "full_minute" else (required[dataset],)
             if not any(callable(getattr(provider, method, None)) for method in methods):

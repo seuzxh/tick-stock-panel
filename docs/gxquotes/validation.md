@@ -4,7 +4,7 @@
 
 ## 交付范围
 
-已实现 [外部插件源码及安装说明](../../examples/gxquotes-data-source/README.md)：`instruments`、`daily`、`minute`、`realtime`、`full_minute`、`depth5`、`trade_detail`，并提供板块目录、板块成分和个股反向板块关系扩展方法。插件负责取数、限流和供应商响应规范化；TSP 核心负责能力路由、行情持久化以及标准 REST 出口。未安装到生产环境、未改变生产路由。
+已实现 [外部插件源码及安装说明](../../examples/gxquotes-data-source/README.md)：`instruments`、`daily`、`minute`、`realtime`、`full_minute`、`depth5`、`trade_detail`，并提供板块目录、板块成分和个股反向板块关系扩展方法。逐接口的 TZT 请求格式、响应示例、字段换算和失败语义统一收录在 [GXQuotes 接口文档索引](README.md)。插件负责取数、限流和供应商响应规范化；TSP 核心负责能力路由、行情持久化以及标准 REST 出口。未安装到生产环境、未改变生产路由。
 
 本轮属于外部数据源扩展，其中 Action 10003 只按 **L1 聚合成交明细**接入，不能称为 Level-2 逐笔。提交基线是 `docs/market-data-architecture@4ad94c75`。收尾时核对远端 `main@62ed118a` 已有独立的 `gxquotes_minute` 插件（环境变量 `GXQUOTES_BASE_URL`）；本包名为 `gxquotes`，使用 `KLINE_API_BASE_URL`，不会替换该包或自动切换能力路由。两者的配置名与验证记录不能互换，本轮结果也不等于已在最新 main 或其发行包完成兼容验收。
 

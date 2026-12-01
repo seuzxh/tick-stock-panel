@@ -14,6 +14,17 @@ CATEGORIES = {
 }
 
 
+def _pagination_int(value, field: str) -> int:
+    """Parse gateway pagination metadata without lossy bool/float coercion."""
+    if isinstance(value, bool):
+        raise DataError(f"Invalid {field} pagination metadata")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.isdecimal():
+        return int(value)
+    raise DataError(f"Invalid {field} pagination metadata")
+
+
 def _leader(value) -> tuple[str | None, str | None]:
     if value in (None, {}, []):
         return None, None
@@ -57,7 +68,8 @@ def fetch_catalog(client, category: str, *, batch_size: int = 100) -> list[dict]
             }
         )
         try:
-            total, start = int(raw["max"]), int(raw["start"])
+            total = _pagination_int(raw["max"], "catalog total")
+            start = _pagination_int(raw["start"], "catalog start")
         except (KeyError, TypeError, ValueError):
             raise DataError("Invalid board pagination metadata") from None
         if (
@@ -143,7 +155,8 @@ def fetch_members(client, category: str, code: str, *, batch_size: int = 100) ->
             }
         )
         try:
-            total, start = int(raw["max"]), int(raw["start"])
+            total = _pagination_int(raw["max"], "board-member total")
+            start = _pagination_int(raw["start"], "board-member start")
         except (KeyError, TypeError, ValueError):
             raise DataError("Invalid board-member pagination metadata") from None
         if (

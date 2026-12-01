@@ -482,6 +482,10 @@ def get_daily(
     start_date: Optional[str] = Query(None, description="起始日期 YYYY-MM-DD, 优先于 days"),
     end_date: Optional[str] = Query(None, description="截止日期 YYYY-MM-DD, 默认今天"),
     ext_columns: Optional[str] = Query(None, description="逗号分隔的 ext 列: config_id.field_name"),
+    allow_bootstrap: bool = Query(
+        True,
+        description="本地无数据时是否允许从行情源补齐并写入；验收/审计读取应设为 false",
+    ),
 ):
     """读取本地 enriched 表中某只股票的日 K。
 
@@ -509,6 +513,19 @@ def get_daily(
     df = repo.get_daily_asset(asset_type, symbol, start, end)
 
     if df.is_empty():
+        if not allow_bootstrap:
+            return _gzip_payload(
+                request,
+                {
+                    "symbol": symbol,
+                    "asset_type": asset_type,
+                    "name": stock_name,
+                    "stock_info": stock_info,
+                    "rows": [],
+                    "quote_freshness": _daily_freshness(request, [], end),
+                },
+                pref_key="daily_batch_compress",
+            )
         from app.services import daily_bootstrap
         from app.tickflow.capabilities import CapabilitySet
 

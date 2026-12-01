@@ -181,6 +181,10 @@ def test_api_checks_cover_depth_and_bounded_trade_detail_sample(checker):
     )
     assert detail_request.url.params["symbol"] == "600519.SH"
     assert detail_request.url.params["count"] == "20"
+    daily_request = next(
+        request for request in requests if request.url.path == "/api/kline/daily"
+    )
+    assert daily_request.url.params["allow_bootstrap"] == "false"
 
 
 def test_api_checks_reject_misattributed_trade_detail_rows(checker):
@@ -338,6 +342,35 @@ def test_storage_checks_find_duplicate_bad_ohlc_and_partition_mismatch(checker, 
     assert check_by_id(checks, "storage.daily_stock.duplicates").status == "fail"
     assert check_by_id(checks, "storage.daily_stock.ohlc").status == "fail"
     assert check_by_id(checks, "storage.daily_stock.partitions").status == "fail"
+
+
+def test_storage_checks_fail_when_daily_or_minute_business_keys_are_null(checker, tmp_path):
+    day = date(2026, 11, 27)
+    valid_daily = {
+        "symbol": "600519.SH",
+        "date": day,
+        "open": 10.0,
+        "high": 10.2,
+        "low": 9.9,
+        "close": 10.1,
+        "volume": 100.0,
+        "amount": 1010.0,
+    }
+    invalid_daily = {**valid_daily, "symbol": None, "date": None}
+    write_partition(tmp_path, "kline_daily", day, [valid_daily, invalid_daily])
+
+    valid_minute = minute_rows(day, count=1)[0]
+    invalid_minute = {**valid_minute, "symbol": None, "datetime": None}
+    write_partition(tmp_path, "kline_minute", day, [valid_minute, invalid_minute])
+
+    checks = checker.run_storage_checks(tmp_path, ["600519.SH"], date(2026, 11, 30))
+
+    daily_keys = check_by_id(checks, "storage.daily_stock.business_keys")
+    minute_keys = check_by_id(checks, "storage.minute_stock.business_keys")
+    assert daily_keys.status == "fail"
+    assert daily_keys.details["invalid_rows"] == 1
+    assert minute_keys.status == "fail"
+    assert minute_keys.details["invalid_rows"] == 1
 
 
 def test_storage_checks_warn_for_incomplete_past_session(checker, tmp_path):

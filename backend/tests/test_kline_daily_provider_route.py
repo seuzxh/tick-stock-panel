@@ -36,6 +36,30 @@ def test_daily_metadata_carries_asset_type_without_rounding_prices(monkeypatch, 
         assert result["rows"] == []
 
 
+def test_daily_read_only_mode_never_bootstraps_missing_history(monkeypatch):
+    from app.services import daily_bootstrap
+
+    repo = SimpleNamespace(
+        resolve_asset_type=lambda symbol: "stock",
+        get_instruments=lambda: pl.DataFrame(),
+        get_daily_asset=lambda *args: pl.DataFrame(),
+    )
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(repo=repo)), headers={}
+    )
+    bootstrap = Mock(side_effect=AssertionError("read-only query must not fetch or write"))
+    monkeypatch.setattr(daily_bootstrap, "ensure_history", bootstrap)
+    monkeypatch.setattr(api, "_get_stock_info", lambda *args: {})
+    monkeypatch.setattr(api, "_compress_on", lambda *args: False)
+
+    result = api.get_daily(
+        request, ETF, 120, str(DAY), str(DAY), None, allow_bootstrap=False
+    )
+
+    assert result["rows"] == []
+    bootstrap.assert_not_called()
+
+
 @pytest.fixture
 def route(monkeypatch, tmp_path):
     frame = pl.DataFrame({

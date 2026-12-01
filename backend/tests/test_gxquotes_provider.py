@@ -55,6 +55,10 @@ def response(rows=None, *, key="Min1KLine", locator=None, code="600519", market=
     return data
 
 
+def allow_daily_symbols(provider, *symbols, asset_type="stock"):
+    provider._catalogs[asset_type] = types.SimpleNamespace(symbols=lambda: tuple(symbols))
+
+
 def quote(codes=("600519",), markets=(1,)):
     n = len(codes)
     return dict(
@@ -222,6 +226,7 @@ def test_daily_uses_raw_prices_explicit_market_and_date_range(gx):
         )
 
     provider = gx.provider.Provider(client=make_client(gx, handler))
+    allow_daily_symbols(provider, "000001.SZ")
     try:
         frame = provider.get_daily(["000001.SZ"], datetime(2026, 11, 27), datetime(2026, 11, 30))
         assert frame.height == 2 and frame["close"].to_list() == [10.5, 10.5]
@@ -357,6 +362,7 @@ def test_wrong_security_response_rejected(gx):
             ),
         )
     )
+    allow_daily_symbols(provider, "000001.SZ")
     try:
         with pytest.raises(Exception, match=r"symbol|标的|证券"):
             provider.get_daily(["000001.SZ"], datetime(2026, 11, 30), datetime(2026, 11, 30))
@@ -370,6 +376,7 @@ def test_cancel_callback_propagates(gx):
             gx, lambda r: httpx.Response(200, json=response([bar()], key="DayKLine"))
         )
     )
+    allow_daily_symbols(provider, "600519.SH")
 
     def cancel(*_):
         raise RuntimeError("cancel requested")
@@ -652,9 +659,11 @@ def test_board_members_exclude_board_itself_and_page_stably(gx):
         )
 
     provider = gx.provider.Provider(client=make_client(gx, handler), batch_size=2)
-    provider.get_board_catalog = lambda category: [
-        {"code": "991002", "name": "工程咨询服务"}
-    ]
+    provider.get_board_catalog = lambda category: (
+        [{"code": "991002", "name": "工程咨询服务"}]
+        if category == "industry"
+        else []
+    )
     try:
         rows = provider.get_board_members("industry", "991002")
         assert [row["symbol"] for row in rows] == [
@@ -682,9 +691,11 @@ def test_board_members_accept_empty_full_snapshot(gx):
         )
 
     provider = gx.provider.Provider(client=make_client(gx, handler))
-    provider.get_board_catalog = lambda category: [
-        {"code": "991002", "name": "工程咨询服务"}
-    ]
+    provider.get_board_catalog = lambda category: (
+        [{"code": "991002", "name": "工程咨询服务"}]
+        if category == "industry"
+        else []
+    )
     try:
         assert provider.get_board_members("industry", "991002") == []
     finally:
@@ -709,13 +720,87 @@ def test_board_members_reject_code_from_a_different_category_before_request(gx):
         )
 
     provider = gx.provider.Provider(client=make_client(gx, handler))
-    provider.get_board_catalog = lambda category: [
-        {"code": "993583", "name": "光伏概念"}
-    ]
+    provider.get_board_catalog = lambda category: (
+        [{"code": "993583", "name": "光伏概念"}]
+        if category == "concept"
+        else []
+    )
     try:
         with pytest.raises(Exception, match=r"catalog|目录|category|分类"):
             provider.get_board_members("concept", "991002")
         assert not called
+    finally:
+        provider.close()
+
+
+@pytest.mark.parametrize("bad_total", [False, -0.9, 0.2, "-1", "0.2"])
+def test_board_members_reject_malformed_empty_snapshot_counts(gx, bad_total):
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "max": bad_total,
+                "start": "0",
+                "StockCode": [],
+                "MarketSN": [],
+                "StockName": [],
+            },
+        )
+
+    provider = gx.provider.Provider(client=make_client(gx, handler))
+    provider.get_board_catalog = lambda category: (
+        [{"code": "991002", "name": "工程咨询服务"}]
+        if category == "industry"
+        else []
+    )
+    try:
+        with pytest.raises(Exception, match=r"pagination|分页"):
+            provider.get_board_members("industry", "991002")
+    finally:
+        provider.close()
+
+
+def test_board_members_reject_cross_category_code_collision(gx):
+    requested = False
+
+    def handler(request):
+        nonlocal requested
+        requested = True
+        return httpx.Response(200, json={})
+
+    provider = gx.provider.Provider(client=make_client(gx, handler))
+    provider.get_board_catalog = lambda category: (
+        [{"code": "991002", "name": category}]
+        if category in {"industry", "concept"}
+        else []
+    )
+    try:
+        with pytest.raises(Exception, match=r"ambiguous|冲突|多个分类"):
+            provider.get_board_members("industry", "991002")
+        assert not requested
+    finally:
+        provider.close()
+
+
+@pytest.mark.parametrize("asset_type", ["stock", "bond"])
+def test_daily_rejects_symbol_outside_requested_asset_catalog(gx, asset_type):
+    requested = False
+
+    def handler(request):
+        nonlocal requested
+        requested = True
+        return httpx.Response(200, json={})
+
+    provider = gx.provider.Provider(client=make_client(gx, handler))
+    provider._catalogs[asset_type] = type(
+        "Catalog", (), {"symbols": lambda self: ("600519.SH",)}
+    )() if asset_type == "stock" else provider._catalogs.get(asset_type)
+    try:
+        with pytest.raises(Exception, match=r"asset|catalog|资产|目录"):
+            provider.get_daily(
+                ["510300.SH"], datetime(2026, 11, 30), datetime(2026, 11, 30), asset_type
+            )
+        assert not requested
     finally:
         provider.close()
 
@@ -1153,6 +1238,7 @@ def test_recent_daily_without_start_is_bounded_and_filters_end(gx):
         )
 
     provider = gx.provider.Provider(client=make_client(gx, handler))
+    allow_daily_symbols(provider, "600519.SH")
     try:
         frame = provider.get_daily(["600519.SH"], None, datetime(2026, 11, 27))
         assert frame.height == 1
@@ -1332,7 +1418,25 @@ def test_probe_honors_every_requested_sample(monkeypatch, capsys, gx):
             from urllib.parse import parse_qs, urlsplit
 
             p = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
-            if p["Action"] == "10000":
+            if p["Action"] == "10006":
+                catalogs = {
+                    "JHSASH": (
+                        ["000001", "600519", "920001"],
+                        [0, 1, 103],
+                        ["平安银行", "贵州茅台", "北证样本"],
+                    ),
+                    "HSEFUND": (["510300"], [1], ["沪深300ETF"]),
+                    "JHSIND": (["000001"], [1], ["上证指数"]),
+                }
+                codes, markets, names = catalogs[p["markettype"]]
+                data = {
+                    "max": str(len(codes)),
+                    "start": p["start"],
+                    "StockCode": codes,
+                    "MarketSN": markets,
+                    "StockName": names,
+                }
+            elif p["Action"] == "10000":
                 codes, markets = zip(
                     *(token.split("|") for token in p["codes"].split(",")), strict=True
                 )

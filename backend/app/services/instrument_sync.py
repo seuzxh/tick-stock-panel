@@ -88,13 +88,17 @@ def _fetch_instruments_via_provider() -> list[dict] | None:
     """
     from app.services import preferences
 
-    provider_name = preferences.get_instruments_data_provider()
+    provider_name = preferences.configured_instruments_data_provider()
     if provider_name == "tickflow":
         return None
     from app.data_providers import custom as custom_sources
 
-    if not custom_sources.is_custom_provider(provider_name):
-        return None
+    if not (
+        custom_sources.is_custom_provider(provider_name)
+        and custom_sources.provider_has_dataset(provider_name, "instruments")
+    ):
+        logger.warning("provider %s 不可用或未声明 instruments", provider_name)
+        return []
     provider = custom_sources.get_provider(provider_name)
     if not hasattr(provider, "get_instruments"):
         logger.warning("provider %s 未实现 get_instruments", provider_name)

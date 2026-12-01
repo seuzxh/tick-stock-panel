@@ -402,9 +402,15 @@ def get_daily_data_provider() -> str:
     return _validated_provider(configured_daily_data_provider(), "daily_data_provider")
 
 
+def configured_instruments_data_provider() -> str:
+    """Return the explicit catalog route without cross-source fallback."""
+    return str(load().get("instruments_data_provider", "tickflow") or "tickflow").lower()
+
+
 def get_instruments_data_provider() -> str:
-    provider = str(load().get("instruments_data_provider", "tickflow") or "tickflow").lower()
-    return _validated_provider(provider, "instruments_data_provider")
+    return _validated_provider(
+        configured_instruments_data_provider(), "instruments_data_provider"
+    )
 
 
 def get_adj_factor_provider() -> str:

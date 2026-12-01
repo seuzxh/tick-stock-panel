@@ -12,7 +12,7 @@ from app.services import index_sync, preferences
 def _custom(monkeypatch, provider) -> None:
     from app.data_providers import custom as custom_sources
 
-    monkeypatch.setattr(preferences, "get_instruments_data_provider", lambda: "gxquotes")
+    monkeypatch.setattr(preferences, "configured_instruments_data_provider", lambda: "gxquotes")
     monkeypatch.setattr(custom_sources, "is_custom_provider", lambda name: name == "gxquotes")
     monkeypatch.setattr(custom_sources, "provider_has_dataset", lambda name, ds: ds == "instruments")
     monkeypatch.setattr(custom_sources, "get_provider", lambda name: provider)
@@ -21,6 +21,22 @@ def _custom(monkeypatch, provider) -> None:
         "get_client",
         lambda: (_ for _ in ()).throw(AssertionError("must not fall back to TickFlow")),
     )
+
+
+def test_missing_selected_index_catalog_does_not_cross_source(monkeypatch) -> None:
+    from app.data_providers import custom as custom_sources
+
+    monkeypatch.setattr(
+        preferences, "configured_instruments_data_provider", lambda: "missing-source"
+    )
+    monkeypatch.setattr(custom_sources, "is_custom_provider", lambda name: False)
+    monkeypatch.setattr(
+        index_sync,
+        "get_client",
+        lambda: (_ for _ in ()).throw(AssertionError("must not fall back")),
+    )
+
+    assert index_sync._fetch_instruments_by_type("index", "index").is_empty()
 
 
 def test_etf_catalog_uses_selected_instrument_provider(monkeypatch) -> None:

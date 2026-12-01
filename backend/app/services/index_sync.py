@@ -83,7 +83,7 @@ def _fetch_instruments_by_type(instrument_type: str, asset_type_label: str) -> p
     asset_type_label: 写入 instruments 表的 asset_type 标记('index' / 'etf')
     """
     rows: list[dict] = []
-    provider_name = preferences.get_instruments_data_provider()
+    provider_name = preferences.configured_instruments_data_provider()
     if provider_name != "tickflow":
         from app.data_providers import custom as custom_sources
 
@@ -163,7 +163,10 @@ def sync_index_instruments(
             etf_parts.append(etf_df)
 
     # 2) 付费补充:Starter+ 用 get_by_universes 补指数(仅当开启指数拉取)
-    if pull_index and preferences.get_instruments_data_provider() == "tickflow":
+    if (
+        pull_index
+        and preferences.configured_instruments_data_provider() == "tickflow"
+    ):
         capset = None
         try:
             from app.tickflow import policy

@@ -60,11 +60,12 @@ def test_instrument_catalog_routes_independently_from_daily(monkeypatch) -> None
     monkeypatch.setattr(preferences, "get_daily_data_provider", lambda: "tickflow")
     monkeypatch.setattr(
         preferences,
-        "get_instruments_data_provider",
+        "configured_instruments_data_provider",
         lambda: "gxquotes",
         raising=False,
     )
     monkeypatch.setattr(custom_sources, "is_custom_provider", lambda name: name == "gxquotes")
+    monkeypatch.setattr(custom_sources, "provider_has_dataset", lambda name, ds: ds == "instruments")
     monkeypatch.setattr(custom_sources, "get_provider", lambda name: provider)
 
     assert isync._fetch_instruments_via_provider() == []
@@ -90,8 +91,9 @@ def test_stock_catalog_requires_and_persists_exact_asset_type(monkeypatch) -> No
             ]
         },
     )()
-    monkeypatch.setattr(preferences, "get_instruments_data_provider", lambda: "gxquotes")
+    monkeypatch.setattr(preferences, "configured_instruments_data_provider", lambda: "gxquotes")
     monkeypatch.setattr(custom_sources, "is_custom_provider", lambda name: True)
+    monkeypatch.setattr(custom_sources, "provider_has_dataset", lambda name, ds: ds == "instruments")
     monkeypatch.setattr(custom_sources, "get_provider", lambda name: provider)
 
     rows = isync._fetch_instruments_via_provider()
@@ -118,9 +120,45 @@ def test_stock_catalog_rejects_missing_asset_type(monkeypatch) -> None:
             ]
         },
     )()
-    monkeypatch.setattr(preferences, "get_instruments_data_provider", lambda: "gxquotes")
+    monkeypatch.setattr(preferences, "configured_instruments_data_provider", lambda: "gxquotes")
     monkeypatch.setattr(custom_sources, "is_custom_provider", lambda name: True)
+    monkeypatch.setattr(custom_sources, "provider_has_dataset", lambda name, ds: ds == "instruments")
     monkeypatch.setattr(custom_sources, "get_provider", lambda name: provider)
+
+    assert isync._fetch_instruments_via_provider() == []
+
+
+def test_missing_selected_catalog_never_falls_back_to_tickflow(monkeypatch, tmp_path) -> None:
+    from app.data_providers import custom as custom_sources
+    from app.services import preferences
+
+    monkeypatch.setattr(
+        preferences, "configured_instruments_data_provider", lambda: "missing-source"
+    )
+    monkeypatch.setattr(custom_sources, "is_custom_provider", lambda name: False)
+    monkeypatch.setattr(
+        isync,
+        "get_client",
+        lambda: (_ for _ in ()).throw(AssertionError("must fail closed")),
+    )
+
+    assert isync.sync_instruments(tmp_path) == 0
+
+
+def test_stock_catalog_requires_declared_instruments_capability(monkeypatch) -> None:
+    from app.data_providers import custom as custom_sources
+    from app.services import preferences
+
+    monkeypatch.setattr(
+        preferences, "configured_instruments_data_provider", lambda: "gxquotes"
+    )
+    monkeypatch.setattr(custom_sources, "is_custom_provider", lambda name: True)
+    monkeypatch.setattr(custom_sources, "provider_has_dataset", lambda name, ds: False)
+    monkeypatch.setattr(
+        custom_sources,
+        "get_provider",
+        lambda name: (_ for _ in ()).throw(AssertionError("undeclared capability")),
+    )
 
     assert isync._fetch_instruments_via_provider() == []
 

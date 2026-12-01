@@ -146,8 +146,8 @@ def _resolve_universe(capset: CapabilitySet, repo=None) -> list[str]:
     这里只读 parquet; 维表缺失时仅剩自选, 宁缺毋假 (不塞演示标的),
     由上游按空池结果如实呈现。
 
-    repo 传入时过滤自选里的指数 symbol (指数日K走独立 kline_index_* 存储,
-    进股票池会污染 kline_daily/kline_minute)。ETF 刻意保留 (既有行为)。
+    repo 传入时过滤自选里的指数和 ETF symbol；两者分别走独立存储，
+    进入股票池会污染 kline_daily/kline_minute。
     """
     base: set[str] = set(get_pool("watchlist"))
     inst_path = Path(settings.data_dir) / "instruments" / "instruments.parquet"
@@ -161,6 +161,7 @@ def _resolve_universe(capset: CapabilitySet, repo=None) -> list[str]:
         logger.warning("instruments 维表缺失, 标的池仅剩自选 %d 只", len(base))
     if repo is not None:
         base -= set(repo.get_index_symbol_set())
+        base -= set(repo.get_etf_symbol_set())
     return sorted(base)
 
 

@@ -16,7 +16,6 @@ from zoneinfo import ZoneInfo
 import httpx
 import polars as pl
 
-
 Status = Literal["pass", "warn", "fail", "error", "skip"]
 ROUTED_CAPABILITIES = (
     "daily",
@@ -309,6 +308,7 @@ def run_api_checks(
                 daily,
                 symbol=symbol,
                 days=30,
+                allow_bootstrap=False,
             )
         )
 
@@ -557,6 +557,27 @@ def _check_storage_dataset(
                 {name: _scalar(value) for name, value in stats.items()},
             )
         ]
+
+        invalid_business_keys = (
+            frame.filter(
+                pl.col("symbol").is_null()
+                | (pl.col("symbol").cast(pl.String).str.strip_chars() == "")
+                | pl.col(time_column).is_null()
+            )
+            .select(pl.len().alias("rows"))
+            .collect()
+            .item()
+        )
+        checks.append(
+            CheckResult(
+                f"{prefix}.business_keys",
+                "fail" if invalid_business_keys else "pass",
+                "Missing business keys found"
+                if invalid_business_keys
+                else "Business keys are present",
+                {"invalid_rows": invalid_business_keys},
+            )
+        )
 
         duplicate_groups = (
             frame.group_by(key_columns)

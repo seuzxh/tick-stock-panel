@@ -36,7 +36,7 @@ python3 scripts/build_gxquotes_plugin.py --output /tmp/gxquotes-0.5.0.zip
 5. **启用 `minute` / `full_minute` 前必须检查旧分钟库价格基准。** 已有未标记为 raw 的分钟分区可能是前复权数据，先通过宿主 `POST /api/kline/minute-migrate` 完成标准迁移并确认 `marked=true`；空库也通过宿主初始化 raw 基准。不要直接给旧文件补 `.raw_basis` 标记，不要在迁移前混写原始价。迁移会写历史文件，应先备份、在隔离目录验证。
 6. 升级/回退插件版本后完整重启；切回旧源不会撤销已经写入的历史行情。
 
-清单限定 TSP `>=0.4.1,<0.5`、Python `>=3.11`、Polars `>=1.44,<1.45`。ZIP 不安装依赖；非源码发行环境需要单独做安装验证。缺少网关配置时显示不可用，不进行隐式跨源请求。
+清单限定 TSP `>=0.4.1,<0.5`、Python `>=3.11`、Polars `>=1.44,<1.45`。这里的 `0.4.1` 指包含本次宿主改造的源码构建；已发布的同名 `v0.4.1` 安装器尚不认识 `instruments` 与 `trade_detail`，不能安装本包。正式发布时必须把宿主版本和 `requires_app` 一并提升到首个实际支持版本。ZIP 不安装依赖；非源码发行环境需要单独做安装验证。缺少网关配置时显示不可用，不进行隐式跨源请求。
 
 ## 数据口径与失败行为
 
@@ -85,7 +85,7 @@ backend/.venv/bin/python scripts/probe_gxquotes.py --full-market --output /tmp/g
 
 ## 运行时数据检查
 
-仓库根目录的 `scripts/check_market_data.py` 可在发布流水线或人工验收时只读检查宿主 API、最终能力路由和 Parquet 落盘结果。它通过 TSP API 验证 GXQuotes 是否真正成为生效路由，不直接请求供应商网关，也不会刷新缓存、拉取全市场或修改行情文件。
+仓库根目录的 `scripts/check_market_data.py` 可在发布流水线或人工验收时只读检查宿主 API、最终能力路由和 Parquet 落盘结果。它通过 TSP API 验证 GXQuotes 是否真正成为生效路由，日 K 请求固定 `allow_bootstrap=false`，不会因冷库而调用供应商或写入行情文件；也不会刷新缓存或拉取全市场。
 
 ```bash
 # 检查运行中的 TSP 服务、六项能力路由、刷新状态、样本日/分钟 K 和成交明细

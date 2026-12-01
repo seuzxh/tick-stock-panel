@@ -130,15 +130,24 @@ class Provider:
             raise ProviderRequestError(str(exc)) from None
 
     def get_board_members(self, category, code):
-        from .boards import fetch_members
+        from .boards import CATEGORIES, fetch_members
 
         try:
             # Action 10005 receives only the board code and cannot prove its
             # category.  Resolve the provider-scoped identity first so callers
             # cannot relabel an industry snapshot as concept/style/region.
-            catalog = self.get_board_catalog(category)
-            if not any(str(item.get("code")) == str(code) for item in catalog):
+            matches = [
+                catalog_category
+                for catalog_category in CATEGORIES
+                if any(
+                    str(item.get("code")) == str(code)
+                    for item in self.get_board_catalog(catalog_category)
+                )
+            ]
+            if category not in matches:
                 raise DataError("Board code is absent from the requested category catalog")
+            if matches != [category]:
+                raise DataError("Board code is ambiguous across multiple category catalogs")
             return fetch_members(
                 self._client, category, code, batch_size=self.batch_size
             )
@@ -170,6 +179,15 @@ class Provider:
         self, symbols, start_time, end_time, asset_type="stock", on_chunk_done=None
     ):
         try:
+            catalog = self._catalogs.get(asset_type)
+            if catalog is None:
+                raise DataError(f"Unsupported daily asset catalog: {asset_type}")
+            known_symbols = set(catalog.symbols())
+            unknown = sorted(set(symbols) - known_symbols)
+            if unknown:
+                raise DataError(
+                    f"Securities are outside the requested {asset_type} asset catalog"
+                )
             end = boundary(end_time, end=True).date()
             start = boundary(start_time).date() if start_time is not None else end
             if start > end:
@@ -496,7 +514,29 @@ class Provider:
             elif dataset == "full_minute":
                 frame = self.get_intraday_batch(symbols, count=3)
             elif dataset == "daily":
-                frame = self.get_daily(symbols, today - timedelta(days=7), today)
+                frames = []
+                remaining = set(symbols)
+                for asset_type, catalog in self._catalogs.items():
+                    known = set(catalog.symbols())
+                    selected = [symbol for symbol in symbols if symbol in known]
+                    if not selected:
+                        continue
+                    frames.append(
+                        self.get_daily(
+                            selected,
+                            today - timedelta(days=7),
+                            today,
+                            asset_type=asset_type,
+                        )
+                    )
+                    remaining.difference_update(selected)
+                if remaining:
+                    raise DataError("Sample contains securities outside all asset catalogs")
+                frame = (
+                    pl.concat(frames, how="diagonal_relaxed")
+                    if frames
+                    else empty_bars(minute=False)
+                )
             elif dataset == "minute":
                 frames = [
                     self._page(

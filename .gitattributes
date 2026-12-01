@@ -1,1 +1,5 @@
 backend/uv.lock text eol=lf
+
+# Preserve verified Archify exports byte-for-byte; their templates include trailing spaces.
+docs/market-data-research/diagrams/*.html whitespace=-blank-at-eol linguist-generated=true
+docs/market-data-research/diagrams/*.svg whitespace=-blank-at-eol linguist-generated=true

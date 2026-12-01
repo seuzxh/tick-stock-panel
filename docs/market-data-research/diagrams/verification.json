@@ -1,0 +1,94 @@
+{
+  "date": "2026-11-30",
+  "skill": "https://github.com/tt-a1i/archify",
+  "version": "3.3.2",
+  "diagrams": [
+    {
+      "name": "realtime",
+      "gates": {
+        "validate": "pass",
+        "deliver": "pass",
+        "check": "pass",
+        "browser-check": "pass"
+      },
+      "repositoryReferences": {
+        "status": "verified",
+        "revision": "4ad94c756d8b3b16c89dd9ea92bb059bb39dcabd",
+        "count": 4
+      },
+      "artifacts": {
+        "json": {
+          "path": "realtime.json",
+          "sha256": "5c4f543610bc82825b37ce96e304a0f4e33b8945499deef6dad52ce79a0e7e98"
+        },
+        "html": {
+          "path": "realtime.html",
+          "sha256": "fd81b3e548941f4260c0d9907fdf2dfd4c95acb617f504b885e470179187f575"
+        },
+        "svg": {
+          "path": "realtime.svg",
+          "sha256": "891f580939a059f30db24347521c41a9a70d4be9ec1d28ddf8b89e7979cf8698"
+        }
+      },
+      "visual_review": "manual screenshot reading; source and conditional captions checked"
+    },
+    {
+      "name": "shared-work",
+      "gates": {
+        "validate": "pass",
+        "deliver": "pass",
+        "check": "pass",
+        "browser-check": "pass"
+      },
+      "repositoryReferences": {
+        "status": "verified",
+        "revision": "4ad94c756d8b3b16c89dd9ea92bb059bb39dcabd",
+        "count": 3
+      },
+      "artifacts": {
+        "json": {
+          "path": "shared-work.json",
+          "sha256": "ae222f78b04a1035f9be96c83a0620a54dbd4946cb5498621d751dba4b0eb4a4"
+        },
+        "html": {
+          "path": "shared-work.html",
+          "sha256": "305754cbf370c31bfd1e0d63a05d0a01b5981bd6b233d74677ebd9540a4df57a"
+        },
+        "svg": {
+          "path": "shared-work.svg",
+          "sha256": "b4ba6d664fc99bced7c355a57118f86bef3e138c3ad00e764fca3e7562342754"
+        }
+      },
+      "visual_review": "manual screenshot reading; source and conditional captions checked"
+    },
+    {
+      "name": "publication",
+      "gates": {
+        "validate": "pass",
+        "deliver": "pass",
+        "check": "pass",
+        "browser-check": "pass"
+      },
+      "repositoryReferences": {
+        "status": "verified",
+        "revision": "4ad94c756d8b3b16c89dd9ea92bb059bb39dcabd",
+        "count": 4
+      },
+      "artifacts": {
+        "json": {
+          "path": "publication.json",
+          "sha256": "e12e6d01182aad65d34934f02a1f157c2fd85b235d0f7222d63b252f09a35a2d"
+        },
+        "html": {
+          "path": "publication.html",
+          "sha256": "31f54c1a9ade10ec7f7e28c3c70ba6fbd385d1ab2103c1635662d04e79bd49ad"
+        },
+        "svg": {
+          "path": "publication.svg",
+          "sha256": "f5fe17cc4d809ea53b4ff03df30de721674f930994173906c55ee91e48a98b83"
+        }
+      },
+      "visual_review": "manual screenshot reading; source and conditional captions checked"
+    }
+  ]
+}

@@ -39,6 +39,8 @@ markdown_extensions:
         kwds:
           case: lower
   - pymdownx.highlight
+  - pymdownx.tasklist:
+      custom_checkbox: true
   - pymdownx.superfences:
       custom_fences:
         - name: mermaid

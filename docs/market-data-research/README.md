@@ -1,8 +1,8 @@
 # 行情数据架构与存储调研资料
 
-整理日期：2026-11-29；源码基线：`be14337ed0d231f61c070255ed4b9e290d7443a2`。
+首轮整理：2026-11-29；补齐核查：2026-11-30。当前源码基线：`4ad94c756d8b3b16c89dd9ea92bb059bb39dcabd`，首轮为 `be14337e`。已核对两版本间本文资料引用的源码变化，并重跑存储样例验证。
 
-本轮完成工作台现有架构、物理存储契约、DuckDB 视图结构和数据血缘，补充独立研究存储的 SQLite 索引。内容以源码和隔离合成样例为证据；gxquotes 尚无原始接口资料，未编造供应商映射或完成接入。
+17 项主体调研资料已整理；勾选只代表文档、结构和证据完成。gxquotes 接入方案已有 SDK 源码依据，插件尚未实现，真实网关和生产性能尚未验收，单独保留未勾选项。
 
 ## 阅读顺序
 
@@ -12,7 +12,14 @@
 4. [合成样例与复现](examples.md)：输入输出、实际 Schema、查询结果和验证脚本。
 5. [独立研究 SQLite 索引](research-index.md)：7 张业务表、外键、索引、触发器和事务范围。
 
-供 agent 直接读取：[样例与 Schema JSON](examples/storage-inspection.json)、[完整基础/统一视图 SQL](storage/views.sql)、[研究索引 DDL](storage/research-index.sql)。
+6. [Provider 与 gxquotes 转换契约](provider-contracts.md)：接口差异、字段单位、映射样例、能力与错误语义、建议接入目录。
+7. [实时、历史、API 与前端](runtime-flows.md)：配对记录、调度和恢复边界、SSE／REST／Query 消费。
+8. [缓存、版本与发布恢复](cache-consistency.md)：缓存键／TTL／容量、并发复用、版本 payload 与故障矩阵。
+9. [研究原生 Schema、版本与快照](research-contracts.md)：9 类记录、UTC／Decimal／身份转换和真实生成的 manifests。
+10. [Archify 详细流程图](diagrams/README.md)：三张交互 HTML、SVG 和可编辑 JSON。
+11. [验收与运行观测](validation.md)：测试、排障入口、样例边界和剩余生产验收。
+
+供 agent 直接读取：[运行样例、API 清单与原生 Schema JSON](examples/runtime-inspection.json)、[样例与 Schema JSON](examples/storage-inspection.json)、[完整基础/统一视图 SQL](storage/views.sql)、[研究索引 DDL](storage/research-index.sql)。
 
 原有概述见[行情数据架构与 gxquotes 接入](../market-data-architecture.md)；任务范围见[总清单](../market-data-research-checklist.md)。原概述基线为 ef5d6382，本轮以此页版本为准，不把旧版验证结果自动算作本版验证。
 
@@ -35,48 +42,40 @@
 
 ## 清单完成状态
 
-状态按资料范围记录，不代表功能实现或生产验证完成。
+- [x] 01 [系统总体架构](architecture.md)
+- [x] 02 [能力与接口契约](provider-contracts.md)
+- [x] 03 [实时行情处理链路](runtime-flows.md)
+- [x] 04 [历史日线与分钟处理链路](runtime-flows.md)
+- [x] 05 [物理存储布局](storage.md)
+- [x] 06 [数据集结构与字段字典](storage.md)
+- [x] 07 [DuckDB 视图与查询契约](views.md)
+- [x] 08 [关联关系与字段血缘](architecture.md)
+- [x] 09 [gxquotes 字段转换契约（方案）](provider-contracts.md)
+- [x] 10 [gxquotes 接入与运行机制（方案）](provider-contracts.md)
+- [x] 11 [多层缓存对象、键与容量](cache-consistency.md)
+- [x] 12 [版本传播与缓存失效](cache-consistency.md)
+- [x] 13 [并发控制与请求复用](cache-consistency.md)
+- [x] 14 [发布一致性与故障恢复](cache-consistency.md)
+- [x] 15 [API 与前端数据消费](runtime-flows.md)
+- [x] 16 [独立研究存储与版本快照](research-contracts.md)
+- [x] 17 [转换验收、测试与运行观测](validation.md)
 
-| 编号 | 本轮状态 | 后续缺口 |
-| --- | --- | --- |
-| 01 架构 | 已整理 | 生产部署拓扑和容量需按环境补充 |
-| 02 能力契约 | 已整理能力路由和关键接口差异 | 七类完整参数/错误样例矩阵未全部展开 |
-| 03 实时链路 | 已补链路与输入到日线样例 | 完整内存/API/前端配对样例待补 |
-| 04 历史/分钟 | 已补规范化、分区、合并和复权 | 调度、补齐区间与恢复全流程待专题整理 |
-| 05 物理布局 | 已整理源码路径和写入位置 | 未扫描用户真实目录 |
-| 06 字段结构 | 已整理固定契约、动态边界和样例类型 | 财务/用户扩展的实际生产 Schema 需现场核对 |
-| 07 DuckDB 视图 | 已整理全部注册族、SQL、Schema、生命周期及样例 | 非当前 DuckDB 版本行为未验证 |
-| 08 关联血缘 | 已整理核心价格/因子/维表/股本/统一视图关系 | 动态扩展因子随用户配置继续补充 |
-| 09 gxquotes 转换 | 尚未开展供应商逐字段映射 | 缺 gxquotes 原始字段与样例；目标存储契约已就绪 |
-| 10 gxquotes 运行机制 | 尚未实施 | 缺实际拉取/推送/订阅协议 |
-| 11 多层缓存 | 复用原概述，本轮仅说明存储读写边界 | 完整缓存键与对象样例专题待补 |
-| 12 失效版本 | 复用原概述 | 版本文件配对样例与完整影响矩阵待补 |
-| 13 并发复用 | 已说明 SQL cursor/DDL/进程边界 | SharedWork 全部参数和失败时序待补 |
-| 14 发布恢复 | 已说明原子性边界 | 发布标记样例、故障/恢复矩阵待补 |
-| 15 API 前端 | 已标核心消费与 SSE 通知形态 | 完整接口清单、JSON 和 Query key 待补 |
-| 16 研究引擎 | SQLite 7 张业务表、约束、索引、触发器已补 | 原生数据 Schema、完整版本/快照样例待补 |
-| 17 验收观测 | 已有隔离样例脚本与结构验证 | 实际源端到端、运行监控与性能测量待补 |
+以下事项未作为“已接入／已上线”勾选：
+
+- [ ] gxquotes 真实网关的权限、字段、时间、分页与全市场完整性验收。
+- [ ] 插件实现、安装与逐能力切换；详见[接入计划](../gxquotes-integration-plan.md) P0–P5。
+- [ ] 目标规模性能、生产部署拓扑、动态财务／扩展 Schema 和前后端业务联调。
 
 ## 已执行验证
 
-- `validation/inspect_storage.py --write`：退出码 0，生成样例 JSON 与 SQL，检查 21+4+2 个视图及存储边界；初始化独立 SQLite 索引，核实外键和 FULL 同步。
-- 6 个已有定向测试文件共 **44 passed**，包含 Schema 兼容、分钟合并、因子明细、维表缺字段、指数仓库与 DuckDB 并发；有 1 条已有 Polars asof sortedness 警告。
-- 新增 Markdown 的相对链接、源码行号范围、代码围栏、JSON 格式与文档脚本语法均在交付前检查。
-- 已检查 103 个资料内相对链接，并在独立内存 SQLite 中执行导出的 DDL；Ruff 在当前环境不可用，未运行该项静态检查。
+- 重新执行 `inspect_storage.py --write`：21 个基础＋4 个统一＋2 个动态视图、物理 Schema、SQL、SQLite DDL、复权和合并边界通过。
+- `inspect_runtime.py --write`：454 个静态 API 路由、9 类原生 Schema、缓存／范围版本、API 投影和研究快照样例通过。
+- 当前源码定向测试：存储 44 项、缓存与实时 67 项、原生快照 23 项，共 **134 passed**；存在已知 Polars 警告。
+- 3 张 Archify 图均通过结构、提交源码引用、交付和真实 Chrome 浏览器检查，导出 SVG 并检查截图。
+- 资料链接、源码行号、围栏、JSON、Python 语法和空白检查通过；详情见[验收页](validation.md)。Ruff 不可用，未运行。
 
-定向测试文件：
-
-```text
-backend/tests/test_parquet_schema_compat.py
-backend/tests/test_minute_partition_merge.py
-backend/tests/test_adj_factor_event_columns.py
-backend/tests/test_instrument_sync_share_fields.py
-backend/tests/test_repository_index.py
-backend/tests/test_duckdb_read_concurrency.py
-```
-
-验证使用已有后端运行环境及隔离 pytest 9.0.3 测试依赖，未修改项目依赖。没有对生产数据、全市场性能、真实 gxquotes 或完整前后端联调作成功声明。
+复现脚本只使用临时目录与合成／公开测试夹具；没有访问生产行情、请求网关或切换数据源。运行性能与真实源端到端验收仍待执行。
 
 ## 证据标注
 
-正文源码引用为“源码已确认”；JSON 与脚本断言为“合成样本已验证”；推荐接入方向为“接入建议”；未取得的 gxquotes 或生产数据内容为“待核实”。动态表没有固定通用 Schema 本身就是现状，不应补造 DDL 来隐藏这个边界。
+正文源码引用为“源码已确认”；JSON 与脚本断言为“合成样本已验证”；推荐接入方向为“接入建议”；未取得的 gxquotes 网关响应或生产数据内容为“待核实”。动态表没有固定通用 Schema 本身就是现状，不应补造 DDL 来隐藏这个边界。

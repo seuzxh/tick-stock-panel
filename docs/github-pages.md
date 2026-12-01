@@ -21,7 +21,11 @@ mkdocs serve
 
 ## 导航与链接
 
-`scripts/docs/site_hooks.py` 将行情专题放在导航前部，其余 Markdown 自动加入目录。新增页面通常无需手动维护全量导航。
+`scripts/docs/site_hooks.py` 将行情专题和完整调研资料放在导航前部，其余 Markdown 自动加入目录。调研导航包含存储、DuckDB 视图、缓存、Provider、研究引擎、样例、验收和 Archify 图集。新增重点调研页时更新 `research` 列表；普通文档自动加入目录。
+
+清单使用 Markdown 任务列表，网站启用 `pymdownx.tasklist` 显示勾选状态。Archify 的 HTML、SVG、JSON 保持相对链接并随站点发布：HTML 可独立打开交互查看，SVG 嵌入正文，JSON 可供其他 agent 下载复用。更新图表时保留相应源码 JSON 和验证摘要。
+
+Archify 的 HTML／SVG 保持生成器原始字节，以便核对 `verification.json` 中的摘要；`.gitattributes` 仅对这两类生成文件豁免行尾空白检查。Markdown、编辑源 JSON 和脚本仍执行正常检查。
 
 `docs` 内的相对链接由 MkDocs 转为站内地址；指向仓库其他目录的 Markdown 链接由构建 hook 转到 GitHub，图片使用对应原始文件地址。代码块中的示例不改写。SQL、JSON 等参考文件随文档一起提供。
 

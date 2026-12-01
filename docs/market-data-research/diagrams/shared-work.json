@@ -1,0 +1,138 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "相同请求共享计算与缓存",
+    "locale": "zh-CN",
+    "output": "docs/market-data-research/diagrams/shared-work.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/shy3130/tick-stock-panel",
+      "revision": "4ad94c756d8b3b16c89dd9ea92bb059bb39dcabd"
+    }
+  },
+  "participants": [
+    {
+      "id": "caller",
+      "label": "请求调用方",
+      "type": "backend",
+      "sources": [
+        {
+          "path": "backend/app/services/daily_bootstrap.py",
+          "line": 25,
+          "end_line": 80
+        }
+      ]
+    },
+    {
+      "id": "shared",
+      "label": "SharedWork",
+      "type": "backend",
+      "sources": [
+        {
+          "path": "backend/app/services/shared_work.py",
+          "line": 18,
+          "end_line": 126
+        }
+      ]
+    },
+    {
+      "id": "job",
+      "label": "计算函数",
+      "type": "backend",
+      "sources": [
+        {
+          "path": "backend/app/services/shared_work.py",
+          "line": 85,
+          "end_line": 126
+        }
+      ]
+    }
+  ],
+  "messages": [
+    {
+      "id": "m0",
+      "from": "caller",
+      "to": "shared",
+      "label": "run：键＋TTL",
+      "variant": "default",
+      "y": 170
+    },
+    {
+      "id": "m1",
+      "from": "shared",
+      "to": "caller",
+      "label": "命中：返回并更新 LRU",
+      "variant": "return",
+      "y": 212
+    },
+    {
+      "id": "m2",
+      "from": "caller",
+      "to": "shared",
+      "label": "未命中：新请求",
+      "variant": "default",
+      "y": 254
+    },
+    {
+      "id": "m3",
+      "from": "shared",
+      "to": "job",
+      "label": "无 pending 且容量足够：执行",
+      "variant": "default",
+      "y": 296
+    },
+    {
+      "id": "m4",
+      "from": "caller",
+      "to": "shared",
+      "label": "同键到达：等待已有 Future",
+      "variant": "default",
+      "y": 338
+    },
+    {
+      "id": "m5",
+      "from": "job",
+      "to": "shared",
+      "label": "成功：逐键返回值",
+      "variant": "return",
+      "y": 380
+    },
+    {
+      "id": "m6",
+      "from": "shared",
+      "to": "caller",
+      "label": "epoch 未变则缓存；完成 Future",
+      "variant": "return",
+      "y": 422
+    },
+    {
+      "id": "m7",
+      "from": "job",
+      "to": "shared",
+      "label": "失败分支：传播异常",
+      "variant": "return",
+      "y": 464
+    },
+    {
+      "id": "m8",
+      "from": "shared",
+      "to": "caller",
+      "label": "ttl>0：1 秒失败退避",
+      "variant": "return",
+      "y": 506
+    }
+  ],
+  "cards": [
+    {
+      "dot": "amber",
+      "title": "阅读边界",
+      "items": [
+        "第 2 步是缓存命中分支；后续从未命中的另一请求展开，不是命中后继续计算。",
+        "超过 pending 上限直接拒绝；等待者默认 60 秒超时，不取消执行者。",
+        "clear 增加 epoch：清理前任务仍可返回，但不能回填；TTL=0 只合并在途。",
+        "锁只保护状态，计算在锁外；作用域是单进程。"
+      ]
+    }
+  ]
+}

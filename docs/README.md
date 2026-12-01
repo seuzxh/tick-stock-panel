@@ -29,6 +29,8 @@
 | 扩展类型 | 开发与试装 |
 | :--- | :--- |
 | 行情架构、缓存与 gxquotes 接入调研 | [数据链路与架构图、数据库和缓存设计、接入边界](./market-data-architecture.md) |
+| 行情调研完整资料与可视化 | [17 项资料导航](./market-data-research/README.md) · [Archify 详细流程图](./market-data-research/diagrams/README.md) · [结构与运行样例](./market-data-research/examples.md) |
+| GXQuotes 外部行情源接入计划 | [接口映射、批量快照验证、分钟与日 K 实施及验收](./gxquotes-integration-plan.md) |
 | 行情服务的三类详细流程 | [实时行情与指标](./market-data-realtime-flow.md) · [日线与分钟 K 线](./market-data-kline-flow.md) · [关联与聚合分析](./market-data-analysis-flow.md) |
 | 自定义 HTTP 数据源 | [YAML 格式](./custom-data-source.md) · [示例与 mock 联调](./examples/custom-data-source/README.md) |
 | Python 数据源插件 | [Provider 契约](./plugin-development.md) · [ZIP 模板](../examples/data-source-plugin/README.md) · [外部 ZIP 安装](./external-data-source-packages.md) · [双端数据源示例](../examples/dual-host-data-source/README.md) |

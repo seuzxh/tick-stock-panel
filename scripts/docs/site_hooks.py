@@ -11,10 +11,24 @@ def on_config(config):
         ("实时行情与指标", "market-data-realtime-flow.md"),
         ("日线与分钟 K 线", "market-data-kline-flow.md"),
         ("关联聚合分析", "market-data-analysis-flow.md"),
-        ("存储与 Schema 调研", "market-data-research/README.md"),
-        ("调研清单", "market-data-research-checklist.md"),
     ]
-    used = {"README.md", *(path for _, path in featured)}
+    research = [
+        ("资料导航与完成状态", "market-data-research/README.md"),
+        ("调研清单", "market-data-research-checklist.md"),
+        ("项目架构与字段血缘", "market-data-research/architecture.md"),
+        ("物理存储与字段字典", "market-data-research/storage.md"),
+        ("DuckDB 视图与查询", "market-data-research/views.md"),
+        ("Provider 与 gxquotes 转换", "market-data-research/provider-contracts.md"),
+        ("实时、历史与前端消费", "market-data-research/runtime-flows.md"),
+        ("缓存、版本与故障恢复", "market-data-research/cache-consistency.md"),
+        ("研究引擎 SQLite 索引", "market-data-research/research-index.md"),
+        ("研究原生结构与快照", "market-data-research/research-contracts.md"),
+        ("数据样例与复现", "market-data-research/examples.md"),
+        ("Archify 详细流程图", "market-data-research/diagrams/README.md"),
+        ("验收与运行观测", "market-data-research/validation.md"),
+        ("GXQuotes 接入实施计划", "gxquotes-integration-plan.md"),
+    ]
+    used = {"README.md", *(path for _, path in featured + research)}
     others = []
     for path in sorted(root.rglob("*.md")):
         relative = path.relative_to(root).as_posix()
@@ -25,6 +39,7 @@ def on_config(config):
     config["nav"] = [
         {"文档首页": "README.md"},
         {"行情数据专题": [{title: path} for title, path in featured]},
+        {"行情调研资料": [{title: path} for title, path in research]},
         {"使用与开发文档": others},
     ]
     return config

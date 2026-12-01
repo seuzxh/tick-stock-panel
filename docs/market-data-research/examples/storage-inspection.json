@@ -1,5 +1,5 @@
 {
-  "source_revision": "be14337ed0d231f61c070255ed4b9e290d7443a2",
+  "source_revision": "4ad94c756d8b3b16c89dd9ea92bb059bb39dcabd",
   "sample_kind": "synthetic; not gxquotes responses or production data",
   "versions": {
     "polars": "1.44.1",

@@ -78,19 +78,10 @@ def test_minute_loop_timeout_keeps_heartbeat(monkeypatch):
     assert beats[0][1] == 2
 
 
-def test_daily_loop_timeout_marks_failed(monkeypatch):
-    """日K分块超时 → failed_out 收编本批(上层可判「部分失败」), 心跳推进。"""
-    _fast_deadline(monkeypatch)
-    monkeypatch.setattr(kline_sync, "get_client", lambda: _HangingClient())
-
-    beats: list[tuple[int, int]] = []
-    failed: list[str] = []
-    df = kline_sync.sync_daily_batch(
-        ["600000.SH", "000001.SZ"], count=250, batch_size=1, rpm=None,
-        on_chunk_done=lambda cur, total: beats.append((cur, total)),
-        failed_out=failed,
-    )
-
-    assert df.is_empty()
-    assert sorted(failed) == ["000001.SZ", "600000.SH"]
-    assert [b[0] for b in beats] == [1, 2]
+def test_daily_legacy_loop_is_rejected_before_sdk(monkeypatch):
+    from unittest.mock import Mock
+    client = Mock(side_effect=AssertionError("legacy SDK called"))
+    monkeypatch.setattr(kline_sync, "get_client", client)
+    with pytest.raises(ProviderRequestError, match="旧源"):
+        kline_sync.sync_daily_batch(["600000.SH"], count=250)
+    client.assert_not_called()

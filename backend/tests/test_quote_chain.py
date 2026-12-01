@@ -1,9 +1,11 @@
 """Provider -> per-asset merge -> cache -> list/detail/latest, with no reader fetches."""
+
 from datetime import date, datetime
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import polars as pl
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -77,3 +79,8 @@ def test_three_assets_share_publication_and_readers_preserve_other_symbols(tmp_p
     quotes.get.assert_called_once()
     quotes.get_by_universes.assert_not_called()
     assert old_partitions and all(p.read_bytes() == content for p, content in old_partitions.items())
+
+
+@pytest.fixture(autouse=True)
+def _adjustment_contract(verified_adjustment):
+    """Use a declared factor capability for isolated storage/math regression."""

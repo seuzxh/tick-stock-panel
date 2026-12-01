@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import polars as pl
+
 from app.data_providers.base import ProviderRequestError
 from app.market_time import CN_TZ
 
@@ -22,10 +23,15 @@ _DAILY_SCHEMA = {
 }
 
 
+def _gateway_url():
+    return (os.environ.get("GXQUOTES_BASE_URL", "").strip()
+            or os.environ.get("KLINE_API_BASE_URL", "").strip())
+
+
 def availability() -> tuple[bool, str]:
-    if os.environ.get("KLINE_API_BASE_URL", "").strip():
+    if _gateway_url():
         return True, "ok"
-    return False, "未配置 KLINE_API_BASE_URL"
+    return False, "未配置 GXQUOTES_BASE_URL 或 KLINE_API_BASE_URL"
 
 
 class Provider:
@@ -33,7 +39,7 @@ class Provider:
 
     def __init__(self, client=None):
         self.config = SimpleNamespace(datasets={"daily": {}})
-        self.client = client or GXQuotesClient(os.environ.get("KLINE_API_BASE_URL", ""))
+        self.client = client or GXQuotesClient(_gateway_url())
 
     def close(self):
         self.client.close()
@@ -64,17 +70,6 @@ class Provider:
         if not frames:
             return pl.DataFrame(schema=_DAILY_SCHEMA)
         return pl.concat(frames).unique(subset=["symbol", "date"], keep="last").sort(["symbol", "date"])
-
-    def resolve_instrument(self, term: str, *, prefer=None, require_unique=False):
-        try:
-            result = self.client.resolve(term, prefer=prefer)
-        except GXQuotesError as exc:
-            raise ProviderRequestError(str(exc)) from exc
-        if require_unique and result["status"] == "ambiguous":
-            raise ProviderRequestError("证券代码存在多个市场，请选择市场")
-        if require_unique and result["status"] == "not_found":
-            raise ProviderRequestError("未找到证券")
-        return result
 
     def get_instruments(self, asset_type="stock"):
         raise ProviderRequestError("GXQuotes 全量标的目录尚未核验，保留现有维表")

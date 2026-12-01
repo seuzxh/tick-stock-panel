@@ -192,6 +192,7 @@ def test_etf_repair_fills_missing_days_before_latest_enriched(
     monkeypatch.setattr(pipeline, "cn_today", lambda: today)
     monkeypatch.setattr(pipeline, "_resolve_universe", lambda *args: ["000001.SZ"])
     monkeypatch.setattr(pipeline, "run_pipeline", lambda **kwargs: 0)
+    monkeypatch.setattr(pipeline.kline_sync, "sync_adj_factor", lambda *a, **kw: (0, []))
     monkeypatch.setattr(data_integrity, "_trading_calendar", lambda: None)
     monkeypatch.setattr(preferences, "load", lambda: {
         "pipeline_pull_a_share": False,
@@ -287,3 +288,8 @@ def test_gate_message_mentions_backoff(tmp_path, monkeypatch):
         # gate 的行为: launch 返回 (None, False) 且退避中 → 409 手动修正指引
         # (此处直接验证退避查询; 端点级 409 由 settings 端到端覆盖)
     assert not created
+
+
+@pytest.fixture(autouse=True)
+def _adjustment_contract(verified_adjustment):
+    """Use a declared factor capability for isolated storage/math regression."""

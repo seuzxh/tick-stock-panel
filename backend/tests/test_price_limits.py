@@ -620,3 +620,8 @@ def test_chinext_302_no_limit_window_follows_gem_registration_date():
 
     # 2023-02-17 主板注册制之前、2020-08-24 创业板注册制之后上市
     assert no_limit_window_days("302001.SZ", date(2021, 6, 1)) == 5
+
+
+@pytest.fixture(autouse=True)
+def _adjustment_contract(verified_adjustment):
+    """Use a declared factor capability for isolated storage/math regression."""

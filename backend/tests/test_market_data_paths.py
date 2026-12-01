@@ -122,3 +122,8 @@ def test_windows_dotenv_data_dir_preserves_path_separators(tmp_path, monkeypatch
 def test_market_glob_preserves_windows_drive_and_escapes_the_directory():
     directory = PureWindowsPath(r"D:\TSP [AB]\data")
     assert parquet_glob(directory) == "D:/TSP [[]AB]/data/**/*.parquet"
+
+
+@pytest.fixture(autouse=True)
+def _adjustment_contract(verified_adjustment):
+    """Use a declared factor capability for isolated storage/math regression."""

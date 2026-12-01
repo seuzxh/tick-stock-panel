@@ -70,3 +70,8 @@ def test_intraday_macd_rsi_warmup_matches_full(tmp_path, column):
 
     assert incremental["symbol"].to_list() == full["symbol"].to_list()
     assert incremental[column].to_list() == pytest.approx(full[column].to_list(), rel=1e-9, abs=1e-12)
+
+
+@pytest.fixture(autouse=True)
+def _adjustment_contract(verified_adjustment):
+    """Use a declared factor capability for isolated storage/math regression."""

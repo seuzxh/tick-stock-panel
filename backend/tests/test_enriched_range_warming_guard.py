@@ -91,3 +91,8 @@ def test_range_duplicate_columns_keep_legacy_empty_behavior():
     assert empty.schema == cache.schema
     with pytest.raises(pl.exceptions.DuplicateError):
         repo.get_enriched_range(date(2026, 1, 1), date(2026, 1, 1), None, ["close", "close"])
+
+
+@pytest.fixture(autouse=True)
+def _adjustment_contract(verified_adjustment):
+    """Use a declared factor capability for isolated storage/math regression."""

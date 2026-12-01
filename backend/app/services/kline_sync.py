@@ -393,6 +393,30 @@ def sync_and_persist_daily_batch(
             end_time = end_date or datetime.now()
             days = count or 365
             start_time = start_date or (end_time - timedelta(days=days))
+            if provider_name == "gxquotes":
+                def isolated_chunks():
+                    for current, symbol in enumerate(symbols, 1):
+                        try:
+                            frames = list(iter_custom_daily_frames(
+                                provider, [symbol], start_time=start_time, end_time=end_time,
+                            ))
+                        except ProviderRequestError:
+                            failed_syms.append(symbol)
+                        else:
+                            for frame in frames:
+                                if frame.is_empty():
+                                    continue
+                                frame = frame.filter(pl.col("symbol") == symbol)
+                                if not frame.is_empty():
+                                    seen.add(symbol)
+                                    yield frame
+                        if on_chunk_done:
+                            on_chunk_done(current, len(symbols))
+
+                written = _finalize(_persist_daily_chunks(isolated_chunks(), repo))
+                if failed_syms and failed_out is None:
+                    raise ProviderRequestError(f"GXQuotes 日K同步部分失败：{len(failed_syms)} 只标的")
+                return written
             iter_daily = getattr(provider, "iter_daily", None)
             if callable(iter_daily):
 

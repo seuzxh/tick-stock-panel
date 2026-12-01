@@ -3,6 +3,7 @@ from unittest.mock import Mock
 
 import polars as pl
 import pytest
+
 from app.services import instrument_sync, kline_sync, preferences
 
 
@@ -44,6 +45,7 @@ def test_install_restart_and_repeat_daily(monkeypatch, tmp_path):
     from pathlib import Path
 
     import httpx
+
     from app.data_providers.custom import loader, packages
     monkeypatch.setenv('KLINE_API_BASE_URL', 'https://quotes.invalid')
     monkeypatch.setattr(packages.settings, 'data_dir', tmp_path)

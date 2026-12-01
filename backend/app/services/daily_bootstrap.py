@@ -69,7 +69,7 @@ def _ensure_history(repo, capset, symbol: str, asset_type: str, start: date, end
     if asset_type != "index":
         factors = kline_sync.fetch_adj_factor_single(symbol, asset_type=asset_type, capset=capset, strict=True)
     instruments = repo.get_instruments() if asset_type == "stock" else None
-    enriched = compute_enriched(raw, factors=factors, instruments=instruments)
+    enriched = compute_enriched(raw, factors=factors, instruments=instruments, asset_type=asset_type)
     if enriched.is_empty():
         return enriched
     if source != kline_sync.preferences.data_source_stamp():

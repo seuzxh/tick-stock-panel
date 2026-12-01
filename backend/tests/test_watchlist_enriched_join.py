@@ -707,3 +707,8 @@ def test_duplicate_prepared_rows_cannot_expand_watchlist(monkeypatch):
     row, = wl_api.watchlist_enriched(_make_request(repo), ext_columns=None)["rows"]
     assert row["symbol"] == symbol and row["close"] == 6.53
     assert row["prepared_daily"] is True
+
+
+@pytest.fixture(autouse=True)
+def _adjustment_contract(verified_adjustment):
+    """Use a declared factor capability for isolated storage/math regression."""

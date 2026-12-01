@@ -102,6 +102,7 @@ def test_sync_reports_zero_rows_in_caller_spelling(monkeypatch, tmp_path, caplog
 
 def test_sync_tickflow_path_is_rejected(monkeypatch, tmp_path):
     import pytest
+
     from app.data_providers.base import ProviderRequestError
     monkeypatch.setattr(kline_sync.preferences, "get_daily_data_provider", lambda: "tickflow")
     with pytest.raises(ProviderRequestError):

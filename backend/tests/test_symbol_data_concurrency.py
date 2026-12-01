@@ -1,4 +1,5 @@
 """同标的补齐与分时读取跨窗口共享执行，更新广播给所有订阅者。"""
+
 import asyncio
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -6,6 +7,7 @@ from datetime import date
 from types import SimpleNamespace
 
 import polars as pl
+import pytest
 
 from app.api import kline
 from app.services import daily_bootstrap, kline_sync
@@ -104,3 +106,8 @@ def test_list_and_detail_share_daily_preparation_and_notify_every_window(tmp_pat
         assert second.result(3).height == 1
     assert len(calls) == 1
     assert all("daily" in sub.pop()["data_updated"] for sub in subscribers)
+
+
+@pytest.fixture(autouse=True)
+def _adjustment_contract(verified_adjustment):
+    """Use a declared factor capability for isolated storage/math regression."""

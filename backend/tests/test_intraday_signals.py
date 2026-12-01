@@ -369,3 +369,8 @@ def test_intraday_replay_endpoint(tmp_path: Path):
             signal_id="daily_sig", start_date="2026-09-03", end_date="2026-09-04",
             symbols=[SYMBOL],
         ), request)
+
+
+@pytest.fixture(autouse=True)
+def _adjustment_contract(verified_adjustment):
+    """Use a declared factor capability for isolated storage/math regression."""

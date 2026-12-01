@@ -235,3 +235,8 @@ def test_history_window_batched_equals_direct(tmp_path):
         df_hist.clone(), tmp_path, sym_batch=2
     )
     assert batched.sort(["symbol", "date"]).equals(direct.sort(["symbol", "date"]))
+
+
+@pytest.fixture(autouse=True)
+def _adjustment_contract(verified_adjustment):
+    """Use a declared factor capability for isolated storage/math regression."""

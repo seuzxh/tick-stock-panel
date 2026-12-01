@@ -96,3 +96,8 @@ def test_failed_compute_batch_publishes_no_partial_new_dates(sample, tmp_path, m
         pipeline.run_pipeline(tmp_path, new_dates_only=True)
     assert not list((tmp_path / "kline_daily_enriched").rglob("*.parquet"))
     assert get_enriched_generation(tmp_path) == generation
+
+
+@pytest.fixture(autouse=True)
+def _adjustment_contract(verified_adjustment):
+    """Use a declared factor capability for isolated storage/math regression."""

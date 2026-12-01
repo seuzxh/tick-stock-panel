@@ -111,3 +111,8 @@ def test_intraday_n_day_high_low_signals_match_full(tmp_path):
     assert by_symbol["000002.SZ"]["signal_n_day_low"] is True
     assert incremental["signal_n_day_high"].to_list() == full["signal_n_day_high"].to_list()
     assert incremental["signal_n_day_low"].to_list() == full["signal_n_day_low"].to_list()
+
+
+@pytest.fixture(autouse=True)
+def _adjustment_contract(verified_adjustment):
+    """Use a declared factor capability for isolated storage/math regression."""

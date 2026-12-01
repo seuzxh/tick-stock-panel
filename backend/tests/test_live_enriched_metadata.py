@@ -4,6 +4,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import polars as pl
+import pytest
 
 from app.market_time import cn_today
 from app.strategy.engine import StrategyEngine
@@ -102,3 +103,8 @@ def filter_history(df: pl.DataFrame, params: dict) -> pl.DataFrame:
     monitor.evaluate(current)
 
     assert monitor.latest_strategy_results()["history_strategy"]["total"] == 1
+
+
+@pytest.fixture(autouse=True)
+def _adjustment_contract(verified_adjustment):
+    """Use a declared factor capability for isolated storage/math regression."""

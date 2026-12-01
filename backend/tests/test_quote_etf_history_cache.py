@@ -120,3 +120,8 @@ def test_oversized_history_is_not_retained_and_repo_change_clears_cache(sample, 
     service._flush_live_enriched(today, asset_type="etf")
     assert service._etf_history_cache is None
     assert_frame_equal(output[-2], output[-1], check_exact=True)
+
+
+@pytest.fixture(autouse=True)
+def _adjustment_contract(verified_adjustment):
+    """Use a declared factor capability for isolated storage/math regression."""

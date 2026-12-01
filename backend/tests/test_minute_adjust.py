@@ -8,6 +8,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 import polars as pl
+import pytest
 
 from app.services import minute_adjust
 from app.tickflow.repository import DataStore, KlineRepository
@@ -271,3 +272,8 @@ def test_backtest_legacy_anchor_and_raw_partitions_use_exchange_prices(tmp_path)
     _write_minute_partition(tmp_path, day, decoded)
     assert repo.get_minute_for_backtest([AA], [day])["close"].to_list() == [10.]*3
     assert repo.get_minute_by_dates([AA], [day])["close"].to_list() == [8.]*3
+
+
+@pytest.fixture(autouse=True)
+def _adjustment_contract(verified_adjustment):
+    """Use a declared factor capability for isolated storage/math regression."""

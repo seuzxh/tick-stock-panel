@@ -312,3 +312,8 @@ def test_repository_restores_active_rows_missing_from_latest_enriched(tmp_path):
     resumed = restored.filter(pl.col("symbol") == "000820.SZ").row(0, named=True)
     assert resumed["signal_limit_up"] is True
     assert resumed["ma5"] is None
+
+
+@pytest.fixture(autouse=True)
+def _adjustment_contract(verified_adjustment):
+    """Use a declared factor capability for isolated storage/math regression."""

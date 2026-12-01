@@ -7,6 +7,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+
 from app.data_providers.base import ProviderRequestError
 
 _PACKAGE_DIR = Path(__file__).parents[2] / "examples" / "gxquotes-data-source"
@@ -151,25 +152,9 @@ def test_gateway_errors_do_not_expose_url_or_fall_back():
     assert "secret-gateway" not in str(caught.value)
 
 
-def test_symbol_resolution_preserves_ambiguity_and_formats_candidate():
-    session = FakeSession([{
-        "ErrorNo": "2",
-        "BinData": "000001|平安银行|000001|上证指数|",
-        "StockLabel": "深A|指数|",
-        "MarketNo": "0|1|",
-    }])
-    provider = Provider(client=GXQuotesClient("https://gateway.invalid", session=session))
-
-    result = provider.resolve_instrument("000001")
-
-    assert result["status"] == "ambiguous"
-    assert result["candidates"] == [
-        {"symbol": "000001.SZ", "name": "平安银行", "type": "stock"},
-        {"symbol": "000001.SH", "name": "上证指数", "type": "index"},
-    ]
-    session.payloads.append({"ErrorNo": "2", "BinData": "000001|平安银行|000001|上证指数|", "StockLabel": "深A|指数|", "MarketNo": "0|1|"})
-    with pytest.raises(ProviderRequestError, match="请选择市场"):
-        provider.resolve_instrument("000001", require_unique=True)
+def test_unused_search_is_not_exposed():
+    assert not hasattr(Provider, "resolve_instrument")
+    assert not hasattr(GXQuotesClient, "resolve")
 
 
 def test_unverified_catalogue_and_adjustment_are_explicitly_unavailable():
@@ -196,7 +181,7 @@ def test_timeout_is_sanitized():
     import httpx
 
     provider = Provider(client=GXQuotesClient(
-        "https://gateway.invalid", session=FakeSession([httpx.ReadTimeout("private-url")])
+        "https://gateway.invalid", session=FakeSession([httpx.ReadTimeout("private-url")] * 3)
     ))
     with pytest.raises(ProviderRequestError, match="连接或响应解析失败") as exc:
         provider.get_daily(["600519.SH"], date(2026, 11, 27), date(2026, 11, 27))
@@ -259,3 +244,64 @@ def test_catalogue_failure_preserves_file_and_never_falls_back(monkeypatch, tmp_
         instrument_sync.sync_instruments(tmp_path)
     assert target.read_bytes() == b"existing"
     legacy.assert_not_called()
+
+
+def test_missing_daykline_success_is_empty():
+    client = GXQuotesClient("https://gateway.invalid", session=FakeSession([{"ErrorNo": 0}]))
+    assert client.daily("600519.SH", date(2026, 11, 27), date(2026, 11, 27)) == []
+
+
+def test_minute_gateway_variable_is_accepted(monkeypatch):
+    monkeypatch.delenv("KLINE_API_BASE_URL", raising=False)
+    monkeypatch.setenv("GXQUOTES_BASE_URL", "https://gateway.invalid")
+    assert gxquotes_example.availability()[0]
+    provider = Provider()
+    provider.close()
+
+
+def test_partial_failure_persists_successes_and_reports_failed(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from app.data_providers import custom
+    from app.services import kline_sync, preferences
+    from app.tickflow.repository import DataStore, KlineRepository
+    session = FakeSession([daily_payload(kline()), {"ErrorNo": -2300}, daily_payload(kline())])
+    provider = Provider(client=GXQuotesClient("https://gateway.invalid", session=session))
+    monkeypatch.setattr(preferences, "get_daily_data_provider", lambda: "gxquotes")
+    monkeypatch.setattr(custom, "provider_has_dataset", lambda *a: True)
+    monkeypatch.setattr(custom, "get_provider", lambda *a: provider)
+    repo = KlineRepository(DataStore(tmp_path))
+    failed = []
+    written = kline_sync.sync_and_persist_daily_batch(["600519.SH", "000001.SZ", "600000.SH"], repo, Mock(),
+        start_date=datetime(2026, 11, 27), end_date=datetime(2026, 11, 27), failed_out=failed)
+    assert written == 2
+    assert failed == ["000001.SZ"]
+    frames = [pl.read_parquet(p) for p in (tmp_path / "kline_daily").rglob("*.parquet")]
+    assert set(pl.concat(frames)["symbol"]) == {"600519.SH", "600000.SH"}
+
+
+def test_transport_retry_is_bounded_and_business_errors_not_retried():
+    import httpx
+    session = FakeSession([httpx.ReadTimeout("private"), daily_payload(kline())])
+    client = GXQuotesClient("https://gateway.invalid", session=session)
+    assert len(client.daily("600519.SH", date(2026, 11, 27), date(2026, 11, 27))) == 1
+    assert len(session.requests) == 2
+    business = FakeSession([{"ErrorNo": -2300}])
+    with pytest.raises(GXQuotesError):
+        GXQuotesClient("https://gateway.invalid", session=business).request({})
+    assert len(business.requests) == 1
+
+
+def test_requests_have_minimum_spacing(monkeypatch):
+    module = sys.modules["gxquotes_example.client"]
+    now = [0.]
+    waits = []
+    monkeypatch.setattr(module.time, "monotonic", lambda: now[0])
+    def sleep(delay):
+        waits.append(delay)
+        now[0] += delay
+    monkeypatch.setattr(module.time, "sleep", sleep)
+    client = GXQuotesClient("https://gateway.invalid", session=FakeSession([{}, {}]))
+    client.request({})
+    client.request({})
+    assert waits and min(waits) >= 0.1

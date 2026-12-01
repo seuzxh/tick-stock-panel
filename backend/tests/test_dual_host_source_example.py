@@ -105,7 +105,7 @@ def test_external_source_latest_rows_and_independent_locked_versions(tmp_path, m
         if generation == 0:
             preferences.save({"daily_data_provider": "example_archive"})
             daily = next(r for r in resolve_capability_sources() if r["id"] == "daily")
-            assert daily["usable"] and daily["source"] == "example_archive"
+            assert not daily["usable"] and daily["source"] == "example_archive"
             first = acquire("plan-provider")
             assert first["extension"]["archive_sha256"] == digest
             locked.write_text(json.dumps(first))

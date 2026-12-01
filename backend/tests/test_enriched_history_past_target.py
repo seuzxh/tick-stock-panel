@@ -69,3 +69,8 @@ def test_screener_history_does_not_depend_on_later_cached_days(tmp_path):
     assert without_later["date"].n_unique() == LOOKBACK + 1
     assert with_later["date"].n_unique() == without_later["date"].n_unique()
     assert with_later.sort(["symbol", "date"]).equals(without_later.sort(["symbol", "date"]))
+
+
+@pytest.fixture(autouse=True)
+def _adjustment_contract(verified_adjustment):
+    """Use a declared factor capability for isolated storage/math regression."""

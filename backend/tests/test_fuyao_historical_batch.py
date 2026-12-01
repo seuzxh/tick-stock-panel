@@ -307,10 +307,10 @@ def test_terminal_fallback_failure_rolls_back_staging_and_keeps_existing_data(mo
     target.parent.mkdir(parents=True)
     pl.DataFrame({"symbol": ["600519.SH"], "date": [DAY], "close": [1480.12]}).write_parquet(target)
     before = target.read_bytes()
-    with pytest.raises(ProviderRequestError, match=symbols[-1]):
+    with pytest.raises(ProviderRequestError, match="GXQuotes"):
         kline_sync.sync_and_persist_daily_batch(symbols, repo, object(),
                                                start_date=datetime(2026, 10, 1), end_date=datetime(2026, 11, 6))
-    assert len(client.batch_calls) == 6
+    assert client.batch_calls == []
     assert target.read_bytes() == before
     assert not (tmp_path / ".daily_sync_staging").exists()
 
@@ -402,14 +402,15 @@ def test_unknown_symbol_preserves_local_history_and_reports_zero_rows(monkeypatc
     old.write_parquet(target)
     zero, failed = [], []
     try:
-        written = kline_sync.sync_and_persist_daily_batch(
-            ["000004.SZ", "000001.SZ"], repo, object(),
-            start_date=datetime(2026, 11, 6), end_date=datetime(2026, 11, 6),
-            zero_row_out=zero, failed_out=failed,
-        )
+        with pytest.raises(ProviderRequestError, match="GXQuotes"):
+            kline_sync.sync_and_persist_daily_batch(
+                ["000004.SZ", "000001.SZ"], repo, object(),
+                start_date=datetime(2026, 11, 6), end_date=datetime(2026, 11, 6),
+                zero_row_out=zero, failed_out=failed,
+            )
     finally:
         client.close()
-    assert written == 1 and zero == ["000004.SZ"] and failed == []
+    assert zero == [] and failed == []
     stored = pl.concat([pl.read_parquet(p) for p in target.parent.glob("*.parquet")], how="diagonal_relaxed")
-    assert set(stored["symbol"]) == {"000004.SZ", "000001.SZ"}
+    assert set(stored["symbol"]) == {"000004.SZ"}
     assert_frame_equal(stored.filter(pl.col("symbol") == "000004.SZ").select(old.columns), old)

@@ -7,9 +7,6 @@ daily_pipeline (#514) 的修复/定向分支传 failed_out=repair_failed_symbols
 """
 from __future__ import annotations
 
-from types import SimpleNamespace
-
-import polars as pl
 import pytest
 
 from app.services import kline_sync
@@ -21,27 +18,16 @@ def repo(tmp_path):
     return KlineRepository(DataStore(tmp_path))
 
 
-def test_accepts_failed_out_and_surfaces_failed_symbols(monkeypatch, repo):
-    def fake_sync_daily_batch(symbols, **kwargs):
-        # 模拟分块拉取失败: 内部经由 failed_out 出参上报失败标的
-        kwargs["failed_out"].extend(["600519.SH", "000001.SZ"])
-        return pl.DataFrame()
+@pytest.mark.parametrize("report_failures", [False, True])
+def test_legacy_daily_rejected_without_sdk(monkeypatch, repo, report_failures):
+    from unittest.mock import Mock
 
-    monkeypatch.setattr(kline_sync, "sync_daily_batch", fake_sync_daily_batch)
-    capset = SimpleNamespace(has=lambda cap: True, limits=lambda cap: None)
-    failed: list[str] = []
-
-    written = kline_sync.sync_and_persist_daily_batch(
-        ["600519.SH", "000001.SZ"], repo, capset, failed_out=failed)
-
-    assert written == 0
-    assert failed == ["600519.SH", "000001.SZ"]
-
-
-def test_failed_out_omitted_still_works(monkeypatch, repo):
-    monkeypatch.setattr(
-        kline_sync, "sync_daily_batch", lambda symbols, **kw: pl.DataFrame())
-    capset = SimpleNamespace(has=lambda cap: True, limits=lambda cap: None)
-
-    assert kline_sync.sync_and_persist_daily_batch(
-        ["600519.SH"], repo, capset) == 0
+    from app.data_providers.base import ProviderRequestError
+    from app.services import preferences
+    monkeypatch.setattr(preferences, "get_daily_data_provider", lambda: "tickflow")
+    legacy = Mock(side_effect=AssertionError("legacy SDK called"))
+    monkeypatch.setattr(kline_sync, "sync_daily_batch", legacy)
+    kwargs = {"failed_out": []} if report_failures else {}
+    with pytest.raises(ProviderRequestError, match="GXQuotes"):
+        kline_sync.sync_and_persist_daily_batch(["600519.SH"], repo, object(), **kwargs)
+    legacy.assert_not_called()

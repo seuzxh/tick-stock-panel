@@ -190,3 +190,8 @@ def test_api_repair_reports_unavailable_source_without_starting_job(app_env):
         response = client.post("/api/data/integrity/repair", json={"report_id": report["id"]})
         assert response.status_code == 403 and "数据源" in response.json()["detail"]
         assert store.list_recent() == []
+
+
+@pytest.fixture(autouse=True)
+def _adjustment_contract(verified_adjustment):
+    """Use a declared factor capability for isolated storage/math regression."""

@@ -223,3 +223,8 @@ def test_discovery_after_an_earlier_batch_write_keeps_publication_blocked(env, m
     assert integrity_check.run_repair(env.repo, object(), pending["id"])["status"] == "clean"
     assert not pipeline.enriched_publication_incomplete(env.root, env.asset)
     assert env.calls == [(env.asset, OLD, [env.other])]
+
+
+@pytest.fixture(autouse=True)
+def _adjustment_contract(verified_adjustment):
+    """Use a declared factor capability for isolated storage/math regression."""

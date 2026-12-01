@@ -694,3 +694,8 @@ def test_run_pipeline_abandons_claim_after_partial_write(tmp_path, monkeypatch) 
     assert get_enriched_generation(tmp_path, "stock") == json.loads(
         (tmp_path / ".matrix_generation_stock.json").read_text()
     )["generation"]
+
+
+@pytest.fixture(autouse=True)
+def _adjustment_contract(verified_adjustment):
+    """Use a declared factor capability for isolated storage/math regression."""

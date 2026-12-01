@@ -195,3 +195,8 @@ def test_legacy_writer_and_failed_recovery_cannot_reuse_scoped_versions(repo):
     recovery.begin()
     recovery.abandon()
     assert repo.get_enriched_generation_snapshot().through(DAY) not in {old.through(DAY), "legacy-writer"}
+
+
+@pytest.fixture(autouse=True)
+def _adjustment_contract(verified_adjustment):
+    """Use a declared factor capability for isolated storage/math regression."""

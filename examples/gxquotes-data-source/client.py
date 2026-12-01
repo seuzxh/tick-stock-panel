@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import math
-from datetime import date
+import threading
+import time
+from datetime import date, datetime
 
 import httpx
 
 _MARKETS = {"SH": 1, "SZ": 0, "BJ": 103}
-_SUFFIXES = {value: key for key, value in _MARKETS.items()}
 _REQUIRED_KLINE_FIELDS = {
     "Time", "OpenPrice", "HighPrice", "LowPrice", "ClosePrice", "PeriodVolume", "PeriodTurnover",
 }
@@ -24,17 +25,30 @@ class GXQuotesClient:
             raise GXQuotesError("未配置 KLINE_API_BASE_URL")
         self._url = f"{base_url.rstrip('/')}/reqxml"
         self._session = session or httpx.Client(timeout=15)
+        self._lock = threading.Lock()
+        self._next_request = 0.0
 
     def close(self):
         self._session.close()
 
     def request(self, params: dict, *, accept_error_nos=()) -> dict:
-        try:
-            response = self._session.get(self._url, params={**params, "outtype": 1})
-            response.raise_for_status()
-            payload = response.json()
-        except (httpx.HTTPError, ValueError) as exc:
-            raise GXQuotesError("行情网关连接或响应解析失败") from exc
+        for attempt in range(3):
+            with self._lock:
+                delay = self._next_request - time.monotonic()
+                if delay > 0:
+                    time.sleep(delay)
+                self._next_request = time.monotonic() + 0.1
+            try:
+                response = self._session.get(self._url, params={**params, "outtype": 1})
+                response.raise_for_status()
+                payload = response.json()
+                break
+            except httpx.TransportError as exc:
+                if attempt == 2:
+                    raise GXQuotesError("行情网关连接或响应解析失败") from exc
+                time.sleep(0.2 * (attempt + 1))
+            except (httpx.HTTPError, ValueError) as exc:
+                raise GXQuotesError("行情网关连接或响应解析失败") from exc
         if not isinstance(payload, dict):
             raise GXQuotesError("行情网关响应格式错误")
         error_no = payload.get("ErrorNo", 0)
@@ -69,9 +83,7 @@ class GXQuotesClient:
                 "begindate": int(window_start.strftime("%Y%m%d")),
                 "enddate": int(window_end.strftime("%Y%m%d")),
             })
-            groups = payload.get("DayKLine")
-            if groups is None:
-                raise GXQuotesError("日K响应缺少 DayKLine")
+            groups = payload.get("DayKLine", [])
             if groups == []:
                 continue
             if not isinstance(groups, list) or len(groups) != 1 or not isinstance(groups[0], list):
@@ -87,10 +99,10 @@ class GXQuotesClient:
     @staticmethod
     def _parse_day(item: dict) -> date:
         try:
-            raw_time = str(int(item["Time"])).zfill(14)
-            if len(raw_time) != 14:
+            raw_time = str(item["Time"])
+            if len(raw_time) != 14 or not raw_time.isdigit():
                 raise ValueError
-            return date.fromisoformat(f"{raw_time[:4]}-{raw_time[4:6]}-{raw_time[6:8]}")
+            return datetime.strptime(raw_time, "%Y%m%d%H%M%S").date()
         except (TypeError, ValueError) as exc:
             raise GXQuotesError("日K响应日期无效") from exc
 
@@ -113,43 +125,3 @@ class GXQuotesClient:
         if row["volume"] < 0 or row["amount"] < 0:
             raise GXQuotesError("日K响应量额不能为负数")
         return row
-
-    def resolve(self, term: str, *, prefer: str | None = None) -> dict:
-        term = term.strip()
-        if not term:
-            return {"status": "not_found", "candidates": []}
-        params = (
-            {"Action": 10032, "StockCodeList": term}
-            if term.isdigit()
-            else {"Action": 10032, "StockCode": term, "StockCount": 10, "Account": 0}
-        )
-        try:
-            payload = self.request(params, accept_error_nos=(1, 2))
-        except GXQuotesError as exc:
-            if str(exc.error_no) in {"-200608", "-206008"}:
-                return {"status": "not_found", "candidates": []}
-            raise
-        codes = self._split(payload.get("BinData"))
-        labels = self._split(payload.get("StockLabel"))
-        markets = self._split(payload.get("MarketNo"))
-        candidates = []
-        for index in range(len(codes) // 2):
-            if index >= len(markets) or int(markets[index]) not in _SUFFIXES:
-                continue
-            label = labels[index] if index < len(labels) else ""
-            candidates.append({
-                "symbol": f"{codes[index * 2]}.{_SUFFIXES[int(markets[index])]}",
-                "name": codes[index * 2 + 1].strip(),
-                "type": "index" if label == "指数" else "stock",
-            })
-        pool = [row for row in candidates if row["name"] == term] or candidates
-        if prefer in {"stock", "index"}:
-            preferred = [row for row in pool if row["type"] == prefer]
-            if len(preferred) == 1:
-                pool = preferred
-        status = "not_found" if not pool else "unique" if len(pool) == 1 else "ambiguous"
-        return {"status": status, "candidates": candidates, "chosen": pool[0] if status == "unique" else None}
-
-    @staticmethod
-    def _split(value) -> list[str]:
-        return [part for part in str(value or "").rstrip("|").split("|") if part]

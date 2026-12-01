@@ -4,7 +4,7 @@
 
 ## 交付范围
 
-已实现 [外部插件源码及安装说明](../examples/gxquotes-data-source/README.md)：`instruments`、`daily`、`minute`、`realtime`、`full_minute`、`depth5`、`trade_detail`，并提供板块目录、板块成分和个股反向板块关系扩展方法。插件负责取数、限流和供应商响应规范化；TSP 核心负责能力路由、行情持久化以及标准 REST 出口。未安装到生产环境、未改变生产路由。
+已实现 [外部插件源码及安装说明](../../examples/gxquotes-data-source/README.md)：`instruments`、`daily`、`minute`、`realtime`、`full_minute`、`depth5`、`trade_detail`，并提供板块目录、板块成分和个股反向板块关系扩展方法。插件负责取数、限流和供应商响应规范化；TSP 核心负责能力路由、行情持久化以及标准 REST 出口。未安装到生产环境、未改变生产路由。
 
 本轮属于外部数据源扩展，其中 Action 10003 只按 **L1 聚合成交明细**接入，不能称为 Level-2 逐笔。提交基线是 `docs/market-data-architecture@4ad94c75`。收尾时核对远端 `main@62ed118a` 已有独立的 `gxquotes_minute` 插件（环境变量 `GXQUOTES_BASE_URL`）；本包名为 `gxquotes`，使用 `KLINE_API_BASE_URL`，不会替换该包或自动切换能力路由。两者的配置名与验证记录不能互换，本轮结果也不等于已在最新 main 或其发行包完成兼容验收。
 
@@ -194,7 +194,7 @@ DATA_DIR=/path/to/tsp-data \
 
 API 模式读取 `TSP_API_BASE_URL`，storage 模式读取 `DATA_DIR`；二者都可用同名命令行参数覆盖。这里的 TSP 地址不同于供应商插件读取的 `KLINE_API_BASE_URL`。报告会脱敏，不记录服务 URL、网关 URL或数据目录绝对路径。退出码 `0` 表示通过，`1` 表示数据失败或严格模式警告，`2` 表示配置、连接、响应或文件读取错误。
 
-该脚本是运行态和最终落盘抽查，不替代 `probe_gxquotes.py` 的供应商协议探测，也不宣称完成全市场、完整交易时段或长期稳定性验收。流水线使用前应准备已启动的 TSP 服务和代表性数据目录；详细命令、GitHub Actions artifact 示例及运维边界见[插件说明](../examples/gxquotes-data-source/README.md#运行时数据检查)。
+该脚本是运行态和最终落盘抽查，不替代 `probe_gxquotes.py` 的供应商协议探测，也不宣称完成全市场、完整交易时段或长期稳定性验收。流水线使用前应准备已启动的 TSP 服务和代表性数据目录；详细命令、GitHub Actions artifact 示例及运维边界见[插件说明](../../examples/gxquotes-data-source/README.md#运行时数据检查)。
 
 <details>
 <summary>首次 Homebrew 环境全量测试失败项（后续以隔离解释器复测）</summary>

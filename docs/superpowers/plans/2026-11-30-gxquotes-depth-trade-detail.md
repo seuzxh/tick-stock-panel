@@ -124,7 +124,7 @@
 - Modify: `scripts/check_market_data.py`
 - Modify: `backend/tests/test_check_market_data.py`
 - Modify: `examples/gxquotes-data-source/README.md`
-- Modify: `docs/gxquotes-validation.md`
+- Modify: `docs/gxquotes/validation.md`
 - Modify: `docs/plugin-development.md`
 - Modify: `docs/market-data-architecture.md`
 

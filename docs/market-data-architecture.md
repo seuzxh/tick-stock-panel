@@ -310,7 +310,7 @@ localStorage 仅持久化成功的慢变查询，例如设置、能力矩阵、�
 
 ## gxquotes 接入建议
 
-具体方案见 [GXQuotes 接入计划](gxquotes-integration-plan.md)：当前客户端使用 HTTP 拉取；外部插件已接入日 K、分钟 K、固定证券列表批量快照、全市场最新分钟、Gear10 前五档和 Action 10003 当日 L1 聚合成交明细。五档与聚合明细走独立能力路由，后者通过 REST 按需查询，不写入 K 线 Parquet，也不进入实时快照 Polars 表。完整交易时段性能仍待验收。[实施与验证记录](gxquotes-validation.md)列出数据口径、停牌处理、延迟与未通过验收的能力。以下表格保留通用选型参考。
+具体方案见 [GXQuotes 接入计划](gxquotes/integration-plan.md)：当前客户端使用 HTTP 拉取；外部插件已接入日 K、分钟 K、固定证券列表批量快照、全市场最新分钟、Gear10 前五档和 Action 10003 当日 L1 聚合成交明细。五档与聚合明细走独立能力路由，后者通过 REST 按需查询，不写入 K 线 Parquet，也不进入实时快照 Polars 表。完整交易时段性能仍待验收。[实施与验证记录](gxquotes/validation.md)列出数据口径、停牌处理、延迟与未通过验收的能力。以下表格保留通用选型参考。
 
 ### 入口选择
 

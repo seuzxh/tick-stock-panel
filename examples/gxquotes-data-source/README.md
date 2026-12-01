@@ -81,7 +81,7 @@ backend/.venv/bin/python scripts/probe_gxquotes.py --full-market --output /tmp/g
 
 【实测确认，2026-11-30 收盘后，600519】Gear10 返回完整十档；五档适配可保留 2551 股为 25.51 手。Action 10003 属性 504 返回 `TimeH/TimeM/TimeS/Price/Volume/Sign/TotalVolume/NumTrades`；指定历史日期的样本仍返回 2026-11-30，因此当前只声明当日聚合明细。
 
-实际验证记录、已知边界及测试结果见仓库 `docs/gxquotes-validation.md`。本包尚未自动安装到生产工作台，也没有切换其数据路由。
+实际验证记录、已知边界及测试结果见仓库 `docs/gxquotes/validation.md`。本包尚未自动安装到生产工作台，也没有切换其数据路由。
 
 ## 运行时数据检查
 

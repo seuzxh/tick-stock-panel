@@ -13,7 +13,7 @@ Provider 在接口边界完成单位、标的和复权口径转换。新增来�
 
 开发者可从 [源码 ZIP 模板](../examples/data-source-plugin/README.md)开始。交给 AI 时，要求它核对 `Provider.name`、清单能力和方法签名，覆盖正常、空结果、上游失败与单位转换。测试通过后再用设置页试拉对应能力。[AI 接入与验收](./ai-integration.md#开发并导入扩展)
 
-GXQuotes 外部插件示例实现独立标的目录、日 K、分钟 K、完整实时快照、批量当日分钟、五档盘口和当日 L1 聚合成交明细，沿用本页 Provider 契约。[源码与安装说明](../examples/gxquotes-data-source/README.md) · [验证记录与上线边界](gxquotes-validation.md)。启用旧分钟库前须完成原价基准迁移；该示例未提供除权因子或财务能力。
+GXQuotes 外部插件示例实现独立标的目录、日 K、分钟 K、完整实时快照、批量当日分钟、五档盘口和当日 L1 聚合成交明细，沿用本页 Provider 契约。[源码与安装说明](../examples/gxquotes-data-source/README.md) · [接口文档](gxquotes/README.md) · [验证记录与上线边界](gxquotes/validation.md)。启用旧分钟库前须完成原价基准迁移；该示例未提供除权因子或财务能力。
 
 ## 快速上手
 

@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.11+、Polars、httpx、pytest、TSP custom provider、Parquet/DuckDB 既有仓库。
 
-**Spec:** `docs/gxquotes-integration-plan.md`
+**Spec:** `docs/gxquotes/integration-plan.md`
 
 ## Global Constraints
 
@@ -128,8 +128,8 @@
 - Modify: `examples/gxquotes-data-source/provider.py`
 - Modify: `backend/tests/test_gxquotes_provider.py`
 - Modify: `examples/gxquotes-data-source/README.md`
-- Modify: `docs/gxquotes-validation.md`
-- Modify: `docs/gxquotes-integration-plan.md`
+- Modify: `docs/gxquotes/validation.md`
+- Modify: `docs/gxquotes/integration-plan.md`
 
 **Interfaces:**
 - Consumes: Action 10005 板块成分；Action 10000 的 900/901/923 关联属性。

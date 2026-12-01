@@ -1,6 +1,6 @@
 # GXQuotes 行情源接入计划
 
-> 状态（2026-12-01 更新）：已实现外部插件和只读网关探测；60 分钟分页已修复，股票/ETF/普通指数目录及行情已接入，行业/概念/地域/风格板块目录、成分和个股反向关系已作为可选 Provider 方法实现并实测，仍需外部调用与快照发布器。交付与最新测试记录见 [实施验证记录](gxquotes-validation.md)。下文保留原实施计划，未勾选条目不代表最新完成状态。完整交易时段和生产上线验收仍待完成。
+> 状态（2026-12-01 更新）：已实现外部插件和只读网关探测；60 分钟分页已修复，股票/ETF/普通指数目录及行情已接入，行业/概念/地域/风格板块目录、成分和个股反向关系已作为可选 Provider 方法实现并实测，仍需外部调用与快照发布器。交付与最新测试记录见 [实施验证记录](validation.md)。下文保留原实施计划，未勾选条目不代表最新完成状态。完整交易时段和生产上线验收仍待完成。
 > 本文保留设计依据和原始验收清单；后续执行者先查下表及验证记录，避免重复实施已完成项。
 
 | 阶段 | 当前状态 | 剩余现场验收 |
@@ -19,7 +19,7 @@
 
 **技术栈：** Python ≥3.11、TSP Provider v1、HTTP、Polars；现有 GXQuotes Python 包名为 `tzt-api`，版本 2.1.0。
 
-**需求与契约：** [已有架构调研](market-data-architecture.md)、[Provider 契约](plugin-development.md)、[外部 ZIP 安装](external-data-source-packages.md)、[HTTP YAML 契约](custom-data-source.md)、[二次开发边界](secondary-development.md)。本文落实用户的“秒级快照、分钟和日 K 线”需求；全市场分钟归档单独验收。
+**需求与契约：** [已有架构调研](../market-data-architecture.md)、[Provider 契约](../plugin-development.md)、[外部 ZIP 安装](../external-data-source-packages.md)、[HTTP YAML 契约](../custom-data-source.md)、[二次开发边界](../secondary-development.md)。本文落实用户的“秒级快照、分钟和日 K 线”需求；全市场分钟归档单独验收。
 
 调研日期：2026-11-29。TSP 源码基线 `4ad94c756d8b3b16c89dd9ea92bb059bb39dcabd`；GXQuotes 基线 [`b3a6a896c4523dc6d3b1f1ecbccce11181d1dbb2`](https://github.com/seuzxh/GXQuotes/commit/b3a6a896c4523dc6d3b1f1ecbccce11181d1dbb2)。下文区分已经实现的接口、官方文档描述和仍需实测的能力。
 
@@ -178,7 +178,7 @@ backend/tests/
 
 ### P0：网关能力探测，决定性能边界
 
-文件：计划新增 `scripts/probe_gxquotes.py`、`docs/gxquotes-validation.md`；脱敏响应存入 `backend/tests/fixtures/gxquotes/`。
+文件：计划新增 `scripts/probe_gxquotes.py`、`docs/gxquotes/validation.md`；脱敏响应存入 `backend/tests/fixtures/gxquotes/`。
 
 - [ ] 编写有界探测脚本，只输出脱敏字段、数量、时间和错误分类；默认小样本，不自动全市场循环。
 - [ ] 验证 10000 固定证券列表、代码/市场编码、标量字段、属性 27/595、沪深北股票、指数及 ETF。确认批量上限、响应缺股和鉴权要求。

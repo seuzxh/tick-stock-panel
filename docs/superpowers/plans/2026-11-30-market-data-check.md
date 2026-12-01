@@ -62,7 +62,7 @@
 
 **Files:**
 - Modify: `examples/gxquotes-data-source/README.md`
-- Modify: `docs/gxquotes-validation.md`
+- Modify: `docs/gxquotes/validation.md`
 
 **Interfaces:**
 - Consumes: the completed CLI and report contract.

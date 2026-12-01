@@ -4,6 +4,21 @@
 
 这些入口以 `tsp-0.4.1` 候选工作区为准。安装器与公开镜像以 [Releases](https://github.com/shy3130/tick-stock-panel/releases) 中对应制品为准，本文提供当前源码的使用与扩展说明。
 
+## 行情数据调研
+
+- [资料总览与完成状态](./market-data-research/README.md) · [17 项调研清单](./market-data-research-checklist.md)
+- 架构与链路
+    - [总体架构](./market-data-architecture.md) · [模块与字段血缘](./market-data-research/architecture.md)
+    - [实时行情](./market-data-realtime-flow.md) · [日线与分钟](./market-data-kline-flow.md) · [聚合分析](./market-data-analysis-flow.md)
+- 存储与数据结构
+    - 工作台：[物理存储](./market-data-research/storage.md) · [DuckDB 视图](./market-data-research/views.md)
+    - 研究引擎：[SQLite 索引](./market-data-research/research-index.md) · [原生结构与快照](./market-data-research/research-contracts.md)
+- 缓存与接入
+    - [缓存、版本与恢复](./market-data-research/cache-consistency.md)
+    - [Provider 转换契约](./market-data-research/provider-contracts.md) · [GXQuotes 实施计划](./gxquotes-integration-plan.md)
+- 图集与验收
+    - [Archify 流程图](./market-data-research/diagrams/README.md) · [数据样例](./market-data-research/examples.md) · [验收与观测](./market-data-research/validation.md)
+
 ## 使用工作台
 
 | 要完成的任务 | 文档 |
@@ -28,10 +43,6 @@
 
 | 扩展类型 | 开发与试装 |
 | :--- | :--- |
-| 行情架构、缓存与 gxquotes 接入调研 | [数据链路与架构图、数据库和缓存设计、接入边界](./market-data-architecture.md) |
-| 行情调研完整资料与可视化 | [17 项资料导航](./market-data-research/README.md) · [Archify 详细流程图](./market-data-research/diagrams/README.md) · [结构与运行样例](./market-data-research/examples.md) |
-| GXQuotes 外部行情源接入计划 | [接口映射、批量快照验证、分钟与日 K 实施及验收](./gxquotes-integration-plan.md) |
-| 行情服务的三类详细流程 | [实时行情与指标](./market-data-realtime-flow.md) · [日线与分钟 K 线](./market-data-kline-flow.md) · [关联与聚合分析](./market-data-analysis-flow.md) |
 | 自定义 HTTP 数据源 | [YAML 格式](./custom-data-source.md) · [示例与 mock 联调](./examples/custom-data-source/README.md) |
 | Python 数据源插件 | [Provider 契约](./plugin-development.md) · [ZIP 模板](../examples/data-source-plugin/README.md) · [外部 ZIP 安装](./external-data-source-packages.md) · [双端数据源示例](../examples/dual-host-data-source/README.md) |
 | 自定义数据表、页面与菜单 | [单表配置分享](./extension-packages.md#单个扩展数据配置分享) · [Page Pack SDK](./page-sdk.md) · [页面模板](../frontend/page-pack-template/README.md) · [源码页面目录](../frontend/src/custom/README.md) |

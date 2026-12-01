@@ -21,7 +21,9 @@ mkdocs serve
 
 ## 导航与链接
 
-`scripts/docs/site_hooks.py` 将行情专题和完整调研资料放在导航前部，其余 Markdown 自动加入目录。调研导航包含存储、DuckDB 视图、缓存、Provider、研究引擎、样例、验收和 Archify 图集。新增重点调研页时更新 `research` 列表；普通文档自动加入目录。
+导航在 `mkdocs.yml` 的 `nav` 中按主题维护。顶部为“行情调研、工作台使用、开发与扩展、设计与历史”等分类；侧栏为可折叠的子目录，选中页面时展开所在分支。行情调研下再按架构、存储、缓存、接入和验收分组，独立研究引擎归在存储目录内。
+
+新增页面优先加入对应分组。`scripts/docs/site_hooks.py` 将尚未编入导航的 Markdown 放入“其他文档”，保留实际目录层级，避免遗漏或重复。调整导航不移动 Markdown 文件，也不改变已有页面地址。专题首页使用 `navigation.indexes`，直接点击“行情调研”即可进入资料总览。
 
 清单使用 Markdown 任务列表，网站启用 `pymdownx.tasklist` 显示勾选状态。Archify 的 HTML、SVG、JSON 保持相对链接并随站点发布：HTML 可独立打开交互查看，SVG 嵌入正文，JSON 可供其他 agent 下载复用。更新图表时保留相应源码 JSON 和验证摘要。
 

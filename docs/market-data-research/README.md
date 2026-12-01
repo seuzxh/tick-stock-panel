@@ -4,20 +4,42 @@
 
 17 项主体调研资料已整理；勾选只代表文档、结构和证据完成。gxquotes 接入方案已有 SDK 源码依据，插件尚未实现，真实网关和生产性能尚未验收，单独保留未勾选项。
 
-## 阅读顺序
+## 分层阅读目录
 
-1. [项目架构与调用链](architecture.md)：模块目录、生命周期、能力路由、实时与历史链路、字段血缘。
-2. [物理存储与字段字典](storage.md)：日线、enriched、分钟、因子、维表、财务、五档、扩展数据及去重规则。
-3. [DuckDB 视图结构](views.md)：21 个基础视图、4 个统一视图、动态扩展、类型和刷新边界。
-4. [合成样例与复现](examples.md)：输入输出、实际 Schema、查询结果和验证脚本。
-5. [独立研究 SQLite 索引](research-index.md)：7 张业务表、外键、索引、触发器和事务范围。
+建议按“架构 → 存储 → 缓存 → 接入 → 验收”的顺序阅读。网站顶部选择“行情调研”，左侧目录可展开子分组。
 
-6. [Provider 与 gxquotes 转换契约](provider-contracts.md)：接口差异、字段单位、映射样例、能力与错误语义、建议接入目录。
-7. [实时、历史、API 与前端](runtime-flows.md)：配对记录、调度和恢复边界、SSE／REST／Query 消费。
-8. [缓存、版本与发布恢复](cache-consistency.md)：缓存键／TTL／容量、并发复用、版本 payload 与故障矩阵。
-9. [研究原生 Schema、版本与快照](research-contracts.md)：9 类记录、UTC／Decimal／身份转换和真实生成的 manifests。
-10. [Archify 详细流程图](diagrams/README.md)：三张交互 HTML、SVG 和可编辑 JSON。
-11. [验收与运行观测](validation.md)：测试、排障入口、样例边界和剩余生产验收。
+### 架构与链路
+
+- [项目架构与字段血缘](architecture.md)：模块目录、生命周期、能力路由和关联关系。
+- 处理链路
+    - [实时行情与指标](../market-data-realtime-flow.md)
+    - [日线与分钟 K 线](../market-data-kline-flow.md)
+    - [关联与聚合分析](../market-data-analysis-flow.md)
+    - [API 与前端消费](runtime-flows.md)：配对记录、REST／SSE 和 Query 缓存。
+
+### 存储与数据结构
+
+- 工作台存储
+    - [物理存储与字段字典](storage.md)：分区、字段、写入与去重规则。
+    - [DuckDB 视图结构](views.md)：基础／统一／动态视图、SQL 和刷新边界。
+- 独立研究引擎
+    - [SQLite 元数据索引](research-index.md)：7 张业务表、约束、索引和事务。
+    - [原生 Schema、版本与快照](research-contracts.md)：9 类记录和转换边界。
+
+### 缓存与一致性
+
+- [缓存、版本与发布恢复](cache-consistency.md)：缓存键、TTL、容量、并发复用、版本传播及故障矩阵。
+
+### GXQuotes 接入
+
+- [Provider 与字段转换契约](provider-contracts.md)：接口差异、单位、配对样例和失败语义。
+- [接入实施计划](../gxquotes-integration-plan.md)：能力探测、插件实现与分阶段验收。
+
+### 图集、样例与验收
+
+- [Archify 详细流程图](diagrams/README.md)：交互 HTML、SVG 和可编辑 JSON。
+- [合成样例与复现](examples.md)：输入输出、Schema、查询结果与脚本。
+- [验收与运行观测](validation.md)：测试、排障入口和生产验收缺口。
 
 供 agent 直接读取：[运行样例、API 清单与原生 Schema JSON](examples/runtime-inspection.json)、[样例与 Schema JSON](examples/storage-inspection.json)、[完整基础/统一视图 SQL](storage/views.sql)、[研究索引 DDL](storage/research-index.sql)。
 

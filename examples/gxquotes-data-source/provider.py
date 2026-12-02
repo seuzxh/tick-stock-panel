@@ -91,6 +91,7 @@ def parameters(sym, kind):
 
 class Provider:
     name = "gxquotes"
+    complete_instrument_types = ("stock", "etf", "index")
 
     def __init__(self, *, client=None, batch_size=100):
         from .universe import Universe

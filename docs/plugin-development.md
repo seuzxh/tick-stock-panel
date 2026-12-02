@@ -4,6 +4,10 @@
 
 Provider 在接口边界完成单位、标的和复权口径转换。新增来源沿用现有路由及服务接口。
 
+GXQuotes 统一外部行情插件见 [接口与改造总览](gxquotes/README.md) 和
+[安装说明](../examples/gxquotes-data-source/README.md)。仓库不再提供独立的
+`gxquotes_minute` 包，分钟能力由同一个 `gxquotes` Provider 提供。
+
 > 无代码接入(纯 HTTP YAML 配置)请看 [custom-data-source.md](./custom-data-source.md),
 > 两种方式遵循同一套内部数据契约。
 
@@ -59,8 +63,9 @@ register_url: "https://example.com/register" # (可选)详情中的「注册」�
 
 这两处详情及数据源安装预览的 `description`、详情中的 `usage_notes` 支持基础 Markdown：1–4 级标题、加粗、行内代码、无序/有序列表、引用、分隔线、表格和 HTTP/HTTPS 链接。YAML 多行正文可用 `|` 编写；名称、按钮与链接文案保持纯文本。当前不是完整 GFM，不支持图片、代码围栏或原始 HTML；原始 HTML 和不安全协议链接只显示为文字，不会执行。
 
-只声明真实提供的数据集;未声明的数据集 `provider_has_dataset` 返回 False,自动回退
-TickFlow。不要声明做不了的数据集(粒度含义见下文"能力声明的粒度")。
+只声明真实提供的数据集；未声明的数据集 `provider_has_dataset` 返回 False，能力矩阵
+会把该路由标记为不可用，调用方必须明确报错，不能自动换用 TickFlow。不要声明做不了
+的数据集（粒度含义见下文“能力声明的粒度”）。
 
 `instruments` 是独立路由能力，不再隐式跟随日 K。代码插件声明后必须实现
 `get_instruments(asset_type)`；选中的目录源失败或返回空目录时保留现有维表，不能静默
@@ -219,11 +224,32 @@ class MyProvider:
         """(声明 instruments 时实现)标的维表。
         每行至少含 symbol/name/code/exchange/asset_type；股票可附 ext 静态字段。"""
 
+    # 仅在完整名册经过核验后声明对应资产类型；默认不声明。
+    complete_instrument_types: tuple[str, ...] = ()
+
     def test_dataset(self, dataset: str, symbols=None) -> dict:
         """(强烈建议)设置页"试拉"按钮。
         返回 {provider, dataset, rows, columns, preview, error?}; 未支持的数据集
-        返回 error 字段说明会回退 TickFlow。"""
+        返回 error 字段并保持当前路由不可用，不跨源请求。"""
 ```
+
+指数与 ETF 清单读取独立的 `instruments_data_provider`，不跟随日 K 来源。
+当前选中的目录源必须声明 `instruments`，否则同步报不可用且不请求其他源。
+`get_instruments("index"/"etf")` 返回完整、当前的名册快照。
+只有 `complete_instrument_types` 包含对应资产类型才允许请求和写入。
+声明前应核验市场覆盖、分页完整性、代码唯一性和更新语义。
+不能用排行榜、核心四指数或单只 ETF 行情样本代替完整名册。
+统一 GXQuotes Provider 已实测并声明股票、ETF 和普通指数完整目录。
+
+行必须包含非空 `name` 和六位代码加 `.SH/.SZ/.BJ` 的 `symbol`。
+`type` 或 `asset_type` 缺省或为 `None` 时采用请求类型；
+非空值必须与请求类型相同，空字符串仍拒绝。
+相同记录去重；重复代码名称冲突、空目录、异常返回均拒绝更新。
+宿主沿用 `instruments_index`、`instruments_etf` 维表。
+失败保留旧维表，不将旧数据标为本轮已更新，不回退其他源。
+HTTP 同步入口返回 503，`detail` 含 `INSTRUMENT_CATALOG_UNAVAILABLE`。
+后台同步沿用阶段错误与任务失败状态。
+未实现此可选声明的旧插件仍能运行其他能力，但指数、ETF 清单同步不可用。
 
 `get_depth_batch` 返回结构如下。价格和数量数组均按一档到五档排列;数量单位为“手”,
 允许零碎股换算出的非整数手数（例如 2551 股为 25.51 手），不得取整或按股数透传；
@@ -385,7 +411,7 @@ TickFlow 全市场快照未覆盖的自选/详情标的按码补拉（包括未�
 
 `provider_has_dataset(name, dataset)` 通过 `dataset in provider.config.datasets` 判断。
 这是 services 层路由的关键: 用户在设置页选了插件, 但某数据集未声明时, 该数据集
-自动回退 TickFlow。
+保持所选源并标记为不可用，不自动回退 TickFlow。
 
 ```python
 class MyConfig:
@@ -427,7 +453,7 @@ uv run --extra dev python -m ruff check app/plugins/<your_plugin>/ tests/test_<y
   - `provider.py` — Provider 实现(实测/文档双字段名映射、百分数→小数制、volume 股→手、上海零点戳 +8h 时区、dump 按 release 版本缓存、软失败、Key 探测)
   - `tests/test_fuyao_provider.py`、`tests/test_fuyao_historical_batch.py` — Provider 与批量历史契约测试, 是新插件的测试范本
 - **`backend/app/plugins/tdxquant/`** — 通达信量化数据服务(runtime: python; `tdxaidata` 已是后端默认依赖, ctypes 包装的私有 TCP 协议, wheel 自带跨平台原生库)
-  - 提供 `realtime`(五市场全 A 股票池枚举 + 600 只/批快照, 批间失败隔离)、`depth5`(快照自带买卖五档数组, 手口径透传)、`daily`(count 模式单标的拉取, 原始价, volume 股→手, amount 万元→元, `iter_daily` 逐标的流式)、`adj_factor`(事件接口每10股口径 ÷10 转每股 + 本地K线一次配价, 交易所公式推导单事件比值, 涨跌停自检)、`minute`(1m count 模式单标的, 240 根/日, 深度约 40 交易日, datetime=Date+Time 拼北京墙钟 naive, 与日K同口径 股→手/万元→元)、`full_minute`(修复轮 `get_intraday_batch` 当日窗口 + 稳态增量 `get_intraday_latest` 每股最新 N 根; 无批量端点, 全市场一轮 10 分钟量级); 指数快照直接支持(上证指数走 TDX 999999.SH 别名, `get_realtime_indices` 映射); 快照无名称列由维表关联; 未声明 financial → 回退 TickFlow; 清单通过 `billing: points` 标记积分计费，并通过 `register_url` 提供注册入口
+  - 提供 `realtime`(五市场全 A 股票池枚举 + 600 只/批快照, 批间失败隔离)、`depth5`(快照自带买卖五档数组, 手口径透传)、`daily`(count 模式单标的拉取, 原始价, volume 股→手, amount 万元→元, `iter_daily` 逐标的流式)、`adj_factor`(事件接口每10股口径 ÷10 转每股 + 本地K线一次配价, 交易所公式推导单事件比值, 涨跌停自检)、`minute`(1m count 模式单标的, 240 根/日, 深度约 40 交易日, datetime=Date+Time 拼北京墙钟 naive, 与日K同口径 股→手/万元→元)、`full_minute`(修复轮 `get_intraday_batch` 当日窗口 + 稳态增量 `get_intraday_latest` 每股最新 N 根; 无批量端点, 全市场一轮 10 分钟量级); 指数快照直接支持(上证指数走 TDX 999999.SH 别名, `get_realtime_indices` 映射); 快照无名称列由维表关联; 不声明 financial，财务路由需由用户单独选择；清单通过 `billing: points` 标记积分计费，并通过 `register_url` 提供注册入口
   - `client.py` — 原生层封装(lib 私有物化 + token 注入双 ini + `TDX_AI_DATA_LIB` 指向、空闲首连 "Invalid server response" 重试包装、股票池 12h 缓存)
   - `provider.py` — Provider 实现(快照昨收=LastClose/高低=Max/Min 字段映射、涨跌幅 (Now-LastClose)/LastClose 小数制、RefreshTime 北京墙钟→epoch ms、软失败)
   - `probe.py` — 候选 Key 探测的独立子进程(原生 DLL 每进程单 Key): 分阶段进度留痕定位原生层死点; 服务端明确拒绝凭据或额度时不保存。因 TDX 会话按 IP 复用(错误 Key 在活跃会话下也能拉数), 通过探测仅代表格式与连通性检查通过, 不保证所有数据接口均有权限。

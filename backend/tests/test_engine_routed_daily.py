@@ -271,7 +271,7 @@ def test_routed_factor_permission_and_source_change(feed):
         source_provider(feed.store, spec)
     assert denied.value.code == ErrorCode.UNSUPPORTED_CAPABILITY
     preferences.save({"adj_factor_provider": "missing_plugin"})
-    assert preferences.get_adj_factor_provider() == "tickflow"
+    assert preferences.get_adj_factor_provider() == "missing_plugin"
     with pytest.raises(TiveloError) as changed:
         source_provider(feed.store, spec)
     assert changed.value.code == ErrorCode.DATA_CONFLICT
@@ -564,7 +564,7 @@ def test_different_daily_and_factor_sources_reach_both_free_views_through_worker
 
 def test_missing_plugin_cannot_be_replaced_by_tickflow_in_a_frozen_capture(feed):
     preferences.save({"daily_data_provider": "temporarily_missing_plugin"})
-    assert preferences.get_daily_data_provider() == "tickflow"
+    assert preferences.get_daily_data_provider() == "temporarily_missing_plugin"
     for expected, code in (
         ("tickflow", ErrorCode.DATA_CONFLICT),
         ("temporarily_missing_plugin", ErrorCode.SOURCE_UNAVAILABLE),
@@ -575,6 +575,73 @@ def test_missing_plugin_cannot_be_replaced_by_tickflow_in_a_frozen_capture(feed)
             )
         assert error.value.code == code
     assert not feed.calls
+
+
+@pytest.mark.parametrize("selection", [None, "", "   ", False, 42])
+def test_daily_requires_explicit_source_before_default_adapter(feed, monkeypatch, selection):
+    from app.services.engine_jobs import routed_daily
+
+    preferences._path().write_text(json.dumps({"daily_data_provider": selection}))
+    preferences._invalidate_cache()
+    calls = []
+    monkeypatch.setattr(routed_daily, "_tickflow_source", lambda source: calls.append(source))
+    with pytest.raises(TiveloError) as error:
+        open_daily_source(feed.store, routed().model_copy(update={"expected_provider": "tickflow"}))
+    assert error.value.code == ErrorCode.SOURCE_UNAVAILABLE
+    assert not calls and not feed.calls
+
+
+@pytest.mark.parametrize("mode", ["missing_selection", "external", "missing_plugin", "changed"])
+def test_daily_gate_api_explains_failure_without_fetch_or_cache(feed, monkeypatch, mode):
+    from app.services.engine_jobs import routed_daily
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Rejected daily input must not open another source or local cache")
+
+    monkeypatch.setattr(routed_daily, "_tickflow_source", forbidden)
+    monkeypatch.setattr("tivelo_data.repository_daily.RepositoryDailyProvider", forbidden)
+    spec = routed()
+    expected_code = "SOURCE_UNAVAILABLE"
+    if mode == "missing_selection":
+        preferences._path().write_text("{}")
+        preferences._invalidate_cache()
+        spec = spec.model_copy(update={"expected_provider": "tickflow"})
+        message = "请先在数据源设置中明确选择日 K 来源"
+    elif mode == "external":
+        # Python providers use the managed handle's builtin flag, including external packages.
+        monkeypatch.setattr(loader._PROVIDERS["desk"], "builtin", True)
+        monkeypatch.setitem(loader._PLUGIN_STATUS, "desk", {
+            "name": "desk", "datasets": ["daily"], "available": True, "origin": "external",
+        })
+        expected_code = "UNSUPPORTED_CAPABILITY"
+        message = "外部 Python 数据源包暂不可用于引擎日 K"
+    elif mode == "missing_plugin":
+        preferences.save({"daily_data_provider": "missing_plugin"})
+        spec = spec.model_copy(update={"expected_provider": "missing_plugin"})
+        message = "所选日 K 来源不可用"
+    else:
+        preferences.save({"daily_data_provider": "tickflow"})
+        expected_code = "DATA_CONFLICT"
+        message = "日 K 来源已变更"
+    request = JobRequest(
+        idempotency_key="daily-gate",
+        nodes=(ResearchNode(node_id="prices", capture=CaptureRequest(datasets=(spec,))),),
+    )
+    manager = EngineJobManager(feed.store.data_dir, autostart=False)
+    app = FastAPI()
+    app.include_router(router)
+    app.state.engine_job_manager = manager
+    try:
+        with TestClient(app) as api:
+            for suffix in ("/preview", ""):
+                response = api.post("/api/engine-jobs" + suffix, json=request.model_dump(mode="json"))
+                assert response.status_code == 409, response.text
+                assert response.json()["detail"]["code"] == expected_code
+                assert message in response.json()["detail"]["message"]
+            assert api.get("/api/engine-jobs").json()["items"] == []
+        assert not feed.calls
+    finally:
+        assert manager.shutdown()
 
 
 def test_standalone_and_workbench_lock_the_same_source_declaration(feed, tmp_path, capsys):

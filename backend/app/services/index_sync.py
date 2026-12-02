@@ -1,142 +1,114 @@
 """指数 / ETF 数据同步服务。
 
-标的列表优先用免费的 exchanges.get_instruments(type=index/etf) 拉取
-(None/Free 档均可用,无需 quote.pool 权限);付费档可额外用
-quotes.get_by_universes 作为补充来源。日K统一走 klines.batch。
+标的清单走独立 ``instruments`` 能力路由；来源不可用或无法证明目录完整性时
+明确失败并保留旧维表，不回退其他行情源，也不使用行情排行补充名册。
 """
 from __future__ import annotations
 
 import gc
 import logging
+import re
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
 import polars as pl
 
 from app.indicators.pipeline import compute_enriched
+from app.parquet import parquet_glob, scan_daily_parquet
 from app.services import kline_sync, preferences
-from app.services.instrument_sync import _normalize_provider_instrument
 from app.tickflow.capabilities import Cap, CapabilitySet
-from app.tickflow.client import get_client
 from app.tickflow.rate_limits import chunked, min_batch, resolve_limit, sleep_between_batches
 from app.tickflow.repository import KlineRepository
 
 logger = logging.getLogger(__name__)
 
-# exchanges.get_instruments 查询的交易所(沪深京)
-_EXCHANGES = ["SH", "SZ", "BJ"]
+
+class InstrumentCatalogUnavailableError(RuntimeError):
+    """清单获取失败；调用方必须保留旧维表并报告不可用。"""
+
+    def __init__(self, provider_name: str, asset_type: str, reason: str):
+        super().__init__(
+            f"INSTRUMENT_CATALOG_UNAVAILABLE: {provider_name} {asset_type} 标的清单不可用：{reason}"
+        )
 
 
-def _quotes_to_index_instruments(resp) -> pl.DataFrame:
-    """将 TickFlow quotes 响应(get_by_universes)规范为指数 instruments。
+def _fetch_instruments_by_type(
+    instrument_type: str, provider_name: str | None = None
+) -> pl.DataFrame:
+    """读取并严格校验完整指数/ETF 目录，不允许跨源或部分结果。"""
+    from app.data_providers import custom as custom_sources
 
-    付费档(Starter+)的补充来源,免费档用不到。
-    """
-    if resp is None:
-        return pl.DataFrame()
-
-    if isinstance(resp, pl.DataFrame):
-        df = resp
-    elif hasattr(resp, "columns"):
-        df = pl.from_pandas(resp.reset_index() if hasattr(resp, "reset_index") else resp)
-    else:
-        rows: list[dict] = []
-        for q in resp or []:
-            item = q if isinstance(q, dict) else {}
-            ext = item.get("ext") or {}
-            symbol = item.get("symbol")
-            if not symbol:
-                continue
-            rows.append({
-                "symbol": str(symbol),
-                "name": ext.get("name") or item.get("name") or str(symbol),
-            })
-        df = pl.DataFrame(rows)
-
-    if df.is_empty() or "symbol" not in df.columns:
-        return pl.DataFrame()
-
-    rename = {"ts_code": "symbol"}
-    df = df.rename({k: v for k, v in rename.items() if k in df.columns})
-
-    if "name" not in df.columns:
-        if "ext" in df.columns:
-            df = df.with_columns(pl.col("symbol").cast(pl.Utf8).alias("name"))
-        else:
-            df = df.with_columns(pl.col("symbol").cast(pl.Utf8).alias("name"))
-
-    result = df.select([
-        pl.col("symbol").cast(pl.Utf8),
-        pl.col("name").cast(pl.Utf8),
-    ]).with_columns([
-        pl.col("symbol").str.split(".").list.first().alias("code"),
-        pl.lit("index").alias("asset_type"),
-    ])
-    return result.unique(subset=["symbol"], keep="last").sort("symbol")
-
-
-def _fetch_instruments_by_type(instrument_type: str, asset_type_label: str) -> pl.DataFrame:
-    """用免费的 exchanges.get_instruments 拉取指定类型的标的列表。
-
-    None/Free 档均可使用(标的信息查询免费开放)。
-    instrument_type: 'index' / 'etf'
-    asset_type_label: 写入 instruments 表的 asset_type 标记('index' / 'etf')
-    """
-    rows: list[dict] = []
-    provider_name = preferences.configured_instruments_data_provider()
-    if provider_name != "tickflow":
-        from app.data_providers import custom as custom_sources
-
-        if not (
-            custom_sources.is_custom_provider(provider_name)
-            and custom_sources.provider_has_dataset(provider_name, "instruments")
+    provider_name = provider_name or preferences.configured_instruments_data_provider()
+    if not (
+        custom_sources.is_custom_provider(provider_name)
+        and custom_sources.provider_has_dataset(provider_name, "instruments")
+    ):
+        raise InstrumentCatalogUnavailableError(
+            provider_name,
+            instrument_type,
+            "所选标的目录源不可用或未声明 instruments 能力",
+        )
+    try:
+        provider = custom_sources.get_provider(provider_name)
+        # 完整性必须由插件经核验后声明，排行和行情样本不能作为全量名册。
+        complete_types = getattr(provider, "complete_instrument_types", ())
+        if (
+            not isinstance(complete_types, (tuple, list, set, frozenset))
+            or instrument_type not in complete_types
         ):
-            logger.warning("标的目录源 %s 不可用或未声明 instruments", provider_name)
-            return pl.DataFrame()
-        try:
-            items = custom_sources.get_provider(provider_name).get_instruments(
-                instrument_type
+            raise InstrumentCatalogUnavailableError(
+                provider_name, instrument_type, "数据源尚未声明完整名册"
             )
-            for item in items or []:
-                normalized = _normalize_provider_instrument(item, asset_type_label)
-                rows.append(
-                    {
-                        "symbol": normalized["symbol"],
-                        "name": normalized["name"],
-                    }
-                )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("provider %s get_instruments(%s) failed: %s", provider_name, instrument_type, exc)
-            return pl.DataFrame()
-    else:
-        tf = get_client()
-        for ex in _EXCHANGES:
-            try:
-                items = tf.exchanges.get_instruments(ex, instrument_type=instrument_type)
-                for it in items or []:
-                    item = it if isinstance(it, dict) else {}
-                    symbol = item.get("symbol")
-                    if not symbol:
-                        continue
-                    rows.append({
-                        "symbol": str(symbol),
-                        "name": item.get("name") or str(symbol),
-                    })
-            except Exception as e:  # noqa: BLE001
-                logger.warning("get_instruments(%s, type=%s) failed: %s", ex, instrument_type, e)
+        fetch = getattr(provider, "get_instruments", None)
+        if not callable(fetch):
+            raise InstrumentCatalogUnavailableError(
+                provider_name, instrument_type, "未实现标的清单接口"
+            )
+        items = fetch(instrument_type)
+    except InstrumentCatalogUnavailableError:
+        raise
+    except Exception as exc:
+        # 不把供应商异常文本（可能包含凭据或 URL）传到日志和前端。
+        raise InstrumentCatalogUnavailableError(
+            provider_name, instrument_type, "数据源加载或请求失败"
+        ) from exc
 
-    if not rows:
-        return pl.DataFrame()
-
-    return (
-        pl.DataFrame(rows)
-        .with_columns([
-            pl.col("symbol").str.split(".").list.first().alias("code"),
-            pl.lit(asset_type_label).alias("asset_type"),
-        ])
-        .unique(subset=["symbol"], keep="last")
-        .sort("symbol")
-    )
+    if not isinstance(items, list) or not items:
+        raise InstrumentCatalogUnavailableError(
+            provider_name, instrument_type, "目录为空或返回格式异常"
+        )
+    rows: dict[str, dict] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            raise InstrumentCatalogUnavailableError(
+                provider_name, instrument_type, "标的记录格式异常"
+            )
+        symbol, name = item.get("symbol"), item.get("name")
+        if (
+            not isinstance(symbol, str)
+            or not re.fullmatch(r"[0-9]{6}\.(SH|SZ|BJ)", symbol)
+            or not isinstance(name, str)
+            or not name.strip()
+            or item.get("asset_type") not in (None, instrument_type)
+            or item.get("type") not in (None, instrument_type)
+        ):
+            raise InstrumentCatalogUnavailableError(
+                provider_name,
+                instrument_type,
+                "市场、代码、名称或资产类型异常",
+            )
+        row = {
+            "symbol": symbol,
+            "name": name.strip(),
+            "code": symbol[:6],
+            "asset_type": instrument_type,
+        }
+        if symbol in rows and rows[symbol] != row:
+            raise InstrumentCatalogUnavailableError(
+                provider_name, instrument_type, "重复代码的名称冲突"
+            )
+        rows[symbol] = row
+    return pl.DataFrame(list(rows.values())).sort("symbol")
 
 
 def sync_index_instruments(
@@ -144,79 +116,27 @@ def sync_index_instruments(
     pull_index: bool = True,
     pull_etf: bool = True,
 ) -> int:
-    """同步指数 / ETF 标的维表,返回标的总数。
-
-    新版物理分开保存: 指数写 instruments_index, ETF 写 instruments_etf。
-    读取层仍兼容旧版 instruments_index 中 asset_type='etf' 的历史数据。
-    """
-    index_parts: list[pl.DataFrame] = []
-    etf_parts: list[pl.DataFrame] = []
-
-    # 1) 免费通道:按开关分别拉 index / etf
-    if pull_index:
-        index_df = _fetch_instruments_by_type("index", "index")
-        if not index_df.is_empty():
-            index_parts.append(index_df)
-    if pull_etf:
-        etf_df = _fetch_instruments_by_type("etf", "etf")
-        if not etf_df.is_empty():
-            etf_parts.append(etf_df)
-
-    # 2) 付费补充:Starter+ 用 get_by_universes 补指数(仅当开启指数拉取)
-    if (
-        pull_index
-        and preferences.configured_instruments_data_provider() == "tickflow"
-    ):
-        capset = None
-        try:
-            from app.tickflow import policy
-            capset = policy.detect_capabilities(force=False)
-        except Exception:  # noqa: BLE001
-            pass
-        if capset is not None and capset.has(Cap.QUOTE_POOL):
-            tf = get_client()
-            for kwargs in (
-                {"universes": ["CN_Index"]},
-                {"universes": ["CN_Index"], "as_dataframe": False},
-            ):
-                try:
-                    resp = tf.quotes.get_by_universes(**kwargs)
-                    if resp is not None and len(resp) > 0:
-                        sup = _quotes_to_index_instruments(resp)
-                        if not sup.is_empty():
-                            index_parts.append(sup)
-                        break
-                except Exception as e:  # noqa: BLE001
-                    logger.debug("CN_Index universe supplement failed: %s", e)
-
-    total = 0
-    if index_parts:
-        index_inst = pl.concat(index_parts, how="diagonal_relaxed").unique(subset=["symbol"], keep="last").sort("symbol")
-        if not index_inst.is_empty():
-            repo.save_index_instruments(index_inst)
-            total += index_inst.height
-    if etf_parts:
-        etf_inst = pl.concat(etf_parts, how="diagonal_relaxed").unique(subset=["symbol"], keep="last").sort("symbol")
-        if not etf_inst.is_empty():
-            repo.save_etf_instruments(etf_inst)
-            total += etf_inst.height
-
-    if total == 0:
-        logger.warning("指数/ETF 标的列表为空(pull_index=%s, pull_etf=%s)", pull_index, pull_etf)
+    """按所选标的目录源更新；所有请求校验成功后才写入维表。"""
+    if not pull_index and not pull_etf:
         return 0
+    provider_name = preferences.configured_instruments_data_provider()
+    frames: dict[str, pl.DataFrame] = {}
+    for asset_type, enabled in (("index", pull_index), ("etf", pull_etf)):
+        if enabled:
+            frames[asset_type] = _fetch_instruments_by_type(asset_type, provider_name)
+    if "index" in frames:
+        repo.save_index_instruments(frames["index"])
+    if "etf" in frames:
+        repo.save_etf_instruments(frames["etf"])
     repo.refresh_index_views()
-    logger.info("指数/ETF 标的同步完成: %d 只", total)
+    total = sum(frame.height for frame in frames.values())
+    logger.info("指数/ETF 标的同步完成: source=%s, count=%d", provider_name, total)
     return total
 
 
 def sync_etf_instruments(repo: KlineRepository) -> int:
-    """单独同步 ETF 标的维表(返回 ETF 数量)。"""
-    etf_df = _fetch_instruments_by_type("etf", "etf")
-    if etf_df.is_empty():
-        return 0
-    repo.save_etf_instruments(etf_df)
-    repo.refresh_index_views()
-    return etf_df.height
+    """单独同步 ETF 标的维表。"""
+    return sync_index_instruments(repo, pull_index=False, pull_etf=True)
 
 
 def _iter_custom_daily_frames(provider, symbols, asset_type, start_time, end_time, on_chunk_done):
@@ -370,7 +290,7 @@ def _load_etf_factors(repo: KlineRepository) -> pl.DataFrame:
     if not factor_path.exists():
         return pl.DataFrame()
     try:
-        return pl.read_parquet(factor_path)
+        return pl.read_parquet(factor_path, glob=False)
     except Exception as e:  # noqa: BLE001
         logger.warning("ETF 复权因子读取失败: %s", e)
         return pl.DataFrame()
@@ -386,7 +306,7 @@ def etf_adj_factor_window_start(adj_path, history_start: datetime) -> datetime:
     if not adj_path.exists():
         return history_start
     try:
-        max_date = pl.scan_parquet(adj_path).select(pl.col("trade_date").max()).collect().item()
+        max_date = pl.scan_parquet(adj_path, glob=False).select(pl.col("trade_date").max()).collect().item()
     except Exception as e:
         logger.warning("读取 ETF 除权因子最新日期失败, 回退日K历史起点: %s", e)
         return history_start
@@ -406,10 +326,9 @@ def _load_local_etf_daily(repo: KlineRepository, symbols: list[str]) -> pl.DataF
     daily_dir = repo.store.data_dir / "kline_etf_daily"
     if not daily_dir.exists() or not any(daily_dir.glob("date=*")):
         return pl.DataFrame()
-    from app.parquet import scan_daily_parquet
     try:
         return (
-            scan_daily_parquet((daily_dir / "**" / "*.parquet").as_posix())
+            scan_daily_parquet(parquet_glob(daily_dir))
             .filter(pl.col("symbol").is_in(symbols))
             .collect()
         )

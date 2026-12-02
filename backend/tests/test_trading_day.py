@@ -1,14 +1,7 @@
-"""交易日探针 (trading_day oracle) 与两个消费方接入的测试。
-
-不依赖真实网络: 探测函数 (_probe_fuyao / _probe_tickflow) 全部 monkeypatch。
-覆盖: 周末零成本直判、探测链优先级 (fuyao 日历权威, 无开盘缓冲问题)、
-tickflow 戳的 OR 语义与开盘缓冲窗、失败/无权限 → None、TTL 缓存、
-实时行情门控与分钟增量 gate_reason 的 holiday 分支。
-"""
-
+"""交易日三态、无跨源请求、日期边界、缓存恢复及调用方门控测试。"""
 from __future__ import annotations
 
-from datetime import date, datetime, time as dt_time, timezone, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
 
@@ -28,7 +21,6 @@ def _clean_cache():
 def _no_probes(monkeypatch):
     """探测函数替换为爆炸 — 用于验证未被打到。"""
     monkeypatch.setattr(trading_day, "_probe_fuyao", lambda now: (_ for _ in ()).throw(AssertionError("不应探测")))
-    monkeypatch.setattr(trading_day, "_probe_tickflow", lambda now: (_ for _ in ()).throw(AssertionError("不应探测")))
 
 
 # ---- 周末零成本直判 ----
@@ -47,24 +39,12 @@ def test_fuyao_calendar_is_authoritative_even_before_open(monkeypatch):
     """fuyao 日历结论无时段依赖: 开盘缓冲窗内也直接生效。"""
     holiday_mon = datetime(2026, 9, 7, 9, 31, tzinfo=CN)  # 周一 (缓冲窗内)
     monkeypatch.setattr(trading_day, "_probe_fuyao", lambda now: False)
-    monkeypatch.setattr(
-        trading_day, "_probe_tickflow",
-        lambda now: (_ for _ in ()).throw(AssertionError("fuyao 已有结论不应继续探测")),
-    )
     assert is_trading_day(holiday_mon) is False
-
-
-def test_chain_falls_through_to_tickflow_when_fuyao_unknown(monkeypatch):
-    monday = datetime(2026, 9, 7, 10, 0, tzinfo=CN)
-    monkeypatch.setattr(trading_day, "_probe_fuyao", lambda now: None)
-    monkeypatch.setattr(trading_day, "_probe_tickflow", lambda now: True)
-    assert is_trading_day(monday) is True
 
 
 def test_all_probes_unknown_returns_none(monkeypatch):
     monday = datetime(2026, 9, 7, 10, 0, tzinfo=CN)
     monkeypatch.setattr(trading_day, "_probe_fuyao", lambda now: None)
-    monkeypatch.setattr(trading_day, "_probe_tickflow", lambda now: None)
     assert is_trading_day(monday) is None
 
 
@@ -83,7 +63,6 @@ def test_concurrent_cold_oracle_requests_share_one_upstream_probe(monkeypatch):
         return False
 
     monkeypatch.setattr(trading_day, "_probe_fuyao", probe)
-    monkeypatch.setattr(trading_day, "_probe_tickflow", lambda now: None)
 
     def request(_):
         barrier.wait(3)
@@ -121,73 +100,6 @@ def test_slow_oracle_followers_degrade_to_unknown_without_duplicate_probes(monke
     assert is_trading_day(monday) is False
 
 
-# ---- tickflow 戳语义 ----
-
-def test_tickflow_stale_stamp_before_buffer_is_unknown(monkeypatch):
-    """开盘缓冲窗内戳停在昨日: 可能是集合竞价未翻新, 保守判未知。"""
-    monday_935 = datetime(2026, 9, 7, 9, 35, tzinfo=CN)
-    import app.tickflow.client as tf_client_mod
-
-    class _FakeQuotes:
-        def get(self, symbols):
-            # 周一 9:35 拉到上周五 15:30 的戳
-            return [{"symbol": s, "timestamp": 1787902251001} for s in symbols]
-
-    class _FakeClient:
-        quotes = _FakeQuotes()
-
-    monkeypatch.setattr(tf_client_mod, "get_client", lambda: _FakeClient())
-    monkeypatch.setattr(trading_day, "_probe_fuyao", lambda now: None)
-    assert trading_day._probe_tickflow(monday_935) is None
-
-
-def test_tickflow_stale_stamp_after_buffer_is_holiday(monkeypatch):
-    monday_1041 = datetime(2026, 9, 7, 10, 41, tzinfo=CN)
-    import app.tickflow.client as tf_client_mod
-
-    class _FakeQuotes:
-        def get(self, symbols):
-            return [{"symbol": s, "timestamp": 1787902251001} for s in symbols]  # 上周五
-
-    class _FakeClient:
-        quotes = _FakeQuotes()
-
-    monkeypatch.setattr(tf_client_mod, "get_client", lambda: _FakeClient())
-    assert trading_day._probe_tickflow(monday_1041) is False
-
-
-def test_tickflow_fresh_stamp_is_trading_anytime(monkeypatch):
-    """缓冲窗内只要戳是今天就判交易日 (OR 语义, 任一翻新即可)。"""
-    monday_920 = datetime(2026, 9, 7, 9, 20, tzinfo=CN)
-    import app.tickflow.client as tf_client_mod
-
-    class _FakeQuotes:
-        def get(self, symbols):
-            # 一只翻新 + 其余停在周五 → max 为今日
-            fresh_ms = int(monday_920.timestamp() * 1000)
-            return [
-                {"symbol": "000001.SZ", "timestamp": fresh_ms},
-                {"symbol": "600519.SH", "timestamp": 1787902251001},
-            ]
-
-    class _FakeClient:
-        quotes = _FakeQuotes()
-
-    monkeypatch.setattr(tf_client_mod, "get_client", lambda: _FakeClient())
-    assert trading_day._probe_tickflow(monday_920) is True
-
-
-def test_tickflow_error_returns_none(monkeypatch):
-    monday = datetime(2026, 9, 7, 10, 41, tzinfo=CN)
-    import app.tickflow.client as tf_client_mod
-
-    def _boom():
-        raise RuntimeError("无实时权限 (free 档)")
-
-    monkeypatch.setattr(tf_client_mod, "get_client", _boom)
-    assert trading_day._probe_tickflow(monday) is None
-
-
 # ---- TTL 缓存 ----
 
 def test_verdict_cached_within_ttl(monkeypatch):
@@ -214,7 +126,6 @@ def test_unknown_verdict_retries_after_short_ttl(monkeypatch):
         return None
 
     monkeypatch.setattr(trading_day, "_probe_fuyao", _counting_probe)
-    monkeypatch.setattr(trading_day, "_probe_tickflow", lambda now: None)  # 隔离真实网络
     assert is_trading_day(monday) is None
     # 手动把缓存时间拨回 10 分钟前 (超过 unknown TTL 300s) → 重探
     with trading_day._CACHE_LOCK:
@@ -265,7 +176,6 @@ def _minute_service(monkeypatch):
 def test_minute_refresh_gate_returns_holiday(monkeypatch):
     """周几+时段门控放行 (周一盘中) 但探针判休市 → holiday。"""
     svc = _minute_service(monkeypatch)
-    monday_1030 = datetime(2026, 9, 7, 10, 30, tzinfo=CN)
     monkeypatch.setattr(
         "app.services.minute_refresh._in_continuous_session", lambda now=None: True
     )
@@ -285,8 +195,8 @@ def test_minute_refresh_gate_passes_when_trading(monkeypatch):
 # ---- fuyao 日历解析 ----
 
 def test_fuyao_provider_trading_days_conversion(monkeypatch):
-    from app.plugins.fuyao.provider import FuyaoProvider
     from app.plugins.fuyao import provider as fp
+    from app.plugins.fuyao.provider import FuyaoProvider
 
     class _CalClient:
         def trading_days(self):
@@ -310,22 +220,128 @@ def test_fuyao_provider_trading_days_conversion(monkeypatch):
 
 
 def test_unknown_verdict_is_cached_within_short_ttl(monkeypatch):
-    """未知结论也要按 _TTL_UNKNOWN_S 缓存: 轮询每拍重探会重复打 tickflow 请求。"""
+    """未知结论也要按 _TTL_UNKNOWN_S 缓存: 轮询每拍重探会重复打日历请求。"""
     monday = datetime(2026, 9, 7, 10, 0, tzinfo=CN)
-    calls = {"fuyao": 0, "tickflow": 0}
+    calls = {"fuyao": 0}
 
     def _fuyao(now):
         calls["fuyao"] += 1
         return None
 
-    def _tickflow(now):
-        calls["tickflow"] += 1
-        return None
-
     monkeypatch.setattr(trading_day, "_probe_fuyao", _fuyao)
-    monkeypatch.setattr(trading_day, "_probe_tickflow", _tickflow)
 
     assert is_trading_day(monday) is None
     assert is_trading_day(monday) is None
     assert is_trading_day(monday) is None
-    assert calls == {"fuyao": 1, "tickflow": 1}
+    assert calls == {"fuyao": 1}
+
+
+def test_missing_calendar_never_requests_tickflow(monkeypatch):
+    from app.tickflow import client
+    calls = []
+    monkeypatch.setattr(trading_day, "_probe_fuyao", lambda now: None)
+    monkeypatch.setattr(client, "get_client", lambda: calls.append("tickflow"))
+    assert is_trading_day(datetime(2026, 9, 7, 10, tzinfo=CN)) is None
+    assert calls == []
+
+
+@pytest.mark.parametrize("days", [
+    set(), {date(2025, 9, 5)}, {date(2027, 9, 7)}, {"2026-09-07"},
+])
+def test_missing_or_out_of_range_calendar_is_unknown(monkeypatch, days):
+    from types import SimpleNamespace
+
+    from app.data_providers import custom
+    monkeypatch.setattr(custom, "is_custom_provider", lambda name: True)
+    monkeypatch.setattr(custom, "get_provider",
+                        lambda name: SimpleNamespace(trading_days=lambda: days))
+    assert trading_day._probe_fuyao(datetime(2026, 9, 7, 10, tzinfo=CN)) is None
+
+
+def test_utc_weekend_boundary_uses_beijing_date(monkeypatch):
+    _no_probes(monkeypatch)
+    assert is_trading_day(datetime(2026, 9, 4, 17, tzinfo=UTC)) is False
+    assert trading_day.cached_verdict(datetime(2026, 9, 4, 17, tzinfo=UTC)) is False
+
+
+@pytest.mark.parametrize(("day", "expected"), [(4, True), (7, False), (8, True)])
+def test_calendar_membership_and_holiday_fixture(monkeypatch, day, expected):
+    from types import SimpleNamespace
+
+    from app.data_providers import custom
+    # 合成日历：7 日为缺席的工作日，不声称这是实际节假日。
+    days = {date(2026, 9, 4), date(2026, 9, 8)}
+    monkeypatch.setattr(custom, "is_custom_provider", lambda name: True)
+    monkeypatch.setattr(custom, "get_provider",
+                        lambda name: SimpleNamespace(trading_days=lambda: days))
+    assert is_trading_day(datetime(2026, 9, day, 10, tzinfo=CN)) is expected
+
+
+def test_calendar_failure_recovers_after_unknown_ttl(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.data_providers import custom
+    now = datetime(2026, 9, 7, 10, tzinfo=CN)
+    responses = iter([TimeoutError("calendar unavailable"), {now.date()}])
+    calls = []
+    def fetch():
+        calls.append(1)
+        response = next(responses)
+        if isinstance(response, Exception):
+            raise response
+        return response
+    monkeypatch.setattr(custom, "is_custom_provider", lambda name: True)
+    monkeypatch.setattr(custom, "get_provider",
+                        lambda name: SimpleNamespace(trading_days=fetch))
+    assert is_trading_day(now) is None
+    assert is_trading_day(now) is None
+    assert len(calls) == 1
+    with trading_day._CACHE_LOCK:
+        trading_day._CACHE.probed_at -= 301
+    assert is_trading_day(now) is True
+    assert len(calls) == 2
+
+
+def test_reset_during_probe_discards_old_result_and_recovers(monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    entered, release = threading.Event(), threading.Event()
+    now = datetime(2026, 9, 7, 10, tzinfo=CN)
+    def probe(now):
+        entered.set()
+        assert release.wait(3)
+        return False
+    monkeypatch.setattr(trading_day, "_probe_fuyao", probe)
+    with ThreadPoolExecutor(1) as pool:
+        pending = pool.submit(is_trading_day, now)
+        assert entered.wait(1)
+        try:
+            reset_cache()
+        finally:
+            release.set()
+        assert pending.result(1) is None
+    assert trading_day.cached_verdict(now) is None
+    monkeypatch.setattr(trading_day, "_probe_fuyao", lambda now: True)
+    assert is_trading_day(now) is True
+
+
+def test_cross_day_and_naive_beijing_time(monkeypatch):
+    calls = []
+    monkeypatch.setattr(trading_day, "_probe_fuyao", lambda now: calls.append(now.date()) or True)
+    assert is_trading_day(datetime(2026, 9, 7, 23, 59)) is True
+    assert trading_day.cached_verdict(datetime(2026, 9, 8)) is None
+    assert is_trading_day(datetime(2026, 9, 8)) is True
+    assert calls == [date(2026, 9, 7), date(2026, 9, 8)]
+
+
+def test_minute_refresh_unknown_is_not_holiday(monkeypatch):
+    svc = _minute_service(monkeypatch)
+    monkeypatch.setattr("app.services.minute_refresh._in_continuous_session", lambda now=None: True)
+    monkeypatch.setattr(trading_day, "is_trading_day", lambda now=None: None)
+    assert svc._gate_reason() is None
+
+
+def test_abnormal_moves_unknown_is_not_holiday(monkeypatch):
+    from app.services.abnormal_moves import _is_closed_session
+    monkeypatch.setattr(trading_day, "is_trading_day", lambda now=None: None)
+    assert _is_closed_session() is False

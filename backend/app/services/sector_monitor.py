@@ -233,6 +233,10 @@ class SectorMonitorService:
         return tuple(signature)
 
     def _read_ext_dataframe(self, config: ExtConfig) -> pl.DataFrame:
+        from app.services.ext_data import is_retired_concept
+
+        if is_retired_concept(config, self._data_dir):
+            return pl.DataFrame()
         base = self._data_dir / "ext_data" / config.id
         if config.mode == "timeseries":
             files = sorted((base / "timeseries").rglob("*.parquet"))
@@ -242,7 +246,7 @@ class SectorMonitorService:
         if not files:
             return pl.DataFrame()
         try:
-            return pl.read_parquet(files)
+            return pl.read_parquet(files, glob=False)
         except Exception as e:  # noqa: BLE001
             # fail-visible: ext parquet 损坏会让板块成员静默消失、sector 规则
             # 无声停摆, 不留痕则排障无线索

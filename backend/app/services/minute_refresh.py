@@ -147,8 +147,11 @@ class MinuteRefreshService:
         try:
             from app.tickflow.capabilities import Cap
 
+            # 能力快照可能来自旧来源；单股 minute 不能冒充 full_minute。
+            if self._resolve_custom()[1].startswith("unavailable:"):
+                return False
             return capset.has(Cap.INTRADAY_UNIVERSE)
-        except Exception:
+        except Exception:  # noqa: BLE001 — 解析失败按能力不可用处理
             return False
 
     def active_provider(self) -> str:
@@ -245,7 +248,7 @@ class MinuteRefreshService:
                             break
                         self._stop.wait(min(_LOOP_STEP_S, max(0.0, self._state.next_round_at - now)))
                     continue
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 — 后台轮次记录故障后继续检查门控
                 self._state.last_error = f"round failed: {e}"
                 logger.warning("全量分钟轮次异常: %s", e)
             self._stop.wait(_LOOP_STEP_S)
@@ -267,7 +270,7 @@ class MinuteRefreshService:
             )
             if not part.exists():
                 return None
-            mx = pl.read_parquet(part, columns=["datetime"])["datetime"].max()
+            mx = pl.read_parquet(part, glob=False, columns=["datetime"])["datetime"].max()
             if mx is None:
                 return None
             # 分区 datetime 为北京墙钟 naive, cn_now 带时区 → 剥齐再比
@@ -388,7 +391,8 @@ class MinuteRefreshService:
     def is_healthy(self) -> bool:
         """读侧 freshness 判定: 本地 kline_minute 分区是否正被服务持续写入。
 
-        条件: 偏好开启 + 轮询线程存活 + 最近一轮距现在 ≤ max(2*间隔, 30s)。
+        条件: 偏好开启 + 轮询线程存活 + 当前来源可用
+        + 最近一轮距现在 ≤ max(2*间隔, 30s)。
         健康时消费方 (自选分时等) 可信任本地分区、跳过批量补拉;
         连续失败轮不更新 last_round_at → 自动超时判不健康, 无需单独盯 last_error。
         """
@@ -398,6 +402,8 @@ class MinuteRefreshService:
         except Exception:  # noqa: BLE001 — 偏好文件异常按不健康处理
             return False
         if self._thread is None or not self._thread.is_alive():
+            return False
+        if self._resolve_custom()[1].startswith("unavailable:"):
             return False
         last = self._state.last_round_at
         if last is None:

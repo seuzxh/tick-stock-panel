@@ -854,6 +854,7 @@ def _run_all_progressive(
                     context = replace(context, market=matrix)
         all_results: dict[str, dict] = {}
         elapsed_map: dict[str, float] = {}
+        timings_published = False
         for sid in ordered_ids:
             t0 = time.perf_counter()
             # 逐策略隔离: 单个策略崩溃 (如自定义代码的数据类型错误) 只记
@@ -888,6 +889,11 @@ def _run_all_progressive(
                     payload["warnings"] = w
             all_results[sid] = payload
             elapsed_map[sid] = (time.perf_counter() - t0) * 1000
+            # 最后一项结果对缓存/handle 可见前先发布耗时。否则轮询方可能已看到
+            # 全部结果，却仍读到空的耗时文件，下一轮排序也会短暂沿用旧顺序。
+            if sid == ordered_ids[-1]:
+                strategy_run_queue.record_run_timings(data_dir, elapsed_map)
+                timings_published = True
             # 逐策略增量落盘 (write_cache 同日按 sid 合并), 前端轮询即可逐个看到。
             # 分钟结果不落盘 (strategy_cache 为日线语义), 改经 handle 快照合入 summary
             if timeframe == "1d":
@@ -913,7 +919,8 @@ def _run_all_progressive(
                     data_dir, str(as_of), all_results,
                     validate=lambda: screener_work.assert_current(repo, engine, asset_type, identity),
                 )
-        strategy_run_queue.record_run_timings(data_dir, elapsed_map)
+        if not timings_published:
+            strategy_run_queue.record_run_timings(data_dir, elapsed_map)
 
     handle = strategy_run_queue.MANAGER.get_or_submit(
         key, ordered_ids, job, reuse_completed_ms=6000 if ensure else 0, source_version=version, on_submit=on_submit,

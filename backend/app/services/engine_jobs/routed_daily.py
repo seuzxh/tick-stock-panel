@@ -14,6 +14,10 @@ from app.data_providers.custom.config import CustomSourceConfig
 from app.services import preferences
 
 
+class DailySourceError(TiveloError):
+    """Daily routing failures with safe, user-facing messages."""
+
+
 def _tickflow_source(source, *, factors=False):
     from tivelo_data.tickflow_daily import TickFlowDailyConfig
 
@@ -158,21 +162,32 @@ def open_factor_source(store, source):
 
 def open_daily_source(store, source):
     check_workspace(store)
-    if preferences.configured_daily_data_provider() != source.expected_provider:
-        raise TiveloError(ErrorCode.DATA_CONFLICT, "The selected daily source changed")
+    # The legacy getter defaults missing/empty settings to TickFlow.
+    selected = preferences.load().get("daily_data_provider")
+    if not isinstance(selected, str) or not selected.strip():
+        raise DailySourceError(
+            ErrorCode.SOURCE_UNAVAILABLE, "请先在数据源设置中明确选择日 K 来源，再重新检查研究输入"
+        )
+    if selected.lower() != source.expected_provider:
+        raise DailySourceError(ErrorCode.DATA_CONFLICT, "日 K 来源已变更，请重新检查研究输入")
     daily = next(row for row in resolve_capability_sources() if row["id"] == "daily")
     if daily["source"] != source.expected_provider or not daily["usable"]:
-        raise TiveloError(ErrorCode.SOURCE_UNAVAILABLE, "The selected daily source is unavailable")
+        raise DailySourceError(
+            ErrorCode.SOURCE_UNAVAILABLE, "所选日 K 来源不可用，请检查数据源配置与日 K 能力"
+        )
     if source.expected_provider == "tickflow":
         return _tickflow_source(source)
     if source.expected_provider in ("fuyao", "tdxquant"):
         return _bundled_source(source)
     if not custom_sources.provider_has_dataset(source.expected_provider, "daily"):
-        raise TiveloError(ErrorCode.UNSUPPORTED_CAPABILITY, "Source has no checked daily adapter")
+        raise DailySourceError(ErrorCode.UNSUPPORTED_CAPABILITY, "所选来源未提供可验证的引擎日 K 能力")
     handle = custom_sources.get_provider(source.expected_provider)
     config = handle.config
     if handle.builtin or not isinstance(config, CustomSourceConfig):
-        raise TiveloError(ErrorCode.UNSUPPORTED_CAPABILITY, "Source has no checked daily adapter")
+        raise DailySourceError(
+            ErrorCode.UNSUPPORTED_CAPABILITY,
+            "外部 Python 数据源包暂不可用于引擎日 K；当前研究输入不可用，不会切换来源或读取本地行情缓存",
+        )
     from tivelo_data.http.cn_daily import CNDailyProvider
 
     return CNDailyProvider(

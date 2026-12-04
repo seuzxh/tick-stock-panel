@@ -66,6 +66,12 @@ nav:
           - AI 策略迭代: strategy-iteration.md
           - 回测验证与证据: backtest-evidence.md
           - 引擎研究任务: engine-platform/workbench-research-jobs.md
+  - 源码导读:
+      - 目录与阅读导航: code-guide/README.md
+      - Data Providers 行情入口: code-guide/data-providers.md
+      - Services 业务流程: code-guide/services.md
+      - Tivelo Data 独立引擎: code-guide/tivelo-data.md
+      - GXQuotes 使用与目录: gxquotes/usage-and-layout.md
   - 开发与扩展:
       - AI 与二次开发:
           - AI 接入指南: ai-integration.md

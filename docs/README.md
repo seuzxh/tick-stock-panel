@@ -4,6 +4,12 @@
 
 这些入口以 `tsp-0.4.3` 候选工作区为准。安装器与公开镜像以 [Releases](https://github.com/shy3130/tick-stock-panel/releases) 中对应制品为准，本文提供当前源码的使用与扩展说明。
 
+## 源码目录与模块说明
+
+- [当前目录结构与阅读导航](code-guide/README.md)
+- [Data Providers](code-guide/data-providers.md) · [Services](code-guide/services.md) · [Tivelo Data](code-guide/tivelo-data.md)
+- [GXQuotes 插件使用、安装与目录结构](gxquotes/usage-and-layout.md)
+
 ## 行情数据调研
 
 - [资料总览与完成状态](./market-data-research/README.md) · [17 项调研清单](./market-data-research-checklist.md)

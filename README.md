@@ -125,6 +125,9 @@
 
 脚本和外部 AI 可通过 **Open API 或 MCP** 按权限读取行情、查询策略和提交回测。[AI 接入指南](./docs/ai-integration.md)
 
+源码内置 **架构参考与评审技能**，支持 Codex 与 Claude Code：查询官方源码依据，
+评审技术方案、数据契约与升级兼容性，随 clone 或源码 ZIP 一起分发。[使用说明](./docs/architecture-reviewer.md)
+
 ### 自研 Tivelo 引擎
 
 - **Tivelo Data** 负责采集、校验和发布数据版本，可把日 K 与复权因子固定为快照，供策略复跑和归档研究使用。[数据引擎](./packages/tivelo-data/README.md)

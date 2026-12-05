@@ -99,3 +99,8 @@ def test_fallback_window_counts_trading_days(tmp_path, monkeypatch, asset_type):
     for column in WINDOW_COLUMNS:
         assert full[column].null_count() == 0
         assert live[column].to_list() == pytest.approx(full[column].to_list(), rel=1e-12), column
+
+
+@pytest.fixture(autouse=True)
+def _adjustment_contract(verified_adjustment):
+    """Use a declared factor capability for isolated storage/math regression."""

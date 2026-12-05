@@ -10,7 +10,6 @@ from datetime import date, datetime
 from types import SimpleNamespace
 
 import polars as pl
-import pytest
 
 from app.services import index_sync, kline_sync
 from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
@@ -74,15 +73,12 @@ def test_etf_incremental_daily_reapplies_adj_to_history(tmp_path, monkeypatch):
     repo.append_etf_enriched(pl.concat([_bar(PRE, PRE_RAW), _bar(EX, EX_RAW)]))
     _write_factor(tmp_path, EX, EX_FACTOR)
 
-    monkeypatch.setattr(
-        index_sync.kline_sync,
-        "sync_daily_batch",
-        lambda *a, **k: _bar(NEW, NEW_RAW),
-    )
-    # 钉死日K路由为 tickflow: 本测试专测 TickFlow 分支, 不得被本机 preferences.json
-    # 里配置的自定义日K源影响 (#502 后指数/ETF 同步路由跟随该偏好)。
-    monkeypatch.setattr(index_sync.preferences, "get_daily_data_provider", lambda: "tickflow")
-    monkeypatch.setattr(index_sync.preferences, "get_index_daily_batch_size", lambda: 50)
+    from app.data_providers import custom
+    monkeypatch.setattr(index_sync.preferences, "get_daily_data_provider", lambda: "gxquotes")
+    monkeypatch.setattr(index_sync.preferences, "get_adj_factor_provider", lambda: "gxquotes")
+    monkeypatch.setattr(custom, "provider_has_dataset", lambda *args: True)
+    monkeypatch.setattr(custom, "get_provider", lambda name: SimpleNamespace(
+        get_daily=lambda *args, **kwargs: _bar(NEW, NEW_RAW)))
 
     written = index_sync.sync_and_persist_etf_daily(
         repo,
@@ -121,8 +117,8 @@ def test_etf_adj_window_with_file_continues_from_last_event(tmp_path):
     assert got == datetime(2026, 1, 15, 0, 0)
 
 
-def test_sync_adj_factor_etf_custom_empty_falls_back_to_tickflow(tmp_path, monkeypatch):
-    """扶摇等自定义源对 ETF 空返回时, 有 TickFlow 除权能力则回退, 不能当成无事件。"""
+def test_sync_adj_factor_etf_custom_empty_does_not_fall_back(tmp_path, monkeypatch):
+    """自定义因子空响应不跨源获取，也不写入伪造因子。"""
     repo = KlineRepository(DataStore(tmp_path))
     empty = pl.DataFrame(
         schema={
@@ -139,13 +135,13 @@ def test_sync_adj_factor_etf_custom_empty_falls_back_to_tickflow(tmp_path, monke
             assert asset_type == "etf"
             return empty
 
-    monkeypatch.setattr(kline_sync.preferences, "get_adj_factor_provider", lambda: "fuyao")
+    monkeypatch.setattr(kline_sync.preferences, "get_adj_factor_provider", lambda: "gxquotes")
     from app.data_providers import custom as custom_sources
 
     monkeypatch.setattr(
         custom_sources,
         "provider_has_dataset",
-        lambda name, dataset: name == "fuyao" and dataset == "adj_factor",
+        lambda name, dataset: name == "gxquotes" and dataset == "adj_factor",
     )
     monkeypatch.setattr(custom_sources, "get_provider", lambda name: _EmptyETF())
 
@@ -165,7 +161,6 @@ def test_sync_adj_factor_etf_custom_empty_falls_back_to_tickflow(tmp_path, monke
         _capset(),
         asset_type="etf",
     )
-    assert written == 1
-    assert affected == [ETF]
-    stored = pl.read_parquet(tmp_path / "adj_factor_etf" / "all.parquet")
-    assert stored["ex_factor"][0] == pytest.approx(EX_FACTOR)
+    assert written == 0
+    assert affected == []
+    assert not (tmp_path / "adj_factor_etf" / "all.parquet").exists()

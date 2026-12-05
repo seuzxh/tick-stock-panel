@@ -1,0 +1,22 @@
+name: gxquotes
+version: 1.0.0
+plugin_api_version: 1
+display_name: GXQuotes 中焯行情
+author: Tick Stock Panel 项目
+runtime: none
+entry: provider:Provider
+check: provider:availability
+requires_app: '>=0.4.3'
+requires_python: '>=3.11'
+platforms: [any]
+requires:
+  - 'httpx>=0.27'
+  - 'polars>=1.44,<1.45'
+datasets: [daily]
+homepage: https://github.com/seuzxh/GXQuotes
+description: |
+  原价日 K 外部数据源包。请在运行环境中配置 GXQUOTES_BASE_URL（兼容 KLINE_API_BASE_URL）。
+  全量标的目录、ETF 全量及除权事件因子尚未核验，不声明支持，不回退 TickFlow。
+usage_notes:
+  - 日 K 价格单位为元，成交量单位为手，成交额单位为元。
+  - 复权事件因子不可用，不能把累计复权比值写入 ex_factor。

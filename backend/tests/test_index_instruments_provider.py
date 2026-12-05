@@ -186,7 +186,7 @@ def test_single_etf_does_not_fetch_index(context):
     context.repo.save_index_instruments.assert_not_called()
 
 
-def test_pipeline_records_catalog_failure(context, tmp_path, monkeypatch):
+def test_pipeline_skips_unverified_catalog_and_continues_index(context, tmp_path, monkeypatch):
     from datetime import date
 
     from app.jobs import daily_pipeline
@@ -202,6 +202,7 @@ def test_pipeline_records_catalog_failure(context, tmp_path, monkeypatch):
     monkeypatch.setattr(custom, 'provider_has_dataset', lambda name, dataset: dataset == 'daily')
     monkeypatch.setattr(daily_pipeline.instrument_sync, 'sync_instruments', lambda *_: 0)
     monkeypatch.setattr(daily_pipeline, '_resolve_universe', lambda *_: [])
+    monkeypatch.setattr(daily_pipeline, 'run_pipeline', lambda **kwargs: 0)
     monkeypatch.setattr(daily_pipeline, '_invalidate', lambda *_: None)
     monkeypatch.setattr(daily_pipeline, '_refresh_views', lambda *_: None)
     monkeypatch.setattr(daily_pipeline, '_refresh_single_view', lambda *_: None)
@@ -210,7 +211,14 @@ def test_pipeline_records_catalog_failure(context, tmp_path, monkeypatch):
     context.provider.complete_instrument_types = ()
     repo = SimpleNamespace(
         store=SimpleNamespace(data_dir=tmp_path), latest_daily_date=lambda: date(2026, 11, 27),
+        refresh_index_views=Mock(),
     )
-    with pytest.raises(daily_pipeline.PipelineStageError, match='INSTRUMENT_CATALOG_UNAVAILABLE'):
-        daily_pipeline.run_now(repo, CapabilitySet(set()))
+    sync_index = Mock(return_value=1)
+    monkeypatch.setattr(daily_pipeline.index_sync, 'sync_and_persist_index_daily', sync_index)
+    result = daily_pipeline.run_now(repo, CapabilitySet(set()))
+    assert 'sync_index_instruments' in result['skipped_stages']
+    assert '使用现有维表' in result['skip_reasons']['sync_index_instruments']
+    assert result['index_daily_rows'] == 1
+    sync_index.assert_called_once()
+    context.provider.get_instruments.assert_not_called()
     context.tickflow.assert_not_called()

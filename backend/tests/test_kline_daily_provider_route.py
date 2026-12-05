@@ -37,7 +37,7 @@ def test_daily_metadata_carries_asset_type_without_rounding_prices(monkeypatch, 
 
 
 @pytest.fixture
-def route(monkeypatch, tmp_path):
+def route(monkeypatch, tmp_path, verified_adjustment):
     frame = pl.DataFrame({
         "symbol": [ETF], "date": [DAY], "open": [1.0], "high": [1.0], "low": [1.0],
         "close": [1.0], "volume": [100.0], "amount": [100.0],
@@ -49,12 +49,15 @@ def route(monkeypatch, tmp_path):
     calls = []
 
     class Provider:
+        def get_adj_factors(self, *args, **kwargs):
+            return pl.DataFrame()
+
         def get_daily(self, symbols, **kwargs):
             calls.append((symbols, kwargs))
             return frame
 
-    monkeypatch.setattr(kline_sync.preferences, "get_daily_data_provider", lambda: "test")
-    monkeypatch.setattr(custom, "provider_has_dataset", lambda name, dataset: dataset == "daily")
+    monkeypatch.setattr(kline_sync.preferences, "get_daily_data_provider", lambda: "gxquotes")
+    monkeypatch.setattr(custom, "provider_has_dataset", lambda name, dataset: dataset in {"daily", "adj_factor"})
     monkeypatch.setattr(custom, "get_provider", lambda _: Provider())
     tickflow = Mock(side_effect=AssertionError("must not bypass the selected provider"))
     monkeypatch.setattr(kline_sync, "get_client", tickflow)
@@ -92,7 +95,7 @@ def test_detail_does_not_silently_switch_when_selected_provider_fails(route, mon
 def test_detail_adjustment_uses_selected_source_without_tickflow_permission(monkeypatch):
     factors = pl.DataFrame({"symbol": [ETF], "trade_date": [DAY], "ex_factor": [1.25]})
     get_factors = Mock(return_value=factors)
-    monkeypatch.setattr(kline_sync.preferences, "get_adj_factor_provider", lambda: "test")
+    monkeypatch.setattr(kline_sync.preferences, "get_adj_factor_provider", lambda: "gxquotes")
     monkeypatch.setattr(custom, "provider_has_dataset", lambda *a: True)
     monkeypatch.setattr(custom, "get_provider", lambda _: SimpleNamespace(get_adj_factors=get_factors))
     monkeypatch.setattr(kline_sync, "get_client", Mock(side_effect=AssertionError("wrong source")))
@@ -107,5 +110,5 @@ def test_adjustment_failure_cannot_be_published_as_unadjusted_history(monkeypatc
     monkeypatch.setattr(kline_sync, "get_client", lambda: SimpleNamespace(
         klines=SimpleNamespace(ex_factors=Mock(side_effect=RuntimeError("source failed"))),
     ))
-    with pytest.raises(kline_sync.ProviderRequestError, match="复权因子"):
+    with pytest.raises(kline_sync.ProviderRequestError, match="除权因子"):
         kline_sync.fetch_adj_factor_single(ETF, capset=capset, strict=True)

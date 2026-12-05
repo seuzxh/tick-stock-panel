@@ -59,6 +59,11 @@ def test_matrix_without_third_party_sources(monkeypatch):
     assert len(matrix["capabilities"]) == 7
     for cap in matrix["capabilities"]:
         names = [c["name"] for c in cap["candidates"]]
+        if cap["id"] in {"daily", "adj_factor"}:
+            assert names == []
+            assert cap["tf_available"] is False
+            assert cap["usable"] is False
+            continue
         assert names == ["tickflow"]
         assert cap["candidates"][0]["kind"] == "builtin"
         assert cap["tf_available"] is True
@@ -74,35 +79,35 @@ def test_candidates_only_available_unready_goes_pending(monkeypatch):
         [
             {"name": "fuyao", "display_name": "fuyao", "datasets": ["realtime"],
              "available": True, "status": "ok"},
-            {"name": "sdk", "display_name": "SDK", "datasets": ["daily", "minute"],
+            {"name": "gxquotes", "display_name": "SDK", "datasets": ["daily", "minute"],
              "available": False, "status": "依赖未安装"},
         ],
         [{"name": "myhttp", "display_name": "MyHTTP", "datasets": ["financial", "realtime"]}],
     )
     caps = _by_id(build_capability_matrix(dict(DEFAULT_CURRENT), tickflow_tier="expert"))
     assert [c["name"] for c in caps["realtime"]["candidates"]] == ["tickflow", "fuyao", "myhttp"]
-    assert [c["name"] for c in caps["daily"]["candidates"]] == ["tickflow"]
-    assert [c["name"] for c in caps["daily"]["pending"]] == ["sdk"]
+    assert [c["name"] for c in caps["daily"]["candidates"]] == []
+    assert [c["name"] for c in caps["daily"]["pending"]] == ["gxquotes"]
     assert caps["daily"]["pending"][0]["available"] is False
     assert caps["daily"]["pending"][0]["note"] == "依赖未安装"
     assert [c["name"] for c in caps["financial"]["candidates"]] == ["tickflow", "myhttp"]
     assert caps["financial"]["candidates"][1]["kind"] == "custom"
-    assert [c["name"] for c in caps["adj_factor"]["candidates"]] == ["tickflow"]
+    assert [c["name"] for c in caps["adj_factor"]["candidates"]] == []
 
 
 def test_tickflow_candidates_filtered_by_tier(monkeypatch):
     """TickFlow 只出现在当前档位确实提供的能力候选里 (free: 仅日K)。"""
     _fake_sources(monkeypatch, [])
     caps = _by_id(build_capability_matrix(dict(DEFAULT_CURRENT), tickflow_tier="free"))
-    assert caps["daily"]["tf_available"] is True
-    assert [c["name"] for c in caps["daily"]["candidates"]] == ["tickflow"]
+    assert caps["daily"]["tf_available"] is False
+    assert [c["name"] for c in caps["daily"]["candidates"]] == []
     for cap_id in ("realtime", "minute", "depth5", "adj_factor", "financial"):
         assert caps[cap_id]["tf_available"] is False
         assert [c["name"] for c in caps[cap_id]["candidates"]] == []
     # starter 解锁实时与除权, 分钟/五档/财务仍锁
     caps = _by_id(build_capability_matrix(dict(DEFAULT_CURRENT), tickflow_tier="starter"))
     assert caps["realtime"]["tf_available"] is True
-    assert caps["adj_factor"]["tf_available"] is True
+    assert caps["adj_factor"]["tf_available"] is False
     assert caps["minute"]["tf_available"] is False
     assert caps["depth5"]["tf_available"] is False
     assert caps["financial"]["tf_available"] is False
@@ -132,13 +137,13 @@ def test_usable_follows_effective_provider(monkeypatch):
         [
             {"name": "fuyao", "display_name": "fuyao", "datasets": ["realtime", "minute"],
              "available": True, "status": "ok"},
-            {"name": "sdk", "display_name": "SDK", "datasets": ["daily", "adj_factor", "minute"],
+            {"name": "gxquotes", "display_name": "SDK", "datasets": ["daily", "adj_factor", "minute"],
              "available": False, "status": "依赖未安装"},
         ],
     )
     caps = _by_id(
         build_capability_matrix(
-            dict(DEFAULT_CURRENT, realtime_data_provider="fuyao", minute_data_provider="sdk"),
+            dict(DEFAULT_CURRENT, realtime_data_provider="fuyao", minute_data_provider="gxquotes"),
             tickflow_tier="free",
         ),
     )
@@ -157,13 +162,13 @@ def test_usable_follows_effective_provider(monkeypatch):
     # 除权显式路由到未就绪 sdk → 不可用 (有 tickflow 候选也不算, 日K不受影响)
     caps = _by_id(
         build_capability_matrix(
-            dict(DEFAULT_CURRENT, adj_factor_provider="sdk"), tickflow_tier="expert",
+            dict(DEFAULT_CURRENT, adj_factor_provider="gxquotes"), tickflow_tier="expert",
         ),
     )
-    assert [c["name"] for c in caps["adj_factor"]["candidates"]] == ["tickflow"]
-    assert caps["adj_factor"]["effective"] == "sdk"
+    assert [c["name"] for c in caps["adj_factor"]["candidates"]] == []
+    assert caps["adj_factor"]["effective"] == "gxquotes"
     assert caps["adj_factor"]["usable"] is False
-    assert caps["daily"]["usable"] is True
+    assert caps["daily"]["usable"] is False
 
 
 def test_unknown_or_empty_tier_fails_closed(monkeypatch):
@@ -172,7 +177,7 @@ def test_unknown_or_empty_tier_fails_closed(monkeypatch):
     for tier in ("", "unknown", None):
         matrix = build_capability_matrix(dict(DEFAULT_CURRENT), tickflow_tier=tier)
         caps = _by_id(matrix)
-        assert [c["name"] for c in caps["daily"]["candidates"]] == ["tickflow"]
+        assert [c["name"] for c in caps["daily"]["candidates"]] == []
         assert caps["realtime"]["tf_available"] is False
         assert caps["realtime"]["candidates"] == []
         assert caps["minute"]["tf_available"] is False
@@ -186,20 +191,20 @@ def test_adj_factor_routes_independently(monkeypatch):
     """
     _fake_sources(
         monkeypatch,
-        [{"name": "sdk", "display_name": "SDK", "datasets": ["adj_factor"],
+        [{"name": "gxquotes", "display_name": "SDK", "datasets": ["adj_factor"],
           "available": True, "status": "ok"}],
     )
     # 日K走 tickflow, 除权显式走 sdk → 互不影响 (TickFlow none 档下插件照常可用)
     caps = _by_id(
         build_capability_matrix(
-            dict(DEFAULT_CURRENT, adj_factor_provider="sdk"), tickflow_tier="none",
+            dict(DEFAULT_CURRENT, adj_factor_provider="gxquotes"), tickflow_tier="none",
         ),
     )
     adj = caps["adj_factor"]
-    assert adj["current"] == adj["effective"] == "sdk"
+    assert adj["current"] == adj["effective"] == "gxquotes"
     assert adj["usable"] is True
     assert caps["daily"]["effective"] == "tickflow"
-    assert caps["daily"]["usable"] is True
+    assert caps["daily"]["usable"] is False
 
 
 def test_depth5_capability_semantics(monkeypatch):

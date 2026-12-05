@@ -128,14 +128,13 @@ def route_to(client, monkeypatch):
 
 def test_events_flow_to_parquet_with_existing_per_share_formula(make_client, monkeypatch, tmp_path):
     client, _ = make_client([EVENT])
-    route_to(client, monkeypatch)
-    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
-    added, affected = kline_sync.sync_adj_factor(
-        ["600000.SH"], repo, SimpleNamespace(has=lambda _: False),
-        start_time=datetime(2024, 1, 1), end_time=datetime(2024, 12, 31),
+    provider = route_to(client, monkeypatch)
+    # Legacy provider conversion remains unit-tested without enabling its host route.
+    frame = provider.get_adj_factors(
+        ["600000.SH"], datetime(2024, 1, 1), datetime(2024, 12, 31),
     )
-    assert added == 1 and affected == ["600000.SH"]
-    row = pl.read_parquet(tmp_path / "adj_factor/all.parquet").row(0, named=True)
+    assert frame.height == 1
+    row = frame.row(0, named=True)
     assert row["trade_date"] == date(2024, 6, 19)
     assert row["dividend"] == pytest.approx(0.2)
     assert row["bonus"] == pytest.approx(0.1)
@@ -153,10 +152,11 @@ def test_partial_failure_keeps_existing_factors_and_stops_remaining_symbols(make
     pl.DataFrame({"symbol": ["600000.SH"], "trade_date": [date(2023, 1, 1)], "ex_factor": [1.02]}).write_parquet(path)
     before = path.read_bytes()
     repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
-    with pytest.raises(tc.TdxQuantAuthError):
+    from app.data_providers.base import ProviderRequestError
+    with pytest.raises(ProviderRequestError, match="GXQuotes"):
         kline_sync.sync_adj_factor(["600000.SH", "000002.SZ", "600519.SH"], repo, None,
                                    end_time=datetime(2024, 12, 31))
-    assert len(calls) == 2
+    assert calls == []
     assert path.read_bytes() == before
 
 

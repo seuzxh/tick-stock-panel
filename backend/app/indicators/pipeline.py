@@ -1050,6 +1050,7 @@ def compute_enriched(
     factors: pl.DataFrame | None = None,
     instruments: pl.DataFrame | None = None,
     historical_shares: pl.DataFrame | None = None,
+    *, asset_type: str = "stock",
 ) -> pl.DataFrame:
     """对原始日 K 应用前复权 + 全量计算指标 + 信号, 产出完整 enriched (含全部指标列)。
 
@@ -1057,6 +1058,9 @@ def compute_enriched(
     如果提供了 factors, 先应用前复权再算指标。
     如果提供了 instruments, 计算涨跌停信号和换手率。
     """
+    from app.services.base_market_policy import require_adjustment
+
+    require_adjustment(asset_type)
     if raw.is_empty():
         return raw
 
@@ -1519,6 +1523,9 @@ def recompute_daily_symbols(
     复用正式的复权、历史股本、停牌及连板计算, 不用已有 enriched 作原始价格前缀。
     均线/MACD 等宽指标由现有读取链按新版本重新计算。
     """
+    from app.services.base_market_policy import require_adjustment
+
+    require_adjustment(asset_type)
     from app.services import daily_health, data_integrity, preferences
     from app.tickflow.repository import daily_dirname, enriched_dirname
 
@@ -1560,6 +1567,7 @@ def recompute_daily_symbols(
                 factors=factors.filter(pl.col("symbol").is_in(batch)) if not factors.is_empty() else factors,
                 instruments=instruments.filter(pl.col("symbol").is_in(batch)) if not instruments.is_empty() else instruments,
                 historical_shares=shares.filter(pl.col("symbol").is_in(batch)) if not shares.is_empty() else shares,
+                asset_type=asset_type,
             )
             output = _select_storage_cols(enriched.filter(pl.col("date") >= start))
             written += repo.replace_enriched_rows(asset_type, output, start=start, symbols=batch, publication=publication)
@@ -1588,6 +1596,9 @@ def run_pipeline(data_dir: Path | None = None,
     没有这层收尾时, 一次异常就会把 publishing 标记永久留在磁盘上, 之后所有
     读写持续失败, 且停止实时行情 (运行期唯一频繁的写入方) 也无法自愈。
     """
+    from app.services.base_market_policy import require_adjustment
+
+    require_adjustment()
     d = Path(data_dir or settings.data_dir)
     publication = EnrichedPublication(
         d, "stock", recover=True, claim_wait_s=_PUBLICATION_CLAIM_WAIT_S,
@@ -2054,6 +2065,9 @@ def compute_enriched_today(
     返回:
         今天的 enriched DataFrame (~5500 行, 64 列)
     """
+    from app.services.base_market_policy import require_adjustment
+
+    require_adjustment()
     if today_ohlcv.is_empty() or live_agg.is_empty():
         return pl.DataFrame()
 

@@ -646,41 +646,18 @@ def test_pipeline_self_heals_snapshot_day(tmp_path, monkeypatch):
     assert result["enriched_days"] > 0
 
 
-def test_quotes_flush_partition_keeps_quote_ts_for_integrity_scan(tmp_path, monkeypatch):
-    """实时行情覆写当日分区必须写 quote_ts, 否则停机后自检漏判盘中快照。
+def test_quotes_daily_sync_is_rejected_before_legacy_client(tmp_path, monkeypatch):
+    from unittest.mock import Mock
 
-    盘中手动触发盘后管道时, "今天已有数据 → 实时行情覆写"分支会用
-    tf.quotes.get_by_universes 整分区覆写。若覆写不带 quote_ts, 停机后次日
-    启动自检把这份半日数据当成 batch 权威历史, 停机时刻的 close/volume 永久
-    留存并污染 lookback 指标 —— 正是本模块要拦的场景。
-    """
+    from app.data_providers.base import ProviderRequestError
     from app.services import kline_sync
-    from app.tickflow import client as tf_client
     from app.tickflow.repository import DataStore, KlineRepository
-
-    snapshot_ms = _ts_ms(FRIDAY, time(11, 58))
-
-    class _FakeQuotes:
-        @staticmethod
-        def get_by_universes(universes):
-            return [{
-                "symbol": "600001.SH",
-                "open": 10.0, "high": 10.2, "low": 9.8, "last_price": 10.1,
-                "volume": 1000.0, "amount": 10100.0,
-                "timestamp": snapshot_ms,
-            }]
-
-    monkeypatch.setattr(tf_client, "get_client", lambda: SimpleNamespace(quotes=_FakeQuotes))
-    monkeypatch.setattr(kline_sync, "cn_today", lambda: FRIDAY)
-
-    repo = KlineRepository(DataStore(tmp_path))
-    assert kline_sync.sync_daily_by_quotes(repo) == 1
-
-    issues = scan_recent_integrity(tmp_path, today=TODAY)
-    assert [(i.day, i.table, i.kind) for i in issues] == [(FRIDAY, "kline_daily", "snapshot")]
-
-    part_dir = tmp_path / "kline_daily" / f"date={FRIDAY.isoformat()}"
-    assert _quote_ts_max_ms(part_dir) == snapshot_ms
+    legacy = Mock(side_effect=AssertionError("legacy SDK called"))
+    monkeypatch.setattr(kline_sync, "get_client", legacy)
+    with pytest.raises(ProviderRequestError, match="旧源"):
+        kline_sync.sync_daily_by_quotes(KlineRepository(DataStore(tmp_path)))
+    legacy.assert_not_called()
+    assert not list(tmp_path.rglob("*.parquet"))
 
 
 # ── 交易日历: 候选日真实化 (2026 中秋 09-25 休市误报 missing → gate 409) ──
@@ -775,3 +752,8 @@ def test_scan_no_false_missing_when_etf_lags_over_holiday(tmp_path, monkeypatch)
     for day in (date(2026, 9, 22), date(2026, 9, 23), date(2026, 9, 24)):
         _write_daily_partition(tmp_path, "kline_etf_daily", day, None)
     assert scan_recent_integrity(tmp_path, today=date(2026, 9, 28)) == []
+
+
+@pytest.fixture(autouse=True)
+def _adjustment_contract(verified_adjustment):
+    """Use a declared factor capability for isolated storage/math regression."""

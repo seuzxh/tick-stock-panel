@@ -149,6 +149,9 @@ def apply_minute_adjustment(
     - 因子表为空 → ratio 恒 1, 原样返回 (fail-open, 与日K缺因子语义一致);
     - 当日/无事件数据 ratio 全 1, 短路返回原帧 (零拷贝)。
     """
+    from app.services.base_market_policy import require_adjustment
+
+    require_adjustment(asset_type)
     if df.is_empty() or asset_type == "index":
         return df
     cols = [c for c in ADJUSTED_COLS if c in df.columns]

@@ -140,3 +140,8 @@ def test_live_agg_from_parquet_fallback_matches_full(tmp_path):
     incremental = _incremental(repo, bars, history["date"].max())
 
     _assert_matches_full(incremental, bars)
+
+
+@pytest.fixture(autouse=True)
+def _adjustment_contract(verified_adjustment):
+    """Use a declared factor capability for isolated storage/math regression."""

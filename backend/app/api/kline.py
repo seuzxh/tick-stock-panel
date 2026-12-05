@@ -509,6 +509,9 @@ def get_daily(
     # 从 enriched 表读取 (已含前复权 OHLCV + 技术指标 + 信号); ETF/指数走独立存储
     df = repo.get_daily_asset(asset_type, symbol, start, end)
 
+    from app.data_providers.base import ProviderRequestError
+    from app.services.daily_health import DailyIntegrityError
+
     if df.is_empty():
         from app.services import daily_bootstrap
         from app.tickflow.capabilities import CapabilitySet
@@ -520,6 +523,8 @@ def get_daily(
                 repo, capset, symbol, asset_type, start, end,
                 on_updated=qs.notify_data_updated if qs else None,
             )
+        except (ProviderRequestError, DailyIntegrityError):
+            raise
         except Exception as e:
             from app.services.heavy_job_limiter import HeavyJobLimitTimeoutError
             from app.services.shared_work import WorkBusyError

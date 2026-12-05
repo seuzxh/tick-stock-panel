@@ -12,6 +12,7 @@ from pathlib import Path
 
 import polars as pl
 
+from app.data_providers.base import ProviderRequestError
 from app.market_time import cn_today
 from app.services.fs_utils import atomic_write_parquet
 from app.tickflow import client as tf_client
@@ -51,6 +52,9 @@ def _fetch_instruments_via_provider() -> list[dict] | None:
     返回 flatten 行列表; 未命中(仍应走 tickflow)时返回 None。
     标的维表跟随日K数据源(二者天然耦合, 无独立偏好项)。
     """
+    from app.services.base_market_policy import require_daily_source
+
+    require_daily_source()
     from app.services import preferences
 
     provider_name = preferences.get_daily_data_provider()
@@ -59,15 +63,15 @@ def _fetch_instruments_via_provider() -> list[dict] | None:
     from app.data_providers import custom as custom_sources
 
     if not custom_sources.is_custom_provider(provider_name):
-        return None
+        raise ProviderRequestError("所选标的目录数据源不可用")
     provider = custom_sources.get_provider(provider_name)
     if not hasattr(provider, "get_instruments"):
-        return None
+        raise ProviderRequestError("所选数据源未提供标的目录")
     try:
         items = provider.get_instruments("stock") or []
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning("provider %s get_instruments 失败: %s", provider_name, e)
-        return None
+        raise ProviderRequestError("所选数据源标的目录获取失败，保留原维表") from e
     rows = _flatten_instruments(items)
     logger.info("instruments via %s: %d stocks", provider_name, len(rows))
     return rows

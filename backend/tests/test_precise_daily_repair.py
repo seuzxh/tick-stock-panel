@@ -188,28 +188,19 @@ def test_nontrading_cleanup_waits_for_all_required_source_rows(env, monkeypatch)
     assert path.read_bytes() == before
 
 
-def test_repair_requests_full_beijing_day_through_tickflow_adapter(env, monkeypatch):
-    from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
+def test_repair_rejects_legacy_adapter(env, monkeypatch):
+    from unittest.mock import Mock
 
-    requested = []
-    def batch(symbols, **kwargs):
-        requested.append(kwargs)
-        ts = int(datetime.combine(BAD_DAY, time(15), tzinfo=CN_TZ).timestamp() * 1000)
-        if not kwargs["start_time"] <= ts <= kwargs["end_time"]:
-            return {}
-        return {A: {"timestamp": [ts], "open": [10.0], "high": [11.0], "low": [9.0],
-                    "close": [10.0], "volume": [100.0], "amount": [1000.0]}}
-
+    from app.data_providers.base import ProviderRequestError
+    from app.services import preferences
+    monkeypatch.setattr(preferences, "get_daily_data_provider", lambda: "tickflow")
     monkeypatch.setattr(kline_sync, "iter_daily_frames", REAL_ITER_DAILY_FRAMES)
-    monkeypatch.setattr(kline_sync, "get_client", lambda: SimpleNamespace(klines=SimpleNamespace(batch=batch)))
-    monkeypatch.setattr(kline_sync, "resolve_limit", lambda *a, **kw: SimpleNamespace(batch=100, rpm=None))
+    client = Mock(side_effect=AssertionError("legacy SDK called"))
+    monkeypatch.setattr(kline_sync, "get_client", client)
     report = integrity_check.run_check(env.root, asset_types=["stock"])
-    caps = CapabilitySet({Cap.KLINE_DAILY_BATCH: CapabilityLimits()})
-    assert integrity_check.run_repair(env.repo, caps, report["id"])["status"] == "clean"
-    start = datetime.fromtimestamp(requested[0]["start_time"] / 1000, CN_TZ)
-    end = datetime.fromtimestamp(requested[0]["end_time"] / 1000, CN_TZ)
-    assert start == datetime.combine(BAD_DAY, time.min, tzinfo=CN_TZ)
-    assert end.date() == BAD_DAY and end.hour == 23 and end.minute == 59 and end.second == 59
+    with pytest.raises(ProviderRequestError, match="GXQuotes"):
+        integrity_check.run_repair(env.repo, env.caps, report["id"])
+    client.assert_not_called()
 
 
 def test_nontrading_cleanup_does_not_discard_an_active_duplicate(env, monkeypatch):
@@ -301,7 +292,7 @@ def test_empty_custom_stock_daily_does_not_silently_switch_to_tickflow(env, monk
     def fetch(symbols, **kwargs):
         calls.append((symbols, kwargs))
         return pl.DataFrame()
-    monkeypatch.setattr(preferences, "get_daily_data_provider", lambda: "test_source")
+    monkeypatch.setattr(preferences, "get_daily_data_provider", lambda: "gxquotes")
     monkeypatch.setattr(custom, "provider_has_dataset", lambda *a: True)
     monkeypatch.setattr(custom, "get_provider", lambda _: SimpleNamespace(get_daily=fetch))
     monkeypatch.setattr(kline_sync, "iter_daily_frames", REAL_ITER_DAILY_FRAMES)
@@ -314,7 +305,7 @@ def test_empty_custom_stock_daily_does_not_silently_switch_to_tickflow(env, monk
     assert calls[0][0] == [A]
     assert calls[0][1]["start_time"].tzinfo == CN_TZ
     assert calls[0][1]["end_time"].hour == 23
-    assert "provider=test_source" in caplog.text
+    assert "provider=gxquotes" in caplog.text
 
 
 def test_one_corrupt_file_falls_back_to_only_its_day(env):
@@ -600,3 +591,8 @@ def test_realtime_matrix_rebuilds_history_after_daily_repair_revision(monkeypatc
     ), ["test"])
     np.testing.assert_allclose(first.close[:, 0], [10.0, 20.0, 30.0])
     np.testing.assert_allclose(second.close[:, 0], [5.0, 7.0, 30.0])
+
+
+@pytest.fixture(autouse=True)
+def _adjustment_contract(verified_adjustment):
+    """Use a declared factor capability for isolated storage/math regression."""

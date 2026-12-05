@@ -225,3 +225,8 @@ def test_repair_refuses_linked_daily_directories(tmp_path, monkeypatch, linked_t
     with pytest.raises(ValueError, match="包含链接"):
         integrity_check.run_repair(repo, object(), report["id"])
     assert not calls and original.read_bytes() == b"keep original"
+
+
+@pytest.fixture(autouse=True)
+def _adjustment_contract(verified_adjustment):
+    """Use a declared factor capability for isolated storage/math regression."""

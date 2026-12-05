@@ -39,6 +39,7 @@ from app.enriched_generation import (
 from app.market_time import CN_TZ, cn_today
 from app.parquet import parquet_glob, scan_enriched_parquet
 from app.polars_guard import guarded_collect
+from app.services.daily_health import DailyIntegrityError
 from app.services.minute_adjust import apply_minute_adjustment, minute_basis_is_raw
 from app.startup_diagnostics import startup_phase
 
@@ -1247,6 +1248,9 @@ class KlineRepository:
             logger.info("ETF instruments 缓存已加载: %d 只", len(df_all))
 
     def _assert_daily_usable(self, asset_type="stock", *, symbols=None, end=None) -> None:
+        from app.services.base_market_policy import require_adjustment
+
+        require_adjustment(asset_type)
         from app.services.daily_health import assert_usable
 
         root = getattr(getattr(self, "store", None), "data_dir", None)
@@ -1312,6 +1316,9 @@ class KlineRepository:
 
     def get_prepared_daily(self, asset_type: str, symbols: list[str]) -> pl.DataFrame:
         """热路径仅读有界快照与版本标记，不扫描历史文件或访问上游。"""
+        from app.services.base_market_policy import require_adjustment
+
+        require_adjustment(asset_type)
         snapshot = self.get_enriched_generation_snapshot(asset_type)
         parts = []
         with self._prepared_daily_lock:
@@ -1851,16 +1858,11 @@ class KlineRepository:
     def _maybe_adjust_minute(self, df: pl.DataFrame, asset_type: str) -> pl.DataFrame:
         """原始基准标记开启时应用读取时复权投影 (services/minute_adjust 三层架构)。
 
-        标记未开启 (存量未迁移) 原样返回, 行为与旧版逐字节一致; 投影异常也按原样
-        返回 (fail-open, 与日K缺因子语义一致), 不让复权层破坏数据可用性。
+        标记未开启时保留历史读取行为；原价投影失败必须向调用方报错。
         """
         if df.is_empty() or not minute_basis_is_raw(self.store.data_dir):
             return df
-        try:
-            return apply_minute_adjustment(df, self.store.data_dir, asset_type)
-        except Exception as e:
-            logger.warning("分钟复权投影失败, 按原始数据返回: %s", e)
-            return df
+        return apply_minute_adjustment(df, self.store.data_dir, asset_type)
 
     def _minute_partition_path(self, asset_type: str, trade_date: date) -> str | None:
         """单日分钟K分区文件路径; 不存在 (含存量未迁移的旧 symbol= 分区) 返回 None。"""
@@ -1888,6 +1890,8 @@ class KlineRepository:
                 ).sort("datetime")
             )
             return self._maybe_adjust_minute(df, asset_type)
+        except DailyIntegrityError:
+            raise
         except Exception as e:  # noqa: BLE001
             logger.warning("分钟K查询失败: %s", e)
             return pl.DataFrame()
@@ -1915,6 +1919,8 @@ class KlineRepository:
                 ).sort(["symbol", "datetime"])
             )
             return self._maybe_adjust_minute(df, asset_type)
+        except DailyIntegrityError:
+            raise
         except Exception as e:  # noqa: BLE001
             logger.warning("批量分钟K查询失败: %s", e)
             return pl.DataFrame()
@@ -1948,6 +1954,8 @@ class KlineRepository:
                 streaming=True,
             )
             return self._maybe_adjust_minute(df, asset_type)
+        except DailyIntegrityError:
+            raise
         except Exception as e:  # noqa: BLE001
             logger.warning("分钟K范围查询失败: %s", e)
             return pl.DataFrame()

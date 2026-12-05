@@ -125,3 +125,8 @@ def test_source_change_during_fetch_does_not_publish_old_source_rows(market, mon
     result = market.client.post("/api/watchlist/prepare", json={"symbols": [ETF]}).json()["results"][0]
     assert result["status"] == "busy"
     assert not list((market.repo.store.data_dir / "kline_etf_daily").rglob("*.parquet"))
+
+
+@pytest.fixture(autouse=True)
+def _adjustment_contract(verified_adjustment):
+    """Use a declared factor capability for isolated storage/math regression."""

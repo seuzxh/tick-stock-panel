@@ -107,7 +107,7 @@ def _iter_custom_daily_frames(provider, symbols, asset_type, start_time, end_tim
     """自定义源日K帧迭代器: iter_daily 流式优先, 仅实现 get_daily 的源包装为单帧。
 
     asset_type 按内部契约传 "index"/"etf"; 只服务股票的源 (fuyao/tdxquant/amber
-    对 asset_type≠stock 一律空手而归) 由此自然表达「不支持」, 由调用方回退。"""
+    对 asset_type≠stock 一律空手而归) 不触发其他数据源请求。"""
     yield from kline_sync.iter_custom_daily_frames(
         provider, symbols, asset_type=asset_type, start_time=start_time,
         end_time=end_time, on_chunk_done=on_chunk_done,
@@ -130,21 +130,20 @@ def _sync_custom_daily(
     与个股 sync_and_persist_daily_batch 同一路由语义, 路由判定在 TickFlow 能力
     检查之前 —— 纯自定义源部署 (未配置 TickFlow) 也能同步指数/ETF。
 
-    返回 -1 表示「本次不由自定义源接管」, 调用方继续 TickFlow 原路径:
-    - 日K源是 tickflow, 或该源未声明 daily 数据集;
-    - 声明了但对该资产类型空手而归 —— 插件契约本就如此 (tdxquant 注释:
-      "asset_type 仅接受 stock, 其余空手而归(上层回退)"), 告警后回退,
-      与修复前行为一致, 不静默吞掉。
+    仅显式选择 TickFlow 时返回 -1。自定义源缺能力报错，空响应返回零行。
 
     persist_frame 接收一帧原始日K并完成 append_*_daily + enriched 落盘,
     返回行数 —— 指数/ETF 各自复用与 TickFlow 路径相同的落盘逻辑, 不另起一套。
     """
+    from app.services.base_market_policy import require_daily_source
+
+    require_daily_source()
     provider_name = preferences.get_daily_data_provider()
     if provider_name == "tickflow":
         return -1
     from app.data_providers import custom as custom_sources
     if not custom_sources.provider_has_dataset(provider_name, "daily"):
-        return -1
+        raise kline_sync.DailySourceUnavailableError("所选日K数据源不可用")
 
     provider = custom_sources.get_provider(provider_name)
     total_rows = 0
@@ -160,11 +159,7 @@ def _sync_custom_daily(
     if total_rows > 0:
         repo.refresh_index_views()
         return total_rows
-    logger.warning(
-        "自定义源 %s 未返回%s日K数据 (源仅服务股票时属预期), 本轮回退 TickFlow",
-        provider_name, asset_label,
-    )
-    return -1
+    return 0
 
 
 def sync_and_persist_index_daily(
@@ -202,7 +197,7 @@ def sync_and_persist_index_daily(
 
     def _persist_index_frame(raw: pl.DataFrame) -> int:
         repo.append_index_daily(raw)
-        enriched = compute_enriched(raw, factors=None, instruments=None)
+        enriched = compute_enriched(raw, factors=None, instruments=None, asset_type="index")
         repo.append_index_enriched(enriched)
         del enriched
         return raw.height

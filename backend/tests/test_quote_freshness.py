@@ -88,3 +88,8 @@ def test_restarted_cache_preserves_each_asset_quote_timestamp(tmp_path, asset, s
     assert day == date(2026, 11, 6)
     assert "quote_ts" in frame.columns
     assert frame["quote_ts"][0] == rows["quote_ts"][0]
+
+
+@pytest.fixture(autouse=True)
+def _adjustment_contract(verified_adjustment):
+    """Use a declared factor capability for isolated storage/math regression."""

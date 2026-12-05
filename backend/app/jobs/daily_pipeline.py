@@ -171,6 +171,14 @@ def run_instruments_sync(repo: KlineRepository) -> dict:
     维表含当日涨跌停价 (limit_up/down), 同步完成后刷新 enriched 内存缓存,
     确保跨天后连板梯队/策略等读到的是基于最新维表的数据 (而非前一交易日残留)。
     """
+    from app.data_providers import custom
+
+    if _prefs.get_daily_data_provider() == "gxquotes":
+        provider = custom.get_provider("gxquotes")
+        types = getattr(provider, "complete_instrument_types", ())
+        if not isinstance(types, (tuple, list, set, frozenset)) or "stock" not in types:
+            return {"instruments_rows": 0, "skipped_stages": ["sync_instruments"],
+                    "skip_reasons": {"sync_instruments": "完整股票名册未核验，保留现有维表"}}
     rows = instrument_sync.sync_instruments(repo.store.data_dir)
     _refresh_instruments_view(repo)
     _invalidate("instruments")
@@ -205,21 +213,44 @@ def run_now(
     # 管道末尾若非空则抛 PipelineStageError, 让任务终态如实标记为 failed(而非误报成功)。
     stage_errors: list[str] = []
 
-    # Step 0: 先同步个股维表, 再解析标的池 — 确保标的池基于最新 instruments
-    emit("sync_instruments", 2, "同步个股维表…")
-    inst_rows = instrument_sync.sync_instruments(repo.store.data_dir)
-    if inst_rows > 0:
-        _refresh_instruments_view(repo)
-    emit("sync_instruments", 8, f"个股维表同步完成,{inst_rows} 只标的")
-    _invalidate("instruments")
+    from app.data_providers import custom as custom_sources
 
+    gx_mode = _prefs.get_daily_data_provider() == "gxquotes"
+    provider = custom_sources.get_provider("gxquotes") if gx_mode else None
+    complete_types = getattr(provider, "complete_instrument_types", ())
+    if not isinstance(complete_types, (tuple, list, set, frozenset)):
+        complete_types = ()
+    can_adjust = (
+        _prefs.get_adj_factor_provider() == "gxquotes"
+        and custom_sources.provider_has_dataset("gxquotes", "adj_factor")
+    )
+    skip_reasons: dict[str, str] = {}
+
+    def skip_unavailable(stage, reason):
+        skipped.append(stage)
+        skip_reasons[stage] = reason
+        logger.warning("%s skipped: %s", stage, reason)
+
+    # Step 0: 先同步个股维表, 再解析标的池 — 确保标的池基于最新 instruments
+    if gx_mode and "stock" not in complete_types:
+        skip_unavailable("sync_instruments", "完整股票名册未核验，保留现有维表")
+    else:
+        emit("sync_instruments", 2, "同步个股维表…")
+        inst_rows = instrument_sync.sync_instruments(repo.store.data_dir)
+        if inst_rows > 0:
+            _refresh_instruments_view(repo)
+        emit("sync_instruments", 8, f"个股维表同步完成,{inst_rows} 只标的")
+        _invalidate("instruments")
     emit("resolve_universe", 9, "解析标的池…")
     universe = _resolve_universe(capset, repo)
     emit("resolve_universe", 10, f"标的池规模:{len(universe)} 只")
 
     # 已知异常不能先进入指标计算, 再在末尾才报失败。修补与自检页面共用链路。
     from app.services.integrity_check import repair_known_data
-    repair_known_data(repo, capset, on_progress=emit)
+    if can_adjust:
+        repair_known_data(repo, capset, on_progress=emit)
+    else:
+        skip_unavailable("repair_enriched", "除权因子不可用，跳过复权修补")
 
     # Step 1: 日 K 同步
     #   override_start_date 传入 → 强制 batch 拉取 [override_start_date ~ today] (数据修正)
@@ -375,7 +406,7 @@ def run_now(
     # 的日期, 盘中快照日分区已存在(虽是错的), 不删永远不会被重算。删除后
     # Step 2 把这些日期当"新日期"重算 (剩余分区最近 60 天做历史前缀, 窗口 ≤5 天回看充足)。
     repair_start = override_start_date if override_start_date is not None else stale_day
-    if repair_start is not None:
+    if repair_start is not None and can_adjust:
         try:
             from app.services.data_integrity import prune_enriched_partitions
             pruned = prune_enriched_partitions(
@@ -409,8 +440,7 @@ def run_now(
     #     (这两类分支不拉历史日K, 除权不能用日K范围, 只能兜底最近几日)
     written_adj = 0
     affected_symbols: list[str] = []
-    adj_provider = _prefs.get_adj_factor_provider()
-    can_sync_adj = capset.has(Cap.ADJ_FACTOR) or adj_provider != "tickflow"
+    can_sync_adj = can_adjust
     if can_sync_adj:
         from datetime import datetime, timedelta
         adj_end = datetime.now()
@@ -442,8 +472,7 @@ def run_now(
             logger.info("sync_adj: [%s ~ %s] no new factors", adj_start_str, adj_end_str)
         _invalidate("adj_factor")
     else:
-        skipped.append("sync_adj")
-        logger.info("sync_adj skipped: no ADJ_FACTOR capability")
+        skip_unavailable("sync_adj", "除权因子不可用")
 
     # Step 2: 计算 enriched
     #   判断策略:
@@ -454,90 +483,96 @@ def run_now(
     #       → 增量补新区块(所有标的) + 受除权影响个股全日期重算
     #     - 无新日期 + 有新除权因子 → 增量: 只重算受影响个股的全部日期
     #     - 无新日期 + 无变化 → 跳过
-    enriched_dir = repo.store.data_dir / "kline_daily_enriched"
-    enriched_exists = enriched_dir.exists() and any(enriched_dir.glob("date=*"))
-    daily_dir = repo.store.data_dir / "kline_daily"
-    daily_days = len(list(daily_dir.glob("date=*"))) if daily_dir.exists() else 0
-    prev_enriched_days = len(list(enriched_dir.glob("date=*"))) if enriched_exists else 0
-
-    # 部分分区修复 (#223) + 收盘价过期分区修复: 删除被实时合并提前创建、覆盖不全
-    # 或收盘价停留在竞价前快照的 enriched 分区, 让下方计数比较与增量计算把它们
-    # 重新当新日期处理 (值级比对以官方日线为准, 实时源不纠错也能自愈)
-    if enriched_exists:
-        partial_pruned = _prune_partial_enriched_partitions(daily_dir, enriched_dir)
-        stale_pruned = _prune_stale_price_partitions(daily_dir, enriched_dir)
-        pruned_dates = sorted(set(partial_pruned) | set(stale_pruned))
-        if pruned_dates:
-            logger.warning(
-                "compute_enriched: 发现 %d 个异常 enriched 分区 (覆盖不全 %d / 收盘价过期 %d), "
-                "已删除待重算: %s",
-                len(pruned_dates), len(partial_pruned), len(stale_pruned),
-                ", ".join(pruned_dates[:10]),
-            )
-            enriched_exists = enriched_dir.exists() and any(enriched_dir.glob("date=*"))
-            prev_enriched_days = len(list(enriched_dir.glob("date=*"))) if enriched_exists else 0
-
-    # 判断新日期方向: 找 daily 和 enriched 的日期集合做比较
-    forward_incremental = False
-    backward_extension = False
-
-    if daily_days > prev_enriched_days and enriched_exists:
-        daily_dates = sorted(d.stem.split("=")[1] for d in daily_dir.glob("date=*"))
-        enriched_dates = sorted(d.stem.split("=")[1] for d in enriched_dir.glob("date=*"))
-        earliest_enriched = enriched_dates[0]
-        new_dates = set(daily_dates) - set(enriched_dates)
-        if new_dates:
-            # 有新日期早于 enriched 最早日期 → 往前扩展
-            if any(d < earliest_enriched for d in new_dates):
-                backward_extension = True
-            # 包含中间被删的异常分区; 没有新增末日也必须补算。
-            # 往前扩展仍由下方优先走全量分支。
-            forward_incremental = True
-
-    def _enriched_batch_progress(cur: int, tot: int) -> None:
-        emit("compute_enriched", 65 + int(23 * cur / tot),
-             f"计算指标 批次 {cur}/{tot}", stage_pct=int(100 * cur / tot), skip_log=True)
-
-    if not enriched_exists or backward_extension:
-        # 首次 或 往前扩展 → 全量
-        emit("compute_enriched", 65, "全量计算 enriched…")
-        logger.info("compute_enriched: full rebuild (first=%s, backward=%s, daily=%d, enriched=%d)",
-                    not enriched_exists, backward_extension, daily_days, prev_enriched_days)
-        written_enriched = run_pipeline(on_batch_done=_enriched_batch_progress)
-        new_enriched_days = len(list(enriched_dir.glob("date=*")))
-        emit("compute_enriched", 88, f"enriched 完成,覆盖 {new_enriched_days} 天")
-        logger.info("compute_enriched: full rebuild done, %d days", new_enriched_days)
-    elif forward_incremental:
-        # 往后新增日期: 增量补新区块 + 受影响个股全日期重算
-        symbols_to_recompute = list(set(affected_symbols)) if affected_symbols else []
-        emit("compute_enriched", 65,
-             f"增量计算 enriched (新日期 + {len(symbols_to_recompute)} 只个股重算)…"
-             if symbols_to_recompute else "增量计算 enriched (新日期)…")
-        logger.info("compute_enriched: forward incremental, %d symbols to recompute",
-                    len(symbols_to_recompute))
-        written_enriched = run_pipeline(
-            new_dates_only=True,
-            symbols=symbols_to_recompute or None,
-            on_batch_done=_enriched_batch_progress,
-        )
-        new_enriched_days = len(list(enriched_dir.glob("date=*")))
-        emit("compute_enriched", 88, f"enriched 完成,覆盖 {new_enriched_days} 天")
-        logger.info("compute_enriched: forward incremental done, %d days", new_enriched_days)
-    elif affected_symbols:
-        # 无新日期,仅除权因子变更 → 只重算受影响个股的全部日期
-        emit("compute_enriched", 65, f"增量计算 enriched ({len(affected_symbols)} 只个股)…")
-        logger.info("compute_enriched: adj_factor incremental, %d symbols", len(affected_symbols))
-        written_enriched = run_pipeline(symbols=affected_symbols, on_batch_done=_enriched_batch_progress)
-        emit("compute_enriched", 88, f"enriched 完成,{len(affected_symbols)} 只个股")
+    written_enriched = 0
+    enriched_total_days = 0
+    if not can_adjust:
+        skip_unavailable("compute_enriched", "除权因子不可用，前复权计算停用")
     else:
-        written_enriched = 0
-        logger.info("compute_enriched: skip (no new daily, no adj_factor changes)")
-    _refresh_single_view(repo, "kline_enriched")
-    _invalidate("enriched")
+        enriched_dir = repo.store.data_dir / "kline_daily_enriched"
+        enriched_exists = enriched_dir.exists() and any(enriched_dir.glob("date=*"))
+        daily_dir = repo.store.data_dir / "kline_daily"
+        daily_days = len(list(daily_dir.glob("date=*"))) if daily_dir.exists() else 0
+        prev_enriched_days = len(list(enriched_dir.glob("date=*"))) if enriched_exists else 0
 
-    # Step 2.1: 数据充足性可见化 (#303) — 空库首跑/仅当日实时覆写 1 天的库,
-    # 均线/动量/量比等指标暖机不足, 管道各 stage 都"成功"但策略会静默全 0。
-    enriched_total_days = warn_if_enriched_too_thin(repo.store.data_dir)
+        # 部分分区修复 (#223) + 收盘价过期分区修复: 删除被实时合并提前创建、覆盖不全
+        # 或收盘价停留在竞价前快照的 enriched 分区, 让下方计数比较与增量计算把它们
+        # 重新当新日期处理 (值级比对以官方日线为准, 实时源不纠错也能自愈)
+        if enriched_exists:
+            partial_pruned = _prune_partial_enriched_partitions(daily_dir, enriched_dir)
+            stale_pruned = _prune_stale_price_partitions(daily_dir, enriched_dir)
+            pruned_dates = sorted(set(partial_pruned) | set(stale_pruned))
+            if pruned_dates:
+                logger.warning(
+                    "compute_enriched: 发现 %d 个异常 enriched 分区 (覆盖不全 %d / 收盘价过期 %d), "
+                    "已删除待重算: %s",
+                    len(pruned_dates), len(partial_pruned), len(stale_pruned),
+                    ", ".join(pruned_dates[:10]),
+                )
+                enriched_exists = enriched_dir.exists() and any(enriched_dir.glob("date=*"))
+                prev_enriched_days = len(list(enriched_dir.glob("date=*"))) if enriched_exists else 0
+
+        # 判断新日期方向: 找 daily 和 enriched 的日期集合做比较
+        forward_incremental = False
+        backward_extension = False
+
+        if daily_days > prev_enriched_days and enriched_exists:
+            daily_dates = sorted(d.stem.split("=")[1] for d in daily_dir.glob("date=*"))
+            enriched_dates = sorted(d.stem.split("=")[1] for d in enriched_dir.glob("date=*"))
+            earliest_enriched = enriched_dates[0]
+            new_dates = set(daily_dates) - set(enriched_dates)
+            if new_dates:
+                # 有新日期早于 enriched 最早日期 → 往前扩展
+                if any(d < earliest_enriched for d in new_dates):
+                    backward_extension = True
+                # 包含中间被删的异常分区; 没有新增末日也必须补算。
+                # 往前扩展仍由下方优先走全量分支。
+                forward_incremental = True
+
+        def _enriched_batch_progress(cur: int, tot: int) -> None:
+            emit("compute_enriched", 65 + int(23 * cur / tot),
+                 f"计算指标 批次 {cur}/{tot}", stage_pct=int(100 * cur / tot), skip_log=True)
+
+        if not enriched_exists or backward_extension:
+            # 首次 或 往前扩展 → 全量
+            emit("compute_enriched", 65, "全量计算 enriched…")
+            logger.info("compute_enriched: full rebuild (first=%s, backward=%s, daily=%d, enriched=%d)",
+                        not enriched_exists, backward_extension, daily_days, prev_enriched_days)
+            written_enriched = run_pipeline(on_batch_done=_enriched_batch_progress)
+            new_enriched_days = len(list(enriched_dir.glob("date=*")))
+            emit("compute_enriched", 88, f"enriched 完成,覆盖 {new_enriched_days} 天")
+            logger.info("compute_enriched: full rebuild done, %d days", new_enriched_days)
+        elif forward_incremental:
+            # 往后新增日期: 增量补新区块 + 受影响个股全日期重算
+            symbols_to_recompute = list(set(affected_symbols)) if affected_symbols else []
+            emit("compute_enriched", 65,
+                 f"增量计算 enriched (新日期 + {len(symbols_to_recompute)} 只个股重算)…"
+                 if symbols_to_recompute else "增量计算 enriched (新日期)…")
+            logger.info("compute_enriched: forward incremental, %d symbols to recompute",
+                        len(symbols_to_recompute))
+            written_enriched = run_pipeline(
+                new_dates_only=True,
+                symbols=symbols_to_recompute or None,
+                on_batch_done=_enriched_batch_progress,
+            )
+            new_enriched_days = len(list(enriched_dir.glob("date=*")))
+            emit("compute_enriched", 88, f"enriched 完成,覆盖 {new_enriched_days} 天")
+            logger.info("compute_enriched: forward incremental done, %d days", new_enriched_days)
+        elif affected_symbols:
+            # 无新日期,仅除权因子变更 → 只重算受影响个股的全部日期
+            emit("compute_enriched", 65, f"增量计算 enriched ({len(affected_symbols)} 只个股)…")
+            logger.info("compute_enriched: adj_factor incremental, %d symbols", len(affected_symbols))
+            written_enriched = run_pipeline(symbols=affected_symbols, on_batch_done=_enriched_batch_progress)
+            emit("compute_enriched", 88, f"enriched 完成,{len(affected_symbols)} 只个股")
+        else:
+            written_enriched = 0
+            logger.info("compute_enriched: skip (no new daily, no adj_factor changes)")
+        _refresh_single_view(repo, "kline_enriched")
+        _invalidate("enriched")
+
+        # Step 2.1: 数据充足性可见化 (#303) — 空库首跑/仅当日实时覆写 1 天的库,
+        # 均线/动量/量比等指标暖机不足, 管道各 stage 都"成功"但策略会静默全 0。
+        enriched_total_days = warn_if_enriched_too_thin(repo.store.data_dir)
+
 
     # Step 2.3: 指数 / ETF 同步 — 物理分开存储；ETF 可复权，指数不复权。
     written_index_daily = 0
@@ -547,6 +582,9 @@ def run_now(
     etf_adj_symbols = 0
     pull_index = _prefs.get_pipeline_pull_index()
     pull_etf = _prefs.get_pipeline_pull_etf()
+    if gx_mode and pull_etf:
+        skip_unavailable("sync_etf", "ETF 日K尚未核验")
+        pull_etf = False
 
     from app.data_providers import custom as custom_sources
     daily_provider = _prefs.get_daily_data_provider()
@@ -564,7 +602,10 @@ def run_now(
         try:
             if pull_index:
                 emit("sync_index", 88, "同步指数维表…")
-                index_count = index_sync.sync_index_instruments(repo, pull_index=True, pull_etf=False)
+                if gx_mode and "index" not in complete_types:
+                    skip_unavailable("sync_index_instruments", "完整指数名册未核验，使用现有维表")
+                else:
+                    index_count = index_sync.sync_index_instruments(repo, pull_index=True, pull_etf=False)
                 emit("sync_index", 88, f"指数维表完成,{index_count} 只")
                 index_dir = repo.store.data_dir / "kline_index_enriched"
                 index_dates = sorted(
@@ -711,7 +752,9 @@ def run_now(
     # 或直接在该页面点「重算」手动触发(不受此开关影响)。
     regime_days = 0
     from app.services import preferences as _prefs_regime
-    if not _prefs_regime.get_pipeline_regime_enabled():
+    if not can_adjust:
+        skip_unavailable("regime", "除权因子不可用，跳过市场环境计算")
+    elif not _prefs_regime.get_pipeline_regime_enabled():
         skipped.append("regime")
         logger.info("compute_regime skipped: user disabled (pipeline_regime_enabled=False)")
     else:
@@ -740,7 +783,9 @@ def run_now(
     # Step 2.7: 市场主线(概念/行业涨停梯队聚合) 增量计算 — regime 同开关。
     # 只窄扫连板 >=1 的行, 增量通常 1 天, 开销可忽略。软失败: 不阻断主管道。
     mainline_rows = 0
-    if not _prefs_regime.get_pipeline_regime_enabled():
+    if not can_adjust:
+        skip_unavailable("mainline", "除权因子不可用，跳过市场主线计算")
+    elif not _prefs_regime.get_pipeline_regime_enabled():
         skipped.append("mainline")
     else:
         try:
@@ -764,39 +809,43 @@ def run_now(
     # 必须在日K/除权同步之后, 才能读到当日 raw OHLC 与因子。核心账务不受
     # 「市场环境」等可选开关控制, 恒运行 (开销可忽略); 软失败不阻断主管道。
     paper_summary: dict = {}
-    try:
-        emit("paper_settle", 94, "模拟盘结算…")
-        from app.strategy import paper as paper_trading
-        # 逐账户结算 (账户间订单/台账隔离), 汇总合并供日志与结果展示
-        totals = {"filled": 0, "expired": 0, "corp_actions": 0, "nav": None, "accounts": []}
-        for acc_id in paper_trading.list_account_ids(repo.store.data_dir):
-            s = paper_trading.settle_day(repo.store.data_dir, today.isoformat(), account_id=acc_id)
-            totals["filled"] += s.get("filled", 0)
-            totals["expired"] += s.get("expired", 0)
-            totals["corp_actions"] += s.get("corp_actions", 0)
-            if s.get("nav") is not None:
-                totals["nav"] = s["nav"]
-            totals["accounts"].append({"account": acc_id, **{k: s.get(k) for k in ("filled", "expired", "corp_actions")}})
-        paper_summary = totals
-        if paper_summary.get("filled") or paper_summary.get("corp_actions"):
-            logger.info("paper_settle: %s", paper_summary)
-        # 结算成交留痕 (V3): next_open/close 单的成交发生在盘后管道内, 盘中钩子
-        # 覆盖不到; 管道无 SSE 广播器, 这里补 alert_store 留痕进监控中心即可见。
-        if totals["filled"]:
-            try:
-                from app.services import alert_store
-                settle_events = []
-                for acc_id in paper_trading.list_account_ids(repo.store.data_dir):
-                    settle_events.extend(paper_trading.day_fill_events(
-                        repo.store.data_dir, today.isoformat(), account_id=acc_id))
-                if settle_events:
-                    alert_store.append_many(repo.store.data_dir, settle_events)
-            except Exception as e:
-                logger.warning("模拟盘结算成交留痕失败: %s", e)
-        emit("paper_settle", 94, "模拟盘结算完成")
-    except Exception as e:
-        logger.warning("paper_settle failed (soft): %s", e)
-        stage_errors.append(f"paper_settle: {e}")
+    if not can_adjust:
+        skip_unavailable("paper_settle", "除权因子不可用，禁止结算旧因子")
+    else:
+        try:
+            emit("paper_settle", 94, "模拟盘结算…")
+            from app.strategy import paper as paper_trading
+            # 逐账户结算 (账户间订单/台账隔离), 汇总合并供日志与结果展示
+            totals = {"filled": 0, "expired": 0, "corp_actions": 0, "nav": None, "accounts": []}
+            for acc_id in paper_trading.list_account_ids(repo.store.data_dir):
+                s = paper_trading.settle_day(repo.store.data_dir, today.isoformat(), account_id=acc_id)
+                totals["filled"] += s.get("filled", 0)
+                totals["expired"] += s.get("expired", 0)
+                totals["corp_actions"] += s.get("corp_actions", 0)
+                if s.get("nav") is not None:
+                    totals["nav"] = s["nav"]
+                totals["accounts"].append({"account": acc_id, **{k: s.get(k) for k in ("filled", "expired", "corp_actions")}})
+            paper_summary = totals
+            if paper_summary.get("filled") or paper_summary.get("corp_actions"):
+                logger.info("paper_settle: %s", paper_summary)
+            # 结算成交留痕 (V3): next_open/close 单的成交发生在盘后管道内, 盘中钩子
+            # 覆盖不到; 管道无 SSE 广播器, 这里补 alert_store 留痕进监控中心即可见。
+            if totals["filled"]:
+                try:
+                    from app.services import alert_store
+                    settle_events = []
+                    for acc_id in paper_trading.list_account_ids(repo.store.data_dir):
+                        settle_events.extend(paper_trading.day_fill_events(
+                            repo.store.data_dir, today.isoformat(), account_id=acc_id))
+                    if settle_events:
+                        alert_store.append_many(repo.store.data_dir, settle_events)
+                except Exception as e:
+                    logger.warning("模拟盘结算成交留痕失败: %s", e)
+            emit("paper_settle", 94, "模拟盘结算完成")
+        except Exception as e:
+            logger.warning("paper_settle failed (soft): %s", e)
+            stage_errors.append(f"paper_settle: {e}")
+
 
     # Step 3: 刷新视图
     emit("refresh_views", 95, "刷新 DuckDB 视图…")
@@ -824,6 +873,7 @@ def run_now(
         "integrity_repair_from": repair_start.isoformat() if repair_start else None,
         "integrity_issues": len(integrity_issues),
         "skipped_stages": skipped,
+        "skip_reasons": skip_reasons,
         "stage_errors": stage_errors,
     }
 

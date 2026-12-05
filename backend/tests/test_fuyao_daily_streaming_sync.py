@@ -1,8 +1,8 @@
-"""扶摇流式日K同步: 大历史不得在内存中累积后再写入。"""
+"""来源无关的流式日K落盘: 大历史不得在内存中累积后再写入。"""
 from __future__ import annotations
 
 import os
-from datetime import date, datetime
+from datetime import date
 
 import polars as pl
 import pytest
@@ -66,10 +66,7 @@ def test_sync_writes_one_staged_file_per_month_and_one_published_file_per_day(mo
         return write_parquet(frame, path, *args, **kwargs)
 
     monkeypatch.setattr(pl.DataFrame, "write_parquet", collect_stage)
-    written = kline_sync.sync_and_persist_daily_batch(
-        ["000001.SZ", "000002.SZ"], repo, object(),
-        start_date=datetime(2020, 1, 1), end_date=datetime(2020, 1, 3),
-    )
+    written = kline_sync._persist_daily_chunks(provider.iter_daily(), repo)
 
     assert written == 4
     assert len(staged) == 2
@@ -88,10 +85,7 @@ def test_sync_persists_streamed_fuyao_chunks_only_after_fetch(monkeypatch, repo)
     ])
     _route_fuyao(monkeypatch, provider)
 
-    written = kline_sync.sync_and_persist_daily_batch(
-        ["000001.SZ", "000002.SZ"], repo, object(),
-        start_date=datetime(2020, 1, 1), end_date=datetime(2020, 1, 2),
-    )
+    written = kline_sync._persist_daily_chunks(provider.iter_daily(), repo)
 
     assert written == 2
     assert provider.get_daily_called is False
@@ -104,14 +98,8 @@ def test_sync_persists_streamed_fuyao_chunks_only_after_fetch(monkeypatch, repo)
 def test_repeated_streaming_sync_keeps_one_row_and_one_file(monkeypatch, repo):
     provider = _StreamingProvider([_daily("000001.SZ", date(2020, 1, 2))])
     _route_fuyao(monkeypatch, provider)
-    kline_sync.sync_and_persist_daily_batch(
-        ["000001.SZ"], repo, object(),
-        start_date=datetime(2020, 1, 1), end_date=datetime(2020, 1, 2),
-    )
-    kline_sync.sync_and_persist_daily_batch(
-        ["000001.SZ"], repo, object(),
-        start_date=datetime(2020, 1, 1), end_date=datetime(2020, 1, 2),
-    )
+    kline_sync._persist_daily_chunks(provider.iter_daily(), repo)
+    kline_sync._persist_daily_chunks(provider.iter_daily(), repo)
 
     files = sorted((repo.store.data_dir / "kline_daily" / "date=2020-01-02").glob("*.parquet"))
     assert [file.name for file in files] == ["part.parquet"]
@@ -129,10 +117,7 @@ def test_sync_merges_into_existing_daily_partition(monkeypatch, repo):
     provider = _StreamingProvider([_daily("000002.SZ", date(2020, 1, 2))])
     _route_fuyao(monkeypatch, provider)
 
-    written = kline_sync.sync_and_persist_daily_batch(
-        ["000002.SZ"], repo, object(),
-        start_date=datetime(2020, 1, 1), end_date=datetime(2020, 1, 2),
-    )
+    written = kline_sync._persist_daily_chunks(provider.iter_daily(), repo)
 
     assert written == 1
     stored = pl.read_parquet(target / "part.parquet")
@@ -152,10 +137,7 @@ def test_sync_merges_partition_holding_a_realtime_snapshot_with_quote_ts(monkeyp
     ])
     _route_fuyao(monkeypatch, provider)
 
-    written = kline_sync.sync_and_persist_daily_batch(
-        ["000002.SZ"], repo, object(),
-        start_date=datetime(2020, 1, 1), end_date=datetime(2020, 1, 2),
-    )
+    written = kline_sync._persist_daily_chunks(provider.iter_daily(), repo)
 
     assert written == 1
     stored = pl.concat(
@@ -173,10 +155,7 @@ def test_sync_discards_staging_when_streaming_fails(monkeypatch, repo):
     _route_fuyao(monkeypatch, provider)
 
     with pytest.raises(RuntimeError, match="network lost"):
-        kline_sync.sync_and_persist_daily_batch(
-            ["000001.SZ"], repo, object(),
-            start_date=datetime(2020, 1, 1), end_date=datetime(2020, 1, 2),
-        )
+        kline_sync._persist_daily_chunks(provider.iter_daily(), repo)
 
     assert not list((repo.store.data_dir / "kline_daily").glob("date=*"))
     assert not (repo.store.data_dir / ".daily_sync_staging").exists()
@@ -192,10 +171,7 @@ def test_sync_sweeps_only_stale_staging(monkeypatch, repo):
     provider = _StreamingProvider([])
     _route_fuyao(monkeypatch, provider)
 
-    written = kline_sync.sync_and_persist_daily_batch(
-        ["000001.SZ"], repo, object(),
-        start_date=datetime(2020, 1, 1), end_date=datetime(2020, 1, 2),
-    )
+    written = kline_sync._persist_daily_chunks(provider.iter_daily(), repo)
 
     assert written == 0
     assert not stale.exists()

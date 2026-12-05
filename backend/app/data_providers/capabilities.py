@@ -163,12 +163,14 @@ def build_capability_matrix(current: dict[str, str], tickflow_tier: str = "none"
     for cap in CAPABILITY_REGISTRY:
         # field=None → 不可路由能力 (仅 TickFlow 提供, 无路由偏好), 生效源恒为默认
         effective = current.get(cap["field"], cap["default"]) if cap["field"] else cap["default"]
-        tf_available = tier_rank >= _TIER_RANK[cap["tf_tier"]]
+        tf_available = cap["id"] not in {"daily", "adj_factor"} and tier_rank >= _TIER_RANK[cap["tf_tier"]]
         candidates: list[dict] = []
         pending: list[dict] = []
         if tf_available:
             candidates.append(dict(_TICKFLOW_CANDIDATE))
         for s in sources:
+            if cap["id"] in {"daily", "adj_factor"} and s["name"] != "gxquotes":
+                continue
             if cap["id"] not in s["datasets"]:
                 continue
             entry = {
@@ -247,11 +249,12 @@ def resolve_capability_sources(tickflow_tier: str = "none") -> list[dict]:
         if not field:
             continue
         effective = current.get(field, cap["default"])
-        tf_available = tier_rank >= _TIER_RANK[cap["tf_tier"]]
+        tf_available = cap["id"] not in {"daily", "adj_factor"} and tier_rank >= _TIER_RANK[cap["tf_tier"]]
         provider_names = {"tickflow"} if tf_available else set()
         provider_names |= {
             s["name"] for s in sources
             if cap["id"] in s["datasets"] and s["available"]
+            and (cap["id"] not in {"daily", "adj_factor"} or s["name"] == "gxquotes")
         }
         rows.append({
             "id": cap["id"],
@@ -281,7 +284,9 @@ def capability_gate(cap_id: str, tickflow_tier: str | None = None) -> tuple[bool
     for row in resolve_capability_sources(tickflow_tier):
         if row["id"] == cap_id:
             label = f"{row['label']} ← {row['source_display']}"
-            if not row["usable"] and row["source"] == "tickflow" and not row["tf_available"]:
+            if cap_id in {"daily", "adj_factor"} and row["source"] != "gxquotes":
+                label += "(仅支持 GXQuotes)"
+            elif not row["usable"] and row["source"] == "tickflow" and not row["tf_available"]:
                 label += "(档位不足)"
             elif not row["usable"]:
                 label += "(当前源不可用)"

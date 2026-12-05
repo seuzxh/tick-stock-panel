@@ -68,7 +68,9 @@ def test_backward_sync_checks_only_active_source_before_each_write(tmp_path, mon
         with pytest.raises(WorkBusyError, match="价格基准" if change == "basis" else "分钟数据源配置已变化"):
             sync()
         expected = [first]
-    assert repo.get_minute(symbol, first.date())["datetime"].to_list() == expected
+    # Inspect persisted raw rows: a changed price basis must not bypass the read gate.
+    part = repo._minute_partition_path("stock", first.date())
+    assert pl.read_parquet(part)["datetime"].to_list() == expected
 
 
 def test_plugin_stamp_tracks_selected_key_and_running_version(monkeypatch):

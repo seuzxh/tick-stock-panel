@@ -104,10 +104,15 @@ def _verify(client, release, day):
     samples = _sample(release, day)
     capabilities = _json(client.get("/api/settings/capability-matrix"))["capabilities"]
     assert {c["id"] for c in capabilities} == samples.keys()
-    assert all(c["usable"] and c["effective"] == NAME for c in capabilities)
+    restricted = {"daily", "adj_factor"}
+    assert all(
+        not c["usable"] if c["id"] in restricted
+        else c["usable"] and c["effective"] == NAME
+        for c in capabilities
+    )
     routes = resolve_capability_sources()
     assert {row["id"]: row["source"] for row in routes if row["usable"]} == dict.fromkeys(
-        samples, NAME
+        samples.keys() - restricted, NAME
     )
     for dataset, expected in samples.items():
         preview = _json(

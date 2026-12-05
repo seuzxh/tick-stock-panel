@@ -217,6 +217,9 @@ def sync_daily_batch(symbols: list[str],
     failed_out: 可选出参。拉取失败的分块标的会追加进该 list, 供上层判定「部分失败」
                 而非静默当成功(某分块断网 → 这些标的本轮未更新, 保持旧数据)。
     """
+    from app.services.base_market_policy import reject_legacy_daily
+
+    reject_legacy_daily()
     tf = get_client()
     out: list[pl.DataFrame] = []
     chunks = chunked(symbols, batch_size)
@@ -288,7 +291,7 @@ def iter_custom_daily_frames(provider, symbols, *, asset_type="stock", **kwargs)
             yield frame
 
 
-class DailySourceUnavailableError(RuntimeError):
+class DailySourceUnavailableError(ProviderRequestError):
     """有效日K路由没有可用数据能力。"""
 
 
@@ -297,6 +300,9 @@ def iter_daily_frames(
     start_time: datetime, end_time: datetime, asset_type: str = "stock", on_chunk_done=None,
 ):
     """只取标准日K帧, 不写正式数据、不计算指标; 调用方决定校验和发布边界。"""
+    from app.services.base_market_policy import require_daily_source
+
+    require_daily_source()
     if asset_type not in {"stock", "etf", "index"}:
         raise ValueError("不支持的日K资产类型")
     from app.data_providers import custom
@@ -304,21 +310,14 @@ def iter_daily_frames(
     provider_name = preferences.get_daily_data_provider()
     logger.info("日K修补取数: provider=%s asset=%s symbols=%d start=%s end=%s",
                 provider_name, asset_type, len(symbols), start_time.isoformat(), end_time.isoformat())
-    if provider_name != "tickflow" and custom.provider_has_dataset(provider_name, "daily"):
-        found = False
-        for frame in iter_custom_daily_frames(
+    if provider_name != "tickflow":
+        if not custom.provider_has_dataset(provider_name, "daily"):
+            raise DailySourceUnavailableError("所选日K数据源不可用")
+        yield from iter_custom_daily_frames(
             custom.get_provider(provider_name), symbols, asset_type=asset_type,
             start_time=start_time, end_time=end_time, on_chunk_done=on_chunk_done,
-        ):
-            if not frame.is_empty():
-                found = True
-                yield frame
-        # 非股票源沿用指数/ETF 原有的「明确不支持时回退」契约。
-        if found or asset_type == "stock":
-            return
-        logger.warning("日K源 %s 未返回 %s 数据, 修补回退 TickFlow", provider_name, asset_type)
-    elif provider_name != "tickflow":
-        logger.warning("数据源 %s 未提供 daily 能力, 修补回退 TickFlow", provider_name)
+        )
+        return
     if not capset.has(Cap.KLINE_DAILY_BATCH):
         raise DailySourceUnavailableError("当前日K数据源不可用, 请检查数据源配置")
     limit = resolve_limit(capset, Cap.KLINE_DAILY_BATCH, default_batch=100)
@@ -354,6 +353,9 @@ def sync_and_persist_daily_batch(
     failed_out: 可选出参。分块拉取失败(超时/异常)的标的, 供上层把单票失败
                 上浮为 stage_errors 而非静默当成功 (#514)。
     """
+    from app.services.base_market_policy import require_daily_source
+
+    require_daily_source()
     seen: set[str] = set()
     failed_syms: list[str] = []
     skipped_bare: list[str] = []
@@ -391,6 +393,30 @@ def sync_and_persist_daily_batch(
             end_time = end_date or datetime.now()
             days = count or 365
             start_time = start_date or (end_time - timedelta(days=days))
+            if provider_name == "gxquotes":
+                def isolated_chunks():
+                    for current, symbol in enumerate(symbols, 1):
+                        try:
+                            frames = list(iter_custom_daily_frames(
+                                provider, [symbol], start_time=start_time, end_time=end_time,
+                            ))
+                        except ProviderRequestError:
+                            failed_syms.append(symbol)
+                        else:
+                            for frame in frames:
+                                if frame.is_empty():
+                                    continue
+                                frame = frame.filter(pl.col("symbol") == symbol)
+                                if not frame.is_empty():
+                                    seen.add(symbol)
+                                    yield frame
+                        if on_chunk_done:
+                            on_chunk_done(current, len(symbols))
+
+                written = _finalize(_persist_daily_chunks(isolated_chunks(), repo))
+                if failed_syms and failed_out is None:
+                    raise ProviderRequestError(f"GXQuotes 日K同步部分失败：{len(failed_syms)} 只标的")
+                return written
             iter_daily = getattr(provider, "iter_daily", None)
             if callable(iter_daily):
 
@@ -423,7 +449,7 @@ def sync_and_persist_daily_batch(
             d = repo.store.data_dir
             repo.refresh_view("kline_daily", parquet_glob(d / "kline_daily"))
             return _finalize(df.height)
-        # 自定义源未配置 daily → 回退 TickFlow
+        raise DailySourceUnavailableError("所选日K数据源不可用")
 
     if not capset.has(Cap.KLINE_DAILY_BATCH):
         _log_cap_unavailable("daily", "日K同步")
@@ -524,6 +550,9 @@ def sync_daily_by_quotes(repo: KlineRepository) -> int:
     一个请求覆盖 ~5500 只股票,比 batch K-line 快几个数量级。
     返回写入的行数。
     """
+    from app.services.base_market_policy import reject_legacy_daily
+
+    reject_legacy_daily()
     from datetime import date as _date
 
     from app.tickflow.client import get_client
@@ -695,6 +724,9 @@ def sync_adj_factor(symbols: list[str], repo: KlineRepository,
     受影响 = 因子新增或值变化 (ex_factor diff) 的标的; 仅事件明细列
     (dividend 等) 回填不改变复权价, 不计入受影响列表。
     """
+    from app.services.base_market_policy import require_factor_source
+
+    require_factor_source()
     if not symbols:
         return 0, []
 
@@ -711,22 +743,14 @@ def sync_adj_factor(symbols: list[str], repo: KlineRepository,
                 on_chunk_done=on_chunk_done,
             )
             if new_data.is_empty():
-                # 扶摇等自定义源对 ETF 直接空返回, 与「该 ETF 无除权」无法区分;
-                # 有 TickFlow 除权能力时回退, 否则 ETF 日K永远不复权。
-                if asset_type == "etf":
-                    logger.info(
-                        "custom adj_factor provider %s returned no ETF rows, falling back to TickFlow",
-                        provider_name,
-                    )
-                else:
-                    return 0, []
+                return 0, []
             else:
                 factor_dir = "adj_factor_etf" if asset_type == "etf" else "adj_factor"
                 added, affected = _merge_adj_factor_store(
                     repo.store.data_dir / factor_dir / "all.parquet", new_data
                 )
                 return added, affected
-        # 自定义源未配置 adj_factor → 回退 TickFlow
+        raise ProviderRequestError("所选除权因子数据源不可用")
 
     if not capset.has(Cap.ADJ_FACTOR):
         _log_cap_unavailable("adj_factor", "除权因子同步")
@@ -1438,6 +1462,9 @@ def fetch_adj_factor_single(
     返回结构: symbol, trade_date, ex_factor (空 DataFrame 表示无除权事件或拉取失败)。
     与 _apply_adj_factor / compute_enriched 的 factors 参数格式一致。
     """
+    from app.services.base_market_policy import require_factor_source
+
+    require_factor_source()
     provider_name = preferences.get_adj_factor_provider()
     if provider_name != "tickflow":
         from app.data_providers import custom
@@ -1446,8 +1473,8 @@ def fetch_adj_factor_single(
             frame = custom.get_provider(provider_name).get_adj_factors(
                 [symbol], start_time=None, end_time=None, asset_type=asset_type,
             )
-            if not frame.is_empty() or asset_type != "etf":
-                return frame
+            return frame
+        raise ProviderRequestError("所选除权因子数据源不可用")
     if capset is not None and not capset.has(Cap.ADJ_FACTOR):
         return pl.DataFrame()
     tf = get_client()

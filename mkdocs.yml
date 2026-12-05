@@ -83,6 +83,7 @@ nav:
       - Tivelo Data 独立引擎: code-guide/tivelo-data.md
       - GXQuotes 使用与目录: gxquotes/usage-and-layout.md
   - 开发与扩展:
+      - 前端视觉规范: visual-guidelines.md
       - AI 与二次开发:
           - AI 接入指南: ai-integration.md
           - 二次开发与任务模板: secondary-development.md

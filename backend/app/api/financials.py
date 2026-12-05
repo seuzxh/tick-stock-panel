@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from app.data_providers.financial import financial_unavailable_reason
 from app.services.financial_sync import FINANCIAL_TABLES, get_financial_df
 from app.services.financial_analyzer import analyze_financials_stream
 from app.services import ai_reports
@@ -21,6 +22,8 @@ router = APIRouter(prefix="/api/financials", tags=["financials"])
 
 def _financial_allowed(capset) -> bool:
     """是否有财务数据访问权限 (TickFlow FINANCIAL 套餐 或 custom 财务源)。"""
+    if financial_unavailable_reason():
+        return False
     if capset.has(Cap.FINANCIAL):
         return True
     from app.services.financial_sync import _financial_is_custom
@@ -29,6 +32,8 @@ def _financial_allowed(capset) -> bool:
 
 def _require_financial(capset) -> None:
     """_require_financial(capset) 的 custom 感知版本。"""
+    if reason := financial_unavailable_reason():
+        raise HTTPException(503, reason)
     if not _financial_allowed(capset):
         from app.tickflow.capabilities import CapabilityDenied
         raise CapabilityDenied(Cap.FINANCIAL)
@@ -39,7 +44,11 @@ def financial_status(request: Request):
     """返回各财务表的同步状态。无需 FINANCIAL 权限（前端根据 available 决定是否展示）。"""
     capset = request.app.state.capabilities
     if not _financial_allowed(capset):
-        return {"available": False, "tables": {}}
+        return {
+            "available": False, "tables": {},
+            "reason": financial_unavailable_reason(),
+            "historical_turnover_reason": "历史股本不可用：新计算的历史换手率为空，不使用当前股本回填",
+        }
 
     data_dir = request.app.state.repo.store.data_dir
     tables = {}

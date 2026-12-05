@@ -104,12 +104,17 @@ def _verify(client, release, day):
     samples = _sample(release, day)
     capabilities = _json(client.get("/api/settings/capability-matrix"))["capabilities"]
     assert {c["id"] for c in capabilities} == samples.keys()
-    assert all(c["usable"] and c["effective"] == NAME for c in capabilities)
+    assert all(c["usable"] == (c["id"] != "financial") and c["effective"] == NAME for c in capabilities)
     routes = resolve_capability_sources()
     assert {row["id"]: row["source"] for row in routes if row["usable"]} == dict.fromkeys(
-        samples, NAME
+        (key for key in samples if key != "financial"), NAME
     )
     for dataset, expected in samples.items():
+        if dataset == "financial":
+            assert client.post("/api/settings/data-sources/test", json={
+                "provider": NAME, "dataset": dataset, "symbols": [SYMBOL],
+            }).status_code == 503
+            continue
         preview = _json(
             client.post(
                 "/api/settings/data-sources/test",
@@ -134,7 +139,6 @@ def _verify(client, release, day):
     assert provider.get_intraday_batch([SYMBOL])["close"].item() == samples["full_minute"]["close"]
     assert provider.get_realtime()[0]["last_price"] == samples["realtime"]["last_price"]
     assert provider.get_depth_batch([SYMBOL])[SYMBOL]["bids"] == samples["depth5"]["bids"]
-    assert provider.get_financials("metrics", [SYMBOL])["eps"].item() == samples["financial"]["eps"]
 
 
 def _session(stage, endpoint, day):
@@ -219,4 +223,4 @@ def test_all_declared_routes_survive_cold_upgrades_and_rollback(tmp_path, monkey
             worker.join()
     # Four checks against release 1, two against release 2, for every dataset.
     # Each check makes one settings probe and one request through the provider method.
-    assert calls == {(v, ds): n for v, n in (("1", 8), ("2", 4)) for ds in _sample(1, day)}
+    assert calls == {(v, ds): n for v, n in (("1", 8), ("2", 4)) for ds in _sample(1, day) if ds != "financial"}

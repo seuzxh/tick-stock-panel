@@ -14,6 +14,7 @@ from typing import Any
 
 import polars as pl
 
+from app.data_providers.financial import financial_unavailable_reason, require_financial_source
 from app.services.fs_utils import atomic_write_parquet
 from app.tickflow.capabilities import Cap, CapabilitySet
 
@@ -45,6 +46,8 @@ def _get_symbols(data_dir: Path) -> list[str]:
 
 def _financial_is_custom() -> bool:
     """当前财务数据源是否走 custom (用于绕过 TickFlow Expert 套餐门槛)。"""
+    if financial_unavailable_reason():
+        return False
     from app.services import preferences
     provider = preferences.get_financial_provider()
     if provider == "tickflow":
@@ -67,7 +70,11 @@ def _fetch_table(
     latest_only: bool = True,
 ) -> pl.DataFrame:
     """通过当前财务数据源拉取一张标准化财务表。"""
-    is_custom = _financial_is_custom()
+    from app.services import preferences
+
+    provider_name = preferences.get_financial_provider()
+    require_financial_source(provider_name)
+    is_custom = provider_name != "tickflow"
     if not is_custom and not capset.has(Cap.FINANCIAL):
         logger.info("sync_%s skipped: %s 不可用", table, _financial_capability_label())
         return pl.DataFrame()
@@ -77,14 +84,12 @@ def _fetch_table(
 
     # 自定义数据源分流
     if is_custom:
-        from app.services import preferences
         from app.data_providers import custom as custom_sources
         try:
-            provider = custom_sources.get_provider(preferences.get_financial_provider())
+            provider = custom_sources.get_provider(provider_name)
             df = provider.get_financials(table, symbols, latest_only=latest_only)
-        except Exception as e:  # noqa: BLE001
-            logger.warning("sync_%s custom provider failed: %s", table, e)
-            return pl.DataFrame()
+        except Exception:  # noqa: BLE001 — 将插件异常转为脱敏的同步失败。
+            raise RuntimeError("财务同步失败：所选数据源请求异常") from None
         if df.is_empty() or "symbol" not in df.columns:
             return pl.DataFrame()
         return df
@@ -134,6 +139,7 @@ def _fetch_table(
 
 
 def _write_table(table: str, df: pl.DataFrame, data_dir: Path) -> int:
+    require_financial_source()
     if df.is_empty() or "symbol" not in df.columns:
         return 0
 
@@ -208,6 +214,7 @@ def _sync_history_table_for_symbols(
     与 shares 同一模式。若改为 latest_only 全量覆盖, 历史各期会在每次同步时
     被冲掉, 财务因子将永远只有单期快照, 任何回测都是未来函数。
     """
+    require_financial_source()
     existing = get_financial_df(data_dir, table)
     if existing.is_empty() or not {"symbol", "period_end"} <= set(existing.columns):
         return _sync_table(table, symbols, data_dir, capset, latest_only=False)
@@ -221,6 +228,8 @@ def _sync_history_table_for_symbols(
     )
     current_symbols = [symbol for symbol in symbols if symbol in existing_symbols]
     latest = _fetch_table(table, current_symbols, capset, latest_only=True)
+    if missing_history.is_empty() and latest.is_empty():
+        return 0
     merged = _merge_report_history(existing, missing_history, latest)
     return _write_table(table, merged, data_dir)
 
@@ -257,6 +266,7 @@ def sync_shares(data_dir: Path, capset: CapabilitySet) -> int:
 
 def sync_all(data_dir: Path, capset: CapabilitySet) -> dict[str, int]:
     """同步所有财务表。返回 {table: rows}。"""
+    require_financial_source()
     if not capset.has(Cap.FINANCIAL) and not _financial_is_custom():
         logger.info("sync_all financials skipped: %s 不可用", _financial_capability_label())
         return {}
@@ -298,6 +308,8 @@ def _refresh_financials_views(data_dir: Path) -> None:
 
 def get_financial_df(data_dir: Path, table: str) -> pl.DataFrame:
     """读取本地财务 Parquet。"""
+    if financial_unavailable_reason():
+        return pl.DataFrame()
     path = data_dir / "financials" / table / "part.parquet"
     if not path.exists():
         return pl.DataFrame()
@@ -338,6 +350,9 @@ class FinancialScheduler:
         # 即便 app.state.capabilities 已更新, 调度器仍报 "no FINANCIAL capability"。
         self._data_dir = data_dir
         self._capset = capset
+        if reason := financial_unavailable_reason():
+            logger.warning("FinancialScheduler unavailable: %s", reason)
+            return
         if not capset.has(Cap.FINANCIAL) and not _financial_is_custom():
             logger.info("FinancialScheduler skipped: %s 不可用", _financial_capability_label())
             return
@@ -421,7 +436,8 @@ class FinancialScheduler:
                 # 每周: 只同步 metrics
                 try:
                     rows = sync_metrics(self._data_dir, self._capset)
-                    self._record_sync("metrics")
+                    if rows > 0:
+                        self._record_sync("metrics")
                     logger.info("FinancialScheduler: metrics synced, %d rows", rows)
                 except Exception as e:
                     logger.warning("FinancialScheduler: metrics sync failed: %s", e)
@@ -452,7 +468,8 @@ class FinancialScheduler:
             if not fn:
                 return {}
             rows = fn(self._data_dir, self._capset)
-            self._record_sync(table)
+            if rows > 0:
+                self._record_sync(table)
             return {table: rows}
         # 全部同步
         symbols = _get_symbols(self._data_dir)
@@ -461,7 +478,8 @@ class FinancialScheduler:
             result[t] = _sync_history_table_for_symbols(
                 t, symbols, self._data_dir, self._capset
             )
-            self._record_sync(t)
+            if result[t] > 0:
+                self._record_sync(t)
         _refresh_financials_views(self._data_dir)
         return result
 
@@ -475,6 +493,7 @@ class FinancialScheduler:
         用 _is_syncing 标志防并发:若已有同步在进行,本次直接跳过,
         避免重复请求拖慢服务端 / 触发上游限流。
         """
+        require_financial_source()
         if not self._capset or (not self._capset.has(Cap.FINANCIAL) and not _financial_is_custom()):
             return {}
         with self._lock:
@@ -500,6 +519,8 @@ class FinancialScheduler:
         /status 已能看到 syncing=True,无竞态窗口;同时防止快速重复点击
         启动多个后台线程。后台线程复用 _run_body 执行真正的同步逻辑。
         """
+        if reason := financial_unavailable_reason():
+            return {"started": False, "reason": reason}
         if not self._capset or (not self._capset.has(Cap.FINANCIAL) and not _financial_is_custom()):
             return {"started": False, "reason": "no FINANCIAL capability"}
         with self._lock:

@@ -22,6 +22,7 @@ from pathlib import Path
 
 import polars as pl
 
+from app.data_providers.financial import financial_unavailable_reason
 from app.indicators.levels import compute_levels, summarize_levels
 from app.market_time import cn_today
 from app.services.financial_sync import get_financial_df
@@ -154,8 +155,8 @@ _SYSTEM_PROMPT = """你是一位拥有 15 年 A 股一线研究经验的技术�
 - 不下"逢低吸纳""规避"等结论
 
 **当用户消息中标注了"该标的暂无财务数据"时**,本节请输出:
-> 📌 财务面分析能力正在接入中。当前未同步该标的的财务报表,基本面维度暂无法评估。
-> 技术面分析不依赖财务数据,以下结论依然有效;待财务数据同步后可补充本维度。
+> 📌 财务数据不可用，原因见输入消息。基本面维度暂无法评估。
+> 不建议升级、切换旧源或重复同步来恢复财务数据。
 
 **当用户消息中标注了该标的为 ETF 时**,本节请输出:
 > 📌 该标的为场内 ETF,无上市公司财务报表,基本面/财务面不适用公司盈利质量框架。
@@ -277,8 +278,8 @@ def _build_user_prompt(
     else:
         parts.extend([
             "",
-            "(该标的暂无财务数据:当前为 Free 模式或尚未同步财务报表。"
-            "请按系统提示词第 4 节的说明,在基本面/财务面维度给出\"接入中\"的友好提示,不要编造数据。)",
+            f"(该标的暂无财务数据:{financial_unavailable_reason() or '没有可用报表'}。"
+            "请明确说明不可用，不要编造数据，也不要建议同步或升级。)",
         ])
 
     from app.services.ai_provider import build_focus_instruction

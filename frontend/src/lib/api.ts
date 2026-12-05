@@ -127,6 +127,8 @@ export interface CapabilitiesResponse {
 
 // ===== Financials =====
 export interface FinancialStatus {
+  reason?: string
+  historical_turnover_reason?: string
   available: boolean
   tables: Record<string, { rows: number; symbols: number }>
   last_sync: Record<string, string>

@@ -34,6 +34,7 @@ import {
 import { useToggleRealtimeQuotes, useUpdateQuoteInterval } from '@/lib/useSharedMutations'
 import { MissingCapChip, routeCap, routeCapUsable, routeProviderDisplay, type RouteCapId } from '@/lib/capability-labels'
 import { QK, DAILY_DATA_QUERY_PREFIXES } from '@/lib/queryKeys'
+import { useFinancialStatus } from '@/lib/useFinancials'
 import { PageHeader } from '@/components/PageHeader'
 import { useAdjFactorSyncGate } from '@/components/AdjFactorSyncGate'
 import { formatScheduleDatePart, formatScheduleTimePart, isToday } from '@/lib/format'
@@ -64,6 +65,7 @@ import { EditExtDialog } from '@/components/ext-data/EditExtDialog'
 import { ExtConfigImportDialog } from '@/components/ext-data/ExtConfigTransfer'
 
 export function Data() {
+  const { data: financialStatus } = useFinancialStatus()
   const qc = useQueryClient()
   const [activeJobId, setActiveJobId] = useState<string | null>(null)
   const startTime = useRef<number | null>(null)
@@ -566,17 +568,17 @@ export function Data() {
         return (
           <StatCard
             title="财务数据"
-            hint="财报 / 指标 / 历史股本"
-            stats={s?.financials ? { rows: s.financials.rows } : null}
+            hint={financialStatus?.reason ?? "财务数据不可用：报表及历史股本尚未核验"}
+            stats={financialStatus?.available && s?.financials ? { rows: s.financials.rows } : null}
             loading={isLoading}
-            tierKey="financials"
+            tierKey={financialStatus?.available ? "financials" : undefined}
             capLimits={mergedCaps}
-            customProvider={routeProviderDisplay(matrix.data, 'financial')}
-            subLabel={`历史股本 · ${historicalShareRows.toLocaleString()} 条`}
+            customProvider={financialStatus?.available ? routeProviderDisplay(matrix.data, 'financial') : undefined}
+            subLabel={financialStatus?.available ? `历史股本 · ${historicalShareRows.toLocaleString()} 条` : (financialStatus?.historical_turnover_reason ?? "历史股本不可用，历史换手率不回填")}
             // 财务不在盘后管道内, 顶部「立即同步」不含它 —— 给出独立的拉取入口
-            onPull={() => setOpenSettings(v => v === 'financial-sync' ? null : 'financial-sync')}
+            onPull={financialStatus?.available ? () => setOpenSettings(v => v === 'financial-sync' ? null : 'financial-sync') : undefined}
             pullTitle="手动拉取财务数据"
-            onSettings={hasData ? () => setOpenSettings(v => v === 'financials' ? null : 'financials') : undefined}
+            onSettings={financialStatus?.available && hasData ? () => setOpenSettings(v => v === 'financials' ? null : 'financials') : undefined}
             settingsOpen={openSettings === 'financials' || openSettings === 'financial-sync'}
           />
         )

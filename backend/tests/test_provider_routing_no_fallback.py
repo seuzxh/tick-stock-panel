@@ -52,7 +52,7 @@ def test_unset_and_explicit_tickflow_keep_legacy_default(client):
 
 @pytest.mark.parametrize('field', FIELDS)
 @pytest.mark.parametrize('path,operation', [('data-sources', 'delete_config'), ('plugins', 'uninstall_plugin')])
-def test_referenced_source_rejected_before_mutation(client, monkeypatch, field, path, operation):
+def test_source_removal_obeys_active_routes(client, monkeypatch, field, path, operation):
     preferences.save({field: 'MISSING_SOURCE'})
     action = Mock(return_value=(True, 'ok'))
     reload = Mock()
@@ -60,10 +60,16 @@ def test_referenced_source_rejected_before_mutation(client, monkeypatch, field, 
     monkeypatch.setattr(custom, 'load_all', reload)
     suffix = '/install' if path == 'plugins' else ''
     response = client.delete(f'/api/settings/{path}/missing_source{suffix}')
-    assert response.status_code == 409
-    assert '先切换' in response.json()['detail']
-    action.assert_not_called()
-    reload.assert_not_called()
+    if field == 'financial_data_provider':
+        # 停用的财务路由不阻止清理旧源，也不重置其他偏好。
+        assert response.status_code == 200
+        action.assert_called_once_with('missing_source')
+        reload.assert_called_once()
+    else:
+        assert response.status_code == 409
+        assert '先切换' in response.json()['detail']
+        action.assert_not_called()
+        reload.assert_not_called()
     assert preferences.load() == {field: 'MISSING_SOURCE'}
 
 

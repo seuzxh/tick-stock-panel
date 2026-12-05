@@ -17,6 +17,7 @@ from typing import Any, Literal
 import numpy as np
 import polars as pl
 
+from app.data_providers.financial import financial_unavailable_reason
 from app.backtest import stats_v2
 from app.backtest.engine import BacktestEngine, history_load_start
 from app.backtest.fundamentals import (
@@ -212,7 +213,7 @@ class FactorBacktestService:
         if config.factor_name in FUNDAMENTAL_FACTOR_NAMES and self._fundamentals_missing():
             return self._error_result(
                 config, run_id, t0,
-                "本地没有财务数据: 请先在数据页同步财务数据后再使用财务因子",
+                financial_unavailable_reason() or "本地没有可用财务数据",
             )
 
         trading_dates = self._global_trading_dates(config)
@@ -319,7 +320,7 @@ class FactorBacktestService:
                     label=str(meta.get("label", factor_name)),
                     group=str(meta.get("group", "")),
                     elapsed_ms=round((time.perf_counter() - item_t0) * 1000, 1),
-                    error="本地没有财务数据: 请先在数据页同步财务数据后再使用财务因子",
+                    error=financial_unavailable_reason() or "本地没有可用财务数据",
                 ))
                 continue
             try:

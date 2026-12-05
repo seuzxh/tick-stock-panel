@@ -284,9 +284,14 @@ def install(data: bytes, digest: str, revision: str | None = None) -> dict:
 
 def referenced_by(name: str) -> list[str]:
     from app.data_providers.capabilities import CAPABILITY_REGISTRY
+    from app.data_providers.financial import financial_unavailable_reason
     from app.services import preferences
     prefs = preferences.load()
-    return [cap["label"] for cap in CAPABILITY_REGISTRY if cap["field"] and str(prefs.get(cap["field"], "")).lower() == name]
+    return [
+        cap["label"] for cap in CAPABILITY_REGISTRY
+        if cap["field"] and str(prefs.get(cap["field"], "")).lower() == name
+        and not (cap["id"] == "financial" and financial_unavailable_reason())
+    ]
 
 
 def manage(name: str, action: str, *, reset_routes: bool = False) -> dict:

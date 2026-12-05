@@ -59,6 +59,9 @@ def test_matrix_without_third_party_sources(monkeypatch):
     assert len(matrix["capabilities"]) == 7
     for cap in matrix["capabilities"]:
         names = [c["name"] for c in cap["candidates"]]
+        if cap["id"] == "financial":
+            assert names == [] and not cap["usable"]
+            continue
         assert names == ["tickflow"]
         assert cap["candidates"][0]["kind"] == "builtin"
         assert cap["tf_available"] is True
@@ -85,8 +88,8 @@ def test_candidates_only_available_unready_goes_pending(monkeypatch):
     assert [c["name"] for c in caps["daily"]["pending"]] == ["sdk"]
     assert caps["daily"]["pending"][0]["available"] is False
     assert caps["daily"]["pending"][0]["note"] == "依赖未安装"
-    assert [c["name"] for c in caps["financial"]["candidates"]] == ["tickflow", "myhttp"]
-    assert caps["financial"]["candidates"][1]["kind"] == "custom"
+    assert caps["financial"]["candidates"] == []
+    assert not caps["financial"]["usable"]
     assert [c["name"] for c in caps["adj_factor"]["candidates"]] == ["tickflow"]
 
 

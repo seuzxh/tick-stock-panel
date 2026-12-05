@@ -352,8 +352,9 @@ def test_check_data_coverage_fresh_data_has_few_issues(tmp_path: Path) -> None:
 
     result = assistant_tools._check_data_coverage({}, ctx)
 
-    assert result["issues"] == []
-    assert result["financials"]["metrics"]["latest_period"] == "2026-06-30"
+    assert len(result["issues"]) == 1
+    assert "财务数据不可用" in result["issues"][0]
+    assert result["financials"]["metrics"] == {"present": False}
 
 
 def test_biz_days_behind_counts_workdays_after_latest_up_to_today() -> None:

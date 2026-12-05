@@ -180,7 +180,9 @@ def test_enrich_names_interrupted_keeps_existing_table(tmp_path: Path, crash) ->
 # ---------- 财务表 ----------
 
 
-def test_financial_table_interrupted_keeps_existing_file(tmp_path: Path, crash) -> None:
+def test_financial_table_interrupted_keeps_existing_file(tmp_path: Path, crash, monkeypatch) -> None:
+    # 隔离来源门控，继续覆盖写入中断与恢复。
+    monkeypatch.setattr(financial_sync, "require_financial_source", lambda: None)
     target = tmp_path / "financials" / "income" / "part.parquet"
     old = pl.DataFrame({"symbol": ["600000.SH"], "revenue": [1.0]})
     _seed(old, target)

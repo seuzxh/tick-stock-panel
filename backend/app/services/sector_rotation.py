@@ -36,7 +36,7 @@ from typing import Any
 import polars as pl
 
 from app.market_time import trading_minutes_elapsed_from_dt
-from app.services.ext_data import ExtConfigStore
+from app.services.ext_data import ExtConfigStore, is_retired_concept
 from app.services.rps_rotation import _load_concept_map_df
 
 logger = logging.getLogger(__name__)
@@ -198,7 +198,7 @@ def _load_sector_flow(data_dir: Path, flow_field: str) -> pl.DataFrame | None:
     if not flow_field or "." not in flow_field:
         return None
     config_id, _, column = flow_field.partition(".")
-    if not config_id or not column:
+    if not config_id or not column or is_retired_concept(config_id, data_dir):
         return None
     try:
         config = ExtConfigStore(data_dir).get(config_id)

@@ -4,6 +4,12 @@
 
 这些入口以 `tsp-0.4.3` 候选工作区为准。安装器与公开镜像以 [Releases](https://github.com/shy3130/tick-stock-panel/releases) 中对应制品为准，本文提供当前源码的使用与扩展说明。
 
+## Tivelo 引擎
+
+- [专题总览与目录](tivelo/README.md) · [组件关系与执行链路](tivelo/architecture.md)
+- 五个组件：[公共契约](tivelo/contracts.md) · [数据引擎](tivelo/data.md) · [中国市场规则](tivelo/market-cn.md) · [回测引擎](tivelo/backtest.md) · [扩展管理](tivelo/extensions.md)
+- [EXE 打包、部署方式、DuckDB 与缓存位置](tivelo/deployment.md)
+
 ## 源码目录与模块说明
 
 - [当前目录结构与阅读导航](code-guide/README.md)

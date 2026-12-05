@@ -1,5 +1,5 @@
 site_name: Tick Stock Panel 文档
-site_description: 使用指南、行情架构、缓存设计与 gxquotes 接入调研
+site_description: 使用指南、Tivelo 引擎、行情架构、缓存设计与 gxquotes 接入调研
 site_url: https://seuzxh.github.io/tick-stock-panel/
 repo_url: https://github.com/seuzxh/tick-stock-panel
 edit_uri: edit/docs/market-data-architecture/docs/
@@ -11,6 +11,16 @@ hooks:
   - scripts/docs/site_hooks.py
 nav:
   - 文档首页: README.md
+  - Tivelo 引擎:
+      - tivelo/README.md
+      - 组件关系与执行链路: tivelo/architecture.md
+      - 组件用途:
+          - Contracts 公共契约: tivelo/contracts.md
+          - Data 数据引擎: tivelo/data.md
+          - Market CN 中国市场规则: tivelo/market-cn.md
+          - Backtest 回测引擎: tivelo/backtest.md
+          - Extensions 扩展管理: tivelo/extensions.md
+      - 打包、部署与存储: tivelo/deployment.md
   - 行情调研:
       - market-data-research/README.md
       - 概览与清单:

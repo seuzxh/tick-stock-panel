@@ -182,7 +182,11 @@ def test_migration_verifies_configured_gateway_before_writes(tmp_path, client, m
 
 
 @pytest.mark.parametrize("asset", ["stock", "etf"])
-def test_disabled_factors_rebuild_legacy_daily_prices(tmp_path, client, asset):
+@pytest.mark.parametrize("upgrade", [True, False])
+def test_factor_changes_rebuild_daily_prices(tmp_path, client, asset, upgrade):
+    if not upgrade:
+        preferences.save({"provider_routes_version": 3, "adj_factor_provider": "previous"})
+        minute_adjust.mark_minute_basis_raw(tmp_path)
     raw, table = (("kline_daily", "kline_daily_enriched") if asset == "stock"
                   else ("kline_etf_daily", "kline_etf_enriched"))
     symbol = "600519.SH" if asset == "stock" else "510300.SH"
@@ -194,7 +198,9 @@ def test_disabled_factors_rebuild_legacy_daily_prices(tmp_path, client, asset):
         (tmp_path / name / part).parent.mkdir(parents=True)
     frame.write_parquet(tmp_path / raw / part)
     frame.with_columns(pl.lit(10.).alias("close"), pl.lit(20.).alias("raw_close")).write_parquet(tmp_path / table / part)
-    response = client.post(URL, json=_body())
+    response = (client.post(URL, json=_body()) if upgrade else client.put(
+        "/api/settings/preferences/data-providers", json={"adj_factor_provider": "baostock"},
+    ))
     assert response.status_code == 200, response.text
     assert pl.read_parquet(tmp_path / table / part)["close"].item() == 20.
     old = next((tmp_path / "provider_migrations").glob("gxquotes-v3-*/previous")) / table / part

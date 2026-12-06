@@ -2,7 +2,7 @@
 
 评估新行情源时，先[按业务查接口](#market-data-groups)，再按第 2、3 节核对方法和字段。需要补齐 GXQuotes 的历史财务、股本或资讯时，可直接查看[免费开源来源的实测结果](#free-sources)。
 
-> 工作台 0.4.4 开发版已内置 GXQuotes。新库默认使用其声明的七项能力，复权因子和财务留空。旧库升级见[迁移说明](gxquotes/usage-and-layout.md)。
+> 工作台默认由 GXQuotes 提供七项行情能力，AKShare 提供财务五表，BaoStock 提供沪深 A 股复权因子。源码安装需启用 `open-data`。旧库按[升级指南](gxquotes/usage-and-layout.md)确认路由，原有第三方配置保留。
 
 初次清单基于 `36817b5` 的代码和仓库文档。2026-12-06 按开发版更新分类，并补充基本面与免费开源来源的只读样本。其他行情实测范围见 [GXQuotes 验证记录](gxquotes/validation.md)。
 
@@ -22,7 +22,7 @@
 | 基本面 | M09 `financial`，历史指标、三大报表、历史股本 | 缺完整报告期、公告日和股本变动历史 | 公告后增量，定期核对更正 | 未接入，见[免费补源核对](#free-sources) |
 | 低频行情 | M02 `daily`，原始日 K | [10002](gxquotes/daily-kline.md)，`klinetype=500`、`cqtype=0` | 收盘后同步 | 已接入 |
 | 低频行情 | M03 `adj_factor`，单次除权事件 | 尚未验证独立事件序列，K 线复权选项无法直接代替 | 除权日更新，定期回补 | 未接入 |
-| 低频行情 | X04 交易日历 | 目前由 Fuyao 专用服务提供 | 按年度预取，休市调整时更新 | 未接入 |
+| 低频行情 | X04 交易日历 | 可选择 BaoStock 或 Fuyao | 按年度预取，休市调整时更新 | 未接入 |
 | 分钟行情 | M05 `minute`，历史 1/5/15/30/60 分钟 K | [10002](gxquotes/minute-kline.md)，`klinetype` 依次为 501、502、565、566、567 | 按需回补、盘后校验 | 已接入 |
 | 分钟行情 | M06 `full_minute`，当日全市场 1 分钟 K | [10000，属性 501](gxquotes/full-minute.md)，最新窗口与断档修复 | 每分钟增量，定期修复 | 已接入，自动刷新面向股票 |
 | 高频行情（L1） | M04 `realtime`，全市场快照与按码补拉 | [10000 标量属性](gxquotes/realtime-snapshot.md)，595 为行情时间 | 盘中轮询，按需补拉 | 已接入 |
@@ -34,7 +34,7 @@
 | 指数与 ETF | 普通指数成分、权重、调样历史 | 需另验指数编制方口径，板块成员无法替代 | 按生效日期留存版本 | 未接入 |
 | 板块与专题 | X01–X03 板块目录、成分、个股归属 | [10007 / 906](gxquotes/board-catalog.md)、[10005](gxquotes/board-members.md)、[10000 / 900、901、923](gxquotes/stock-board-relations.md) | 每日或变更时全量核对 | 已有可选方法，未自动发布 |
 | 板块与专题 | X05–X06 龙虎榜、竞价基准、资金流、排行 | 复盘服务和扩展表分开核验，见 §5 | 按竞价时段、收盘或专题要求 | 龙虎榜、竞价基准当前不可用 |
-| 公告与资讯 | 公司公告、个股新闻、市场快讯、研报索引 | 见[免费补源核对](#free-sources) | 公告按披露时间增量，快讯滚动采集，研报每日 | 未接入，单独保存来源、时间和原文链接 |
+| 公告与资讯 | 公司公告、个股新闻、市场快讯、研报索引 | 见[免费补源核对](#free-sources) | 公告按披露时间增量，快讯滚动采集，研报每日 | 由可选扩展采集器保存来源、时间和链接 |
 
 M01–M09 是 [工作台注册表](../backend/app/data_providers/capabilities.py) 中的 **9 个通用能力**，X01–X06 是 §5 的扩展需求。按资产或用途重复列出的入口只计一次。独立研究引擎另按 §6 验收版本、可知时间和覆盖范围。
 
@@ -73,7 +73,7 @@ M01–M09 是 [工作台注册表](../backend/app/data_providers/capabilities.py
 
 ### 1.4 免费开源补源核对
 
-**优先评估 AKShare 补齐财务五表和资讯，BaoStock 用于交叉核对季度指标、股本与上市日。** 2026-12-06 在隔离环境使用 [AKShare 1.20.74](https://github.com/akfamily/akshare) 和 [BaoStock 0.9.4](https://pypi.org/project/baostock/) 做只读抽样。下列请求均未提供个人密钥、购买套餐或消耗付费积分。AKShare 直接调用，BaoStock 使用默认匿名 `login()`，结束时 `logout()`。两者目前都未接入工作台。
+**AKShare 提供财务五表和资讯，BaoStock 提供交易日历、成分股、沪深股票除权事件与季度股本核对。** 2026-12-06 在隔离环境使用 [AKShare 1.20.74](https://github.com/akfamily/akshare) 和 [BaoStock 0.9.4](https://pypi.org/project/baostock/) 做只读抽样。下列请求均未提供个人密钥、购买套餐或消耗付费积分。AKShare 直接调用，BaoStock 使用默认匿名 `login()`，结束时 `logout()`。两者目前都未接入工作台。
 
 #### 基本面与基础资料
 
@@ -113,7 +113,13 @@ M01–M09 是 [工作台注册表](../backend/app/data_providers/capabilities.py
 
 公告以披露平台为准，新闻和研报分开存储。可先按来源、原文链接和发布时间去重，缺链接时用标题与时间辅助识别，再关联证券。资讯使用独立扩展表，避免混入 `financial`。接口范围见 [AKShare 研报、预测与资讯文档](https://akshare.akfamily.xyz/data/stock/stock_research.html)。
 
-额外抽查了 BaoStock `query_trade_dates` 和 `query_adjust_factor`，均返回数据。后者的因子口径与项目 M03 单次事件比率尚未对齐，暂不作为可替换项。
+BaoStock 的 `adj_factor` 适用于沪深 A 股。匿名只读查询 `query_adjust_factor`，按证券和北京时间 `dividOperateDate` 升序，将本次 `backAdjustFactor` 除以上一次有效累计值形成单次 `ex_factor`，按闭区间输出。首条单位值用于建立基线。成功但无事件与请求失败分别返回有类型的空表和明确异常。未覆盖北交所、ETF 和指数，股票与 ETF 因子分开存储，切源后原有因子保留隔离。600519.SH、000001.SZ 在 2024–2025 年共 8 次事件，以前一交易日原收盘除以单次比值，对照原价日线当日前收，未舍入最大误差约 0.000185 元，按分四舍五入后全部一致。复验命令为 `RUN_BAOSTOCK_LIVE=1 uv run --directory backend --extra dev --extra open-data pytest tests/test_baostock_live.py -q`。
+
+价格复权比值不能推算模拟盘股数。该来源不自动登记送股、配股或现金红利。首次切换因子源时，先从原价重建股票和 ETF 历史，再按本地日线起点补回已覆盖的除权事件。
+
+巨潮股本交叉核对按同一证券和季度选择最新已知定期报告（变动原因编码 `015019`）。总股本及披露日期可分别比较。仅在已流通总数与流通 A 股范围一致时比较流通股数，口径不明时标记不可比，比较结果独立保存。
+
+公告与资讯通过内置扩展采集器 `market_news.events` 写入 `announcements`、`stock_news`、`market_briefs`、`research_reports` 四张默认关闭的时序表。个股表通过 `collector_params.symbols` 指定带市场后缀的证券，市场快讯使用市场范围。巨潮公告可按自然日回补，零点公告仅有日期精度。其他接口只留存当前可见索引。按北京时间发布日期分区，用来源和规范化链接去重，缺链接时改用来源、标题和时间。同一事件保留首次观察时间。
 
 **使用限制。** [AKShare 项目声明](https://github.com/akfamily/akshare#声明)将数据用途限定为学术研究。代码的开源许可与上游数据使用权分开核对。商业部署、全文存储或对外分发前需确认相应授权。样本只能证明当次可读取，尚未验证全市场覆盖、限流、长期稳定性和历史更正版本。
 
@@ -148,7 +154,7 @@ M01–M09 是 [工作台注册表](../backend/app/data_providers/capabilities.py
 | 证券目录 | `get_instruments(asset_type="stock")` → `list[dict]` 或宿主支持的 Polars 表 | 指数、ETF 完整目录需声明 `complete_instrument_types`；仅有内部股票池方法不等于已提供此能力 |
 | 日线/因子 | `get_daily/get_adj_factors(symbols, start_time, end_time, asset_type="stock", on_chunk_done=None)` → Polars 表 | 可选 `iter_daily` 返回有界帧迭代器；因子没有在本清单中定义新的流式接口 |
 | 历史分钟 | `get_minute/iter_minute(symbols, start_time, end_time, asset_type="stock", freq="1m", on_chunk_done=None)` → 表/帧迭代器 | 回调为 `(cur,total)`；取消异常透传；支持频率和最早覆盖日期由来源明确声明 |
-| 全市场快照 | `get_realtime()` → `list[dict]` | 自定义源实际走列表契约；TickFlow 包装类和旧 Protocol 的 DataFrame 返回注解不能直接套用 |
+| 全市场快照 | get_realtime() → list[dict] | 每条记录包含证券代码、价格、成交量和行情时间，禁止覆盖未返回的标的 |
 | 按码快照补拉 | `get_realtime_symbols(symbols, *, asset_type="stock")` → `list[dict] \| None` | 可选；供自选和详情中全市场快照未覆盖的股票/ETF |
 | 指数快照补拉 | `get_realtime_indices(symbols)` → `list[dict] \| None` | 可选；复用 `realtime` 来源，不是第十项独立路由；按调用方传入列表拉取，不写死四只指数 |
 | 当日分钟修复 | `get_intraday_batch(symbols, count=300, asset_type="stock")` → Polars 表 | 当前服务兼容回退到同源 `get_minute` 的当日窗口；新源优先实现批量接口 |
@@ -201,19 +207,19 @@ M01–M09 是 [工作台注册表](../backend/app/data_providers/capabilities.py
 
 “已声明”表示仓库中的实现或清单提供了入口，**不表示当前账号有权限、全资产覆盖或已在部署中启用**。“未声明”只描述本项目适配器，不评价供应商所有产品能力。
 
-| 能力 | TickFlow 内置链路 | Fuyao 插件 | TdxQuant 插件 | GXQuotes 内置插件 |
+| 能力 | 公开数据插件 | Fuyao 插件 | TdxQuant 插件 | GXQuotes 内置插件 |
 | --- | --- | --- | --- | --- |
-| `instruments` | 已接入 | 未声明 | 未声明 | 已声明，股票/ETF/普通指数 |
-| `daily` | 已接入 | 已声明，股票日线 | 已声明 | 已声明，原价 |
-| `adj_factor` | 已接入 | 已声明，除权事件推导 | 已声明，除权事件推导 | 未声明 |
-| `realtime` | 已接入 | 已声明，A 股及指数补拉 | 已声明，含按码与指数补拉 | 已声明，含按码与指数补拉 |
-| `minute` | 已接入 | 未声明 | 已声明 | 已声明，1/5/15/30/60 分钟 |
-| `full_minute` | 已接入，专用盘中链路 | 未声明 | 已声明 | 已声明 |
-| `depth5` | 已接入 | 未声明 | 已声明 | 已声明 |
-| `trade_detail` | 注册表明确不支持 | 未声明 | 未声明 | 已声明，当日 L1 聚合明细 |
-| `financial` | 已接入；`shares` 还需检查 SDK 方法 | 已声明；`shares` 返回空，`metrics` 仅最新一期 | 未声明 | 未声明 |
+| `instruments` | 未声明 | 未声明 | 未声明 | 已声明，股票/ETF/普通指数 |
+| `daily` | 未声明 | 已声明，股票日线 | 已声明 | 已声明，原价 |
+| `adj_factor` | BaoStock，沪深 A 股 | 已声明，除权事件推导 | 已声明，除权事件推导 | 未声明 |
+| `realtime` | 未声明 | 已声明，A 股及指数补拉 | 已声明，含按码与指数补拉 | 已声明，含按码与指数补拉 |
+| `minute` | 未声明 | 未声明 | 已声明 | 已声明，1/5/15/30/60 分钟 |
+| `full_minute` | 未声明 | 未声明 | 已声明 | 已声明 |
+| `depth5` | 未声明 | 未声明 | 已声明 | 已声明 |
+| `trade_detail` | 未声明 | 未声明 | 未声明 | 已声明，当日 L1 聚合明细 |
+| `financial` | AKShare，五表 | 已声明；`shares` 返回空，`metrics` 仅最新一期 | 未声明 | 未声明 |
 
-证据：[TickFlow Provider](../backend/app/data_providers/tickflow_provider.py)、[能力矩阵](../backend/app/data_providers/capabilities.py)、[Fuyao 清单](../backend/app/plugins/fuyao/plugin.yaml)及 [Provider](../backend/app/plugins/fuyao/provider.py)、[TdxQuant 清单](../backend/app/plugins/tdxquant/plugin.yaml)及 [Provider](../backend/app/plugins/tdxquant/provider.py)、[GXQuotes 清单](../backend/app/plugins/gxquotes/plugin.yaml)。TickFlow 的财务和全量分钟由专门服务承接，不应仅凭 Provider 类的方法列表判断支持范围。
+证据见[能力矩阵](../backend/app/data_providers/capabilities.py)、[AKShare](../backend/app/plugins/akshare/plugin.yaml)、[BaoStock](../backend/app/plugins/baostock/plugin.yaml)、[Fuyao](../backend/app/plugins/fuyao/plugin.yaml)、[TdxQuant](../backend/app/plugins/tdxquant/plugin.yaml) 和 [GXQuotes](../backend/app/plugins/gxquotes/plugin.yaml) 的插件清单。
 
 ### 4.1 已有上游接口到项目能力的映射
 
@@ -221,10 +227,8 @@ M01–M09 是 [工作台注册表](../backend/app/data_providers/capabilities.py
 
 | 来源 | 上游入口 | 对应需求 |
 | --- | --- | --- |
-| TickFlow | `exchanges.get_instruments` | 标的目录 |
-| TickFlow | `klines.batch`、`klines.ex_factors` | 日线、历史分钟、除权事件 |
-| TickFlow | `quotes.get_by_universes`、`quotes.get`、`depth.batch` | 全市场/按码快照、五档 |
-| TickFlow | `financials.metrics/income/balance_sheet/cash_flow/shares` | 财务及股本；需按 SDK 和权限检查 |
+| AKShare | 巨潮股本与公司资料、新浪三大报表、东方财富指标 | 具体方法与日期语义见 §1.4 |
+| BaoStock | query_adjust_factor、query_trade_dates、query_profit_data | 沪深股票除权事件、交易日历、季度股本核对 |
 | Fuyao | `/api/a-share/prices/snapshot`、`/api/a-share-index/prices/snapshot` | 股票快照、指数补拉 |
 | Fuyao | 历史日线请求及 `/api/dump/market-dumps/{dump_kind}/download-url` | 日线全量/近端文件、除权事件文件；由适配器选择同源取数路径 |
 | Fuyao | `/api/a-share/financials/{endpoint}`、`/api/a-share/financials/indicators`、估值快照 | 财务子表和部分指标补全 |

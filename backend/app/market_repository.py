@@ -1833,9 +1833,12 @@ class KlineRepository:
                 stamp(base / f"date={(start + timedelta(days=i)).isoformat()}" / "part.parquet")
                 for i in range((end - start).days + 1)
             )
+            from app.services import preferences
+
             factors = root / ("adj_factor_etf" if asset_type == "etf" else "adj_factor")
             return (
                 str(root.resolve()),
+                preferences.get_adj_factor_provider(),
                 minute_basis_is_raw(root),
                 parts,
                 tuple(stamp(path) for path in sorted(factors.glob("*.parquet"))),

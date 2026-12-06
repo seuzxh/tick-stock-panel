@@ -310,7 +310,11 @@ def _stage_raw_history(root: Path, job: Path) -> list[str]:
     return tables
 
 
-def migrate_routes(state, expected_revision: str) -> dict[str, str]:
+def factor_history_present(root: Path) -> bool:
+    return any(next((root / name).rglob("*.parquet"), None) for name in (*_FACTORS, *_HISTORY))
+
+
+def migrate_routes(state, expected_revision: str, *, route_updates: dict | None = None) -> dict[str, str]:
     """Publish a confirmed preview with the preferences file as the commit point."""
     with _publication(), ExitStack() as maintenance:
         quotes = getattr(state, "quote_service", None)
@@ -318,33 +322,34 @@ def migrate_routes(state, expected_revision: str) -> dict[str, str]:
             maintenance.enter_context(quotes.paused())
         before = preferences.load().get("provider_migration_id")
         try:
-            return _publish_routes(state, expected_revision)
+            return _publish_routes(state, expected_revision, route_updates)
         finally:
             if preferences.load().get("provider_migration_id") != before:
                 # Quote/minute reset methods take their own non-reentrant worker locks.
                 invalidate_market_caches(state)
 
 
-def _publish_routes(state, expected_revision: str) -> dict[str, str]:
+def _publish_routes(state, expected_revision: str, route_updates: dict | None) -> dict[str, str]:
     from app.data_providers.capabilities import DEFAULT_ROUTES, build_capability_matrix
 
     root = state.repo.store.data_dir
     with _pause_writers(state), preferences.mutation():
         _recover_interrupted(root)
         preview = migration_preview(root)
-        if not preview["pending"] or expected_revision != preview["revision"]:
+        upgrading = route_updates is None
+        if preview["pending"] != upgrading or expected_revision != preview["revision"]:
             raise MigrationBlockedError("行情源设置已变更，请刷新后重新确认")
         if preview["blockers"]:
             raise MigrationBlockedError(preview["blockers"][0])
-        target = preview["target"]
-        rows = build_capability_matrix(target)["capabilities"]
+        target = {**preview["target"], **(route_updates or {})}
+        rows = build_capability_matrix(target)["capabilities"] if upgrading else []
         if any(r["effective"] == "gxquotes" and not r["usable"] for r in rows):
             raise MigrationBlockedError("请先配置并验证内置 GXQuotes 网关，再迁移行情源")
 
         from app.plugins.gxquotes import gateway
 
         config = gateway.configured_gateway()
-        if "gxquotes" in target.values():
+        if upgrading and "gxquotes" in target.values():
             try:
                 gateway.probe(config[0], public_only=config[1] != "env")
             except Exception:  # noqa: BLE001 — never expose upstream addresses or credentials
@@ -362,12 +367,13 @@ def _publish_routes(state, expected_revision: str) -> dict[str, str]:
             _sync_directory(job.parent)
             _sync_directory(root)
             tables = []
-            if not minute_adjust.minute_basis_is_raw(root):
+            if upgrading and not minute_adjust.minute_basis_is_raw(root):
                 _stage_minutes(root, job)
                 tables.extend(_MINUTE_TABLES)
             # Never combine historical factors from different origins. Keep the old
             # partitions as private backups and publish raw prices until backfill.
-            old_factor = prefs.get("adj_factor_provider", legacy_market.RETIRED_ID if routing_version(prefs) == 1 else "")
+            old_factor = (prefs.get("adj_factor_provider", legacy_market.RETIRED_ID if routing_version(prefs) == 1 else "")
+                          if upgrading else preferences.get_adj_factor_provider())
             if (old_factor or "") != target["adj_factor_provider"]:
                 tables.extend(_stage_raw_history(root, job))
                 for name in _FACTORS:
@@ -388,7 +394,8 @@ def _publish_routes(state, expected_revision: str) -> dict[str, str]:
                     from app.enriched_generation import bump_enriched_generation
                     bump_enriched_generation(root, _HISTORY[table])
             # Implicit defaults remain implicit. Research jobs require an explicit selection.
-            updates = {k: v for k, v in target.items() if k in prefs or v != DEFAULT_ROUTES[k]}
+            updates = (route_updates if route_updates is not None else
+                       {k: v for k, v in target.items() if k in prefs or v != DEFAULT_ROUTES[k]})
             preferences.save({**updates, "provider_routes_version": 3,
                               "provider_migration_id": job.name, "last_fetch_ms": 0})
         except Exception:

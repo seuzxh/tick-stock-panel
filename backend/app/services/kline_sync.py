@@ -568,14 +568,23 @@ def sync_adj_factor(symbols: list[str], repo: KlineRepository,
         raise ProviderRequestError("不支持该资产类型的复权因子")
     provider = custom_sources.get_provider(provider_name)
     stamp = preferences.data_source_stamp()
+    factor_dir = "adj_factor_etf" if asset_type == "etf" else "adj_factor"
+    out = repo.store.data_dir / factor_dir / "all.parquet"
+    if (asset_type == "stock" and start_time is not None
+            and not adj_factor_store.matches_provider(out, provider_name)):
+        # The first sync after changing providers must cover the existing
+        # daily history even when the daily incremental window is very short.
+        earliest = getattr(repo, "earliest_daily_date", lambda: None)()
+        if isinstance(earliest, date):
+            start_day = start_time.date() if isinstance(start_time, datetime) else start_time
+            if earliest < start_day:
+                start_time = datetime.combine(earliest, datetime.min.time())
     new_data = provider.get_adj_factors(
         symbols, start_time=start_time, end_time=end_time,
         asset_type=asset_type, on_chunk_done=on_chunk_done,
     )
     from app.services.provider_routing import routing_lock
 
-    factor_dir = "adj_factor_etf" if asset_type == "etf" else "adj_factor"
-    out = repo.store.data_dir / factor_dir / "all.parquet"
     with routing_lock, preferences.mutation():
         if (provider_name != preferences.get_adj_factor_provider()
                 or stamp != preferences.data_source_stamp()
@@ -793,7 +802,9 @@ def sync_minute_batch(
     if not symbols:
         return pl.DataFrame()
     df = _try_custom_minute(
-        symbols, start_time=start_time, end_time=end_time,
+        symbols,
+        start_time=_as_beijing(start_time) if start_time is not None else None,
+        end_time=_as_beijing(end_time) if end_time is not None else None,
         asset_type=asset_type, freq="1m", on_chunk_done=on_chunk_done, on_segment=on_segment,
     )
     return df

@@ -20,20 +20,11 @@ def test_fetch_minute_single_window_is_beijing_wall_clock(monkeypatch):
     captured: dict[str, int] = {}
 
     def _fake_try_custom_minute(*args, **kwargs):
-        return (None, True)  # 未配自定义源 → 走 TickFlow 分支
-
-    class _FakeKlines:
-        @staticmethod
-        def batch(symbols, period, start_time, end_time, **kwargs):
-            captured["start_ms"] = start_time
-            captured["end_ms"] = end_time
-            return []
-
-    class _FakeClient:
-        klines = _FakeKlines
+        captured["start_ms"] = int(kwargs["start_time"].timestamp() * 1000)
+        captured["end_ms"] = int(kwargs["end_time"].timestamp() * 1000)
+        return pl.DataFrame()
 
     monkeypatch.setattr(kline_sync, "_try_custom_minute", _fake_try_custom_minute)
-    monkeypatch.setattr(kline_sync, "get_client", lambda: _FakeClient())
 
     kline_sync.fetch_minute_single(
         "600000.SH",
@@ -58,7 +49,8 @@ def _capture_minute_window(monkeypatch, tmp_path, local_dt: datetime, **kwargs) 
         captured.update(call_kwargs)
         return pl.DataFrame()
 
-    monkeypatch.setattr(kline_sync.preferences, "get_minute_data_provider", lambda: "tickflow")
+    monkeypatch.setattr(kline_sync.preferences, "get_minute_data_provider", lambda: "fixture")
+    monkeypatch.setattr(kline_sync, "_resolve_minute_provider", lambda name: (object(), None))
     monkeypatch.setattr(kline_sync.preferences, "get_minute_sync_segment_days", lambda: 20)
     monkeypatch.setattr(kline_sync, "_cleanup_null_datetime_minute", lambda repo: None)
     monkeypatch.setattr(kline_sync, "_migrate_symbol_to_date_partition", lambda repo: None)
@@ -93,7 +85,7 @@ def test_sync_and_persist_minute_incremental_window_is_beijing_wall_clock(monkey
     assert end.utcoffset() == timedelta(hours=8)
     assert start < end
     assert datetime.fromtimestamp(
-        kline_sync._datetime_to_ms(start) / 1000, tz=CN_TZ
+        start.timestamp(), tz=CN_TZ
     ) == local_latest.replace(tzinfo=CN_TZ)
 
 
@@ -111,47 +103,28 @@ def test_sync_and_persist_minute_extend_backward_window_is_beijing_wall_clock(mo
     assert (start.hour, start.minute) == (9, 25)
     assert end.date() - start.date() == timedelta(days=7)  # 5 交易日 x 7/5
     assert datetime.fromtimestamp(
-        kline_sync._datetime_to_ms(end) / 1000, tz=CN_TZ
+        end.timestamp(), tz=CN_TZ
     ) == local_earliest.replace(tzinfo=CN_TZ)
 
 
-def _capture_tickflow_minute_batch(monkeypatch) -> tuple[list[tuple[datetime, datetime]], list]:
-    """桩掉 TickFlow 客户端, 截获 sync_minute_batch 发出的窗口 (换算回北京时间)。
-
-    同时记录交给 _datetime_to_ms 的 datetime 是否带时区: naive 值经 .timestamp()
-    按服务器本地时区解释, 只有带北京时区才与主机时区无关。
-    """
-    monkeypatch.setattr("app.services.preferences.get_minute_data_provider", lambda: "tickflow")
+def _capture_minute_batch(monkeypatch) -> tuple[list[tuple[datetime, datetime]], list]:
     windows: list[tuple[datetime, datetime]] = []
     offsets: list = []
 
-    class _FakeKlines:
-        @staticmethod
-        def batch(symbols, period, start_time=None, end_time=None, **kwargs):
-            windows.append((
-                datetime.fromtimestamp(start_time / 1000, tz=CN_TZ),
-                datetime.fromtimestamp(end_time / 1000, tz=CN_TZ),
-            ))
-            return []
+    def collect(symbols, *, start_time, end_time, **kwargs):
+        windows.append((start_time, end_time))
+        offsets.extend([start_time.utcoffset(), end_time.utcoffset()])
+        return pl.DataFrame()
 
-    class _FakeClient:
-        klines = _FakeKlines
-
-    real_to_ms = kline_sync._datetime_to_ms
-
-    def _spy_to_ms(dt: datetime) -> int:
-        offsets.append(dt.utcoffset())
-        return real_to_ms(dt)
-
-    monkeypatch.setattr(kline_sync, "_try_custom_minute", lambda *a, **kw: (None, True))
-    monkeypatch.setattr(kline_sync, "get_client", lambda: _FakeClient())
-    monkeypatch.setattr("app.data_providers.tickflow_provider._datetime_to_ms", _spy_to_ms)
+    monkeypatch.setattr(kline_sync.preferences, "get_minute_data_provider", lambda: "fixture")
+    monkeypatch.setattr(kline_sync, "_resolve_minute_provider", lambda name: (object(), None))
+    monkeypatch.setattr(kline_sync, "_try_custom_minute", collect)
     return windows, offsets
 
 
 def test_sync_minute_batch_naive_window_is_beijing_wall_clock(monkeypatch):
     """naive 窗口按北京墙钟解释 (分钟 K 的落盘与接口口径), 不随服务器本地时区漂移。"""
-    windows, offsets = _capture_tickflow_minute_batch(monkeypatch)
+    windows, offsets = _capture_minute_batch(monkeypatch)
 
     kline_sync.sync_minute_batch(
         ["600000.SH"],
@@ -187,7 +160,7 @@ def test_minute_batch_endpoint_pull_windows_are_beijing_wall_clock(monkeypatch):
     """
     from app.api import kline as kline_api
 
-    windows, offsets = _capture_tickflow_minute_batch(monkeypatch)
+    windows, offsets = _capture_minute_batch(monkeypatch)
     empty_symbol = "600000.SH"
     tail_symbol = "600519.SH"  # 本地有 09:31-09:33 连续三根 → 尾部落后, 从最后一根增量拉
     local = pl.DataFrame({

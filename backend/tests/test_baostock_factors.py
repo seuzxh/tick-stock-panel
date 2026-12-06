@@ -271,3 +271,38 @@ def test_daily_pipeline_keeps_raw_etf_and_reports_stock_and_etf_gaps(routed, mon
     assert result["adj_factor_symbols"] == 1
     assert result["etf_daily_rows"] == 1
     assert result["etf_adj_factor_symbols"] == 0
+
+
+def test_price_only_event_never_resizes_paper_holdings(routed, tmp_path):
+    from app.strategy.paper import _factor_on
+
+    path = tmp_path / "adj_factor" / "all.parquet"
+    path.parent.mkdir()
+    pl.DataFrame({"symbol": [SH], "trade_date": [START], "ex_factor": [1.020716]}).write_parquet(
+        path, metadata={"tsp.factor_provider": "baostock"},
+    )
+    assert _factor_on(tmp_path, SH, "stock", START.isoformat()) is None
+
+
+def test_first_capture_includes_local_daily_history(routed, tmp_path, monkeypatch):
+    from datetime import datetime
+    old_day = date(2020, 6, 1)
+    routed.earliest_daily_date = lambda: old_day
+    seen = []
+
+    def capture(symbols, **options):
+        seen.append(options["start_time"])
+        return pl.DataFrame()
+
+    monkeypatch.setattr(custom.get_provider("baostock"), "get_adj_factors", capture)
+    kline_sync.sync_adj_factor([SH], routed, None, datetime(2024, 5, 1), datetime(2024, 12, 20))
+    assert seen[0].date() == old_day
+
+
+def test_minute_history_version_includes_selected_provider(routed, tmp_path, monkeypatch):
+    from app.market_repository import DataStore, KlineRepository
+
+    repo = KlineRepository(DataStore(tmp_path))
+    before = repo.chart_history_version("minute", "stock", SH, START, END)
+    monkeypatch.setattr(preferences, "get_adj_factor_provider", lambda: "other")
+    assert repo.chart_history_version("minute", "stock", SH, START, END) != before

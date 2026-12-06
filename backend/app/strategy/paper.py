@@ -909,7 +909,10 @@ def _factor_on(data_dir: Path, symbol: str, asset_type: str, day: str) -> float 
 
     sub = "adj_factor_etf" if asset_type == "etf" else "adj_factor"
     p = data_dir / sub / "all.parquet"
-    if not adj_factor_store.matches_provider(p, preferences.get_adj_factor_provider()):
+    provider = preferences.get_adj_factor_provider()
+    # A price ratio includes cash dividends. It cannot establish a change in
+    # shares held. BaoStock does not supply a verified split multiplier here.
+    if provider == "baostock" or not adj_factor_store.matches_provider(p, provider):
         return None
     try:
         df = (

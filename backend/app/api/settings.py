@@ -845,6 +845,7 @@ def update_data_providers(req: DataProvidersIn, request: Request) -> dict:
     updates = {key: value.strip() for key, value in req.model_dump(exclude_none=True).items()}
     if any(is_retired(value) for value in updates.values()):
         raise HTTPException(422, "该行情源已停用")
+    revision = None
     with provider_routing.routing_lock, preferences.mutation():
         if provider_routing.migration_pending():
             raise HTTPException(409, "请先确认行情来源迁移")
@@ -862,8 +863,24 @@ def update_data_providers(req: DataProvidersIn, request: Request) -> dict:
                     if provider_routing.needs_minute_migration(settings.data_dir):
                         raise HTTPException(409, "旧分钟库需要先完成原价迁移")
                     minute_adjust.mark_minute_basis_raw(settings.data_dir)
-            preferences.save({**updates, "last_fetch_ms": 0})
-    _refresh_routing(request.app.state)
+            if ("adj_factor_provider" in updates
+                    and updates["adj_factor_provider"] != current["adj_factor_provider"]
+                    and provider_routing.factor_history_present(settings.data_dir)):
+                revision = provider_routing.migration_preview(settings.data_dir)["revision"]
+            else:
+                preferences.save({**updates, "last_fetch_ms": 0})
+    if revision is not None:
+        # Drain workers outside the preferences lock. Publication checks the
+        # revision again after taking the exclusive writer slot.
+        from app.services.heavy_job_limiter import HeavyJobLimitTimeoutError
+
+        try:
+            provider_routing.migrate_routes(request.app.state, revision, route_updates=updates)
+        except provider_routing.MigrationBlockedError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except HeavyJobLimitTimeoutError as exc:
+            raise HTTPException(409, "有其他任务正在写入，请等待完成后重试") from exc
+    _refresh_routing(request.app.state, clear_caches=revision is None)
     return current_routing()
 
 

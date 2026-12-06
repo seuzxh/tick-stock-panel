@@ -80,7 +80,7 @@ export const QK = {
   // 整批重拉且新旧两份共存; 数据按 symbol upsert 进单 key, 仅天数变化换 key。
   watchlistKlineBatch:  (days: number) => ['kline-batch', days] as const,
   // 不用 watchlist- 前缀: 避免被 SSE quotes_updated 高频失效(expert 1s/pro 2s)
-  // 导致每次都拉 TickFlow 触限流。分时图用固定 refetchInterval 刷新即可。
+  // 导致每次都拉 当前数据源 触限流。分时图用固定 refetchInterval 刷新即可。
   // 同上不嵌 symbols: 单 key + 按 symbol 增量合并, 请求集合由视口收敛
   // (见 lib/minuteBatchIncremental.ts)。
   minuteBatch:          () => ['minute-batch'] as const,

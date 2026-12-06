@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/lib/api'
+import { invalidateMarketQueries } from '@/lib/useSharedQueries'
 import { QK } from '@/lib/queryKeys'
 
 export function GXGatewaySection() {
@@ -14,9 +15,7 @@ export function GXGatewaySection() {
       setUrl('')
       await qc.cancelQueries({ queryKey: QK.gxGateway })
       qc.setQueryData(QK.gxGateway, result)
-      for (const queryKey of [QK.dataSources, QK.capabilities, QK.capabilityMatrix, QK.quoteStatus]) {
-        void qc.invalidateQueries({ queryKey })
-      }
+      invalidateMarketQueries(qc)
       return kind === 'save' ? '网关已保存' : '本地网关已清除'
     },
   })

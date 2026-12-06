@@ -12,11 +12,9 @@ const { api, toast } = vi.hoisted(() => ({
 vi.mock('@/lib/api', () => ({ api }))
 vi.mock('@/components/Toast', () => ({ toast }))
 vi.mock('@/extensions/ExtensionSlot', () => ({ ExtensionSlot: () => null }))
-vi.mock('@/lib/useSharedQueries', () => ({
+vi.mock('@/lib/useSharedQueries', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/useSharedQueries')>(),
   usePreferences: () => ({ data: {} }), useCapabilities: () => ({ data: undefined }),
-}))
-vi.mock('./Keys', () => ({
-  TickFlowKeySection: () => null, TierHelpPopover: () => null, useInvalidateTierRelated: () => vi.fn(),
 }))
 
 test('apply requires confirmation, lists retained routes and submits only declared capabilities', async () => {
@@ -25,8 +23,8 @@ test('apply requires confirmation, lists retained routes and submits only declar
     name: 'demo', display_name: '演示源', datasets: ['daily'], available: true,
   }], custom: [], errors: [] })
   api.capabilityMatrix.mockResolvedValue({ capabilities: [
-    { id: 'daily', label: '日K', field: 'daily_data_provider', tf_tier: 'none', effective: 'old', effective_display: '原来源', candidates: [], pending: [], usable: false },
-    { id: 'financial', label: '财务数据', field: 'financial_data_provider', tf_tier: 'expert', effective: 'missing', effective_display: '失效来源', candidates: [], pending: [], usable: false },
+    { id: 'daily', label: '日K', field: 'daily_data_provider', effective: 'old', effective_display: '原来源', candidates: [], pending: [], usable: false },
+    { id: 'financial', label: '财务数据', field: 'financial_data_provider', effective: 'missing', effective_display: '失效来源', candidates: [], pending: [], usable: false },
   ] })
   api.updateDataProviders.mockRejectedValueOnce(new Error('保存失败')).mockResolvedValueOnce({})
   const node = document.createElement('div')
@@ -64,11 +62,18 @@ test('gateway test is explicit, clearing restores env, migration failure never f
   api.testGXGateway.mockResolvedValue({ message: '连接成功' })
   api.saveGXGateway.mockResolvedValue({ source: 'local', configured: true, masked_url: 'local***' })
   api.clearGXGateway.mockResolvedValue({ source: 'env', configured: true, masked_url: 'env***' })
-  api.capabilityMatrix.mockResolvedValue({ legacy_routes: true, capabilities: [
-    { id: 'daily', label: '日K', field: 'daily_data_provider', current: 'demo', default: 'gxquotes', candidates: [], pending: [] },
-    { id: 'financial', label: '财务', field: 'financial_data_provider', current: 'tickflow', default: '', candidates: [], pending: [] },
-  ] })
-  api.migrateGX.mockRejectedValue(new Error('请先停止同步'))
+  const target = {
+    daily_data_provider: 'demo', financial_data_provider: 'akshare', adj_factor_provider: 'baostock',
+    instruments_data_provider: 'gxquotes', realtime_data_provider: 'gxquotes', minute_data_provider: '',
+    full_minute_data_provider: 'gxquotes', depth5_data_provider: 'gxquotes', trade_detail_data_provider: 'gxquotes',
+  }
+  api.capabilityMatrix.mockResolvedValue({
+    migration: { pending: true, revision: 'revision-3', target, blockers: [] },
+    capabilities: Object.keys(target).map(field => ({
+      id: field, label: field, field, current: field === 'daily_data_provider' ? 'demo' : '', candidates: [], pending: [],
+    })),
+  })
+  api.migrateGX.mockRejectedValueOnce(Object.assign(new Error('设置已变更'), { status: 409 }))
   const node = document.createElement('div')
   document.body.append(node)
   const root = createRoot(node)
@@ -95,12 +100,23 @@ test('gateway test is explicit, clearing restores env, migration failure never f
     await click('清除本地配置')
     await vi.waitFor(() => expect(node.textContent).toContain('env***'))
     await click('预览迁移至 GXQuotes')
-    expect(node.textContent).toContain('财务：TickFlow → 待配置')
+    expect(node.textContent).not.toMatch(/TickFlow|保留旧源|切换端点/i)
+    for (const name of ['GXQuotes', 'AKShare', 'BaoStock', '保留 demo', '停用']) expect(node.textContent).toContain(name)
     expect(api.migrateGX).not.toHaveBeenCalled()
-    await act(async () => node.querySelector<HTMLInputElement>('input[type=checkbox]')!.click())
     await click('确认迁移')
-    await vi.waitFor(() => expect(node.textContent).toContain('请先停止同步'))
-    expect(api.migrateGX).toHaveBeenCalledWith({ daily_data_provider: 'demo', financial_data_provider: 'tickflow' }, true)
+    await vi.waitFor(() => expect(node.textContent).toContain('设置已变更'))
+    expect(api.migrateGX).toHaveBeenCalledWith('revision-3')
+    expect(api.migrateGX).toHaveBeenCalledTimes(1)
+    expect(button('确认迁移')).toBeUndefined()
+    api.migrateGX.mockImplementationOnce(async () => {
+      api.capabilityMatrix.mockResolvedValue({ migration: { pending: false }, capabilities: [] })
+      return target
+    })
+    await vi.waitFor(() => expect(button('预览迁移至 GXQuotes')?.disabled).toBe(false))
+    await click('预览迁移至 GXQuotes')
+    await click('确认迁移')
+    await vi.waitFor(() => expect(button('预览迁移至 GXQuotes')).toBeUndefined())
+    expect(api.migrateGX).toHaveBeenCalledTimes(2)
     expect(api.updateDataProviders).not.toHaveBeenCalled()
   } finally {
     confirm.mockRestore()

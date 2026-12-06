@@ -2,15 +2,12 @@ import type { CapabilityRoute, ProviderField } from '@/lib/api'
 
 export function matrixRoutes(
   caps: readonly Pick<CapabilityRoute, 'field' | 'default' | 'current'>[],
-  mode: 'default' | 'current' | 'migrate',
-  keepExtras = false,
+  mode: 'default' | 'current',
 ) {
   const routes: Partial<Record<ProviderField, string>> = {}
   for (const cap of caps) {
     if (!cap.field) continue
-    const replace = mode === 'migrate' && (!cap.current || cap.current === 'tickflow')
-      && !(keepExtras && !cap.default)
-    routes[cap.field] = mode === 'default' || replace ? cap.default : cap.current
+    routes[cap.field] = mode === 'default' ? cap.default : cap.current
   }
   return routes
 }
@@ -34,10 +31,9 @@ export function buildProviderRouting(
     throw new Error('能力矩阵未加载, 无法套用数据源, 请稍后重试')
   }
   const supported = new Set(datasets)
-  if (provider === 'tickflow') supported.delete('trade_detail')
   const routing: Partial<Record<ProviderField, string>> = {}
   for (const cap of capabilities) {
-    if (!cap.field) continue // 不可路由能力 (仅 TickFlow 提供) 没有偏好字段
+    if (!cap.field) continue
     if (supported.has(cap.id)) routing[cap.field] = provider
   }
   return routing

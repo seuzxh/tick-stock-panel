@@ -86,14 +86,14 @@ describe('buildProviderRouting', () => {
   it('不可路由能力 (field=null) 被跳过', () => {
     const routing = buildProviderRouting(DEMO, ['daily'], [
       { id: 'daily', field: 'daily_data_provider' },
-      { id: 'tickflow_only', field: null },
+      { id: 'read_only', field: null },
     ])
     expect(routing.daily_data_provider).toBe(DEMO)
     expect(routing).toEqual({ daily_data_provider: DEMO })
   })
 
   const rows = CAPS.map(cap => ({
-    ...cap, current: cap.id === 'daily' ? 'custom' : 'tickflow',
+    ...cap, current: cap.id === 'daily' ? 'custom' : '',
     default: ['adj_factor', 'financial'].includes(cap.id) ? '' : 'gxquotes',
   }))
   it('恢复矩阵默认值，包括待配置项', () => {
@@ -102,12 +102,8 @@ describe('buildProviderRouting', () => {
     expect(Object.values(result).filter(v => v === 'gxquotes')).toHaveLength(7)
     expect(result).toMatchObject({ financial_data_provider: '', adj_factor_provider: '' })
   })
-  it('迁移保留第三方，可选择保留附加能力', () => {
-    expect(matrixRoutes(rows, 'migrate')).toMatchObject({ daily_data_provider: 'custom', financial_data_provider: '', minute_data_provider: 'gxquotes' })
-    expect(matrixRoutes(rows, 'migrate', true).adj_factor_provider).toBe('tickflow')
-    expect(matrixRoutes(rows, 'current').minute_data_provider).toBe('tickflow')
-  })
-  it('TickFlow 不接管逐笔成交', () => {
-    expect(buildProviderRouting('tickflow', ['daily', 'trade_detail'], CAPS)).toEqual({ daily_data_provider: 'tickflow' })
+  it('读取当前来源时保留第三方和停用选择', () => {
+    expect(matrixRoutes(rows, 'current')).toMatchObject({ daily_data_provider: 'custom', minute_data_provider: '' })
+    expect(buildProviderRouting('demo', ['trade_detail'], CAPS)).toEqual({ trade_detail_data_provider: 'demo' })
   })
 })

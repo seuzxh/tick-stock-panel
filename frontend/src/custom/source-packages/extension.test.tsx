@@ -34,7 +34,7 @@ beforeEach(() => {
   Object.values(mocks).forEach(fn => fn.mockReset())
   mocks.inspect.mockResolvedValue(preview)
   mocks.install.mockResolvedValue({ name: 'demo', message: '安装完成' })
-  mocks.matrix.mockResolvedValue({ capabilities: [{ id: 'daily', label: '日K', field: 'daily_data_provider', current: 'tickflow', default: 'tickflow', pending: [], current_display: '原数据源', candidates: [{ name: 'demo' }] }] })
+  mocks.matrix.mockResolvedValue({ capabilities: [{ id: 'daily', label: '日K', field: 'daily_data_provider', current: 'gxquotes', default: 'gxquotes', pending: [], current_display: '原数据源', candidates: [{ name: 'demo' }] }] })
   mocks.route.mockResolvedValue({})
 })
 afterEach(() => { act(() => root?.unmount()); qc?.clear(); node.innerHTML = '' })
@@ -96,8 +96,8 @@ const amberPlugin: PluginDataSourceItem = {
 }
 const capability = {
   id: 'realtime', label: '实时行情', field: 'realtime_data_provider',
-  current: 'amber', default: 'tickflow',
-  candidates: [{ name: 'tickflow', display: 'TickFlow' }],
+  current: 'amber', default: 'gxquotes',
+  candidates: [{ name: 'gxquotes', display: 'GXQuotes' }],
   pending: [],
 }
 
@@ -109,7 +109,7 @@ it('lists the affected capabilities before a single confirmed uninstall', async 
   await vi.waitFor(() => expect(button('确认卸载').disabled).toBe(false))
   const dialog = node.querySelector('[role="dialog"]')!
   expect(dialog.textContent).toContain('实时行情')
-  expect(dialog.textContent).toContain('TickFlow')
+  expect(dialog.textContent).toContain('GXQuotes')
   expect(dialog.textContent).toContain('无需提前逐项切换')
   expect(mocks.manage).not.toHaveBeenCalled()
   await click(button('确认卸载'))

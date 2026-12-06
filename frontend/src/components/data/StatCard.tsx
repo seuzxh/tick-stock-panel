@@ -6,17 +6,14 @@ import { MissingCapChip } from '@/lib/capability-labels'
 import { Skeleton } from './Skeleton'
 
 // 卡片能力定义：capKey → 查 capability limits；missingCapName → 无权限时提示的能力名
-// capKey 为空串表示该数据在免费服务器(None/Free)或本地即可获取,无需能力门控。
 export const CARD_META: Record<string, {
-  capKey: string          // 对应的 capability key，空串表示本地计算 / 免费服务器可用
+  capKey: string
   missingCapName: string  // 缺能力时提示的能力名(空串表示缺能力也不显示徽章)
 }> = {
-  // 标的维表走 exchanges 端点,免费服务器即可获取,无需付费能力
-  instruments: { capKey: '',                        missingCapName: '' },
+  instruments: { capKey: 'instruments',             missingCapName: '标的目录' },
   daily:       { capKey: 'kline.daily.batch',       missingCapName: '日 K(批量)' },
   adj_factor:  { capKey: 'adj_factor',              missingCapName: '复权因子' },
   enriched:    { capKey: '',                        missingCapName: '' },
-  // ETF 复用日K批量能力(免费档即可),缺能力时随日K卡提示,不单独显示徽章
   etf:         { capKey: 'kline.daily.batch',       missingCapName: '' },
   minute:      { capKey: 'kline.minute.batch',      missingCapName: '分钟 K(批量)' },
   financials:  { capKey: 'financial',               missingCapName: '财务数据' },
@@ -32,8 +29,7 @@ export function Pill({ label, value }: { label: string; value: number | string }
   )
 }
 
-// 卡片能力徽章的输入: TickFlow 套餐限额对象, 或路由门控合并后的布尔可用性
-// (矩阵 usable 合并进 caps 时, 非对象真值表示「经其他数据源可用, 无套餐限额可显」)。
+// 卡片能力徽章的输入: 运行时能力限额对象, 或路由门控合并后的布尔可用性
 export type CapLimitValue = { rpm: number | null; batch: number | null; subscribe: number | null } | boolean
 
 function CapBadge({ hasCap, isLocal, missingCapName, capInfo, localSuffix, customProvider }: {
@@ -131,7 +127,7 @@ export function StatCard({
 
   const meta = tierKey ? CARD_META[tierKey] : undefined
   const isLocal = meta?.capKey === ''
-  // 布尔值 (路由门控合并) 只表达可用性; 限额信息仅当值为套餐对象时展示
+  // 布尔值 (路由门控合并) 只表达可用性; 限额信息仅当值为限额对象时展示
   const rawCap = meta?.capKey ? capLimits?.[meta.capKey] : undefined
   const capInfo = rawCap && typeof rawCap === 'object' ? rawCap : undefined
   const hasCap = isLocal || !!rawCap

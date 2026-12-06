@@ -341,7 +341,7 @@ async function toggleWithCachedPermission(cachedAllowed: boolean, currentAllowed
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
 }
 
-it('切到 fuyao 后开启时重新校验权限, 不复用 TickFlow 的旧不可用状态', async () => {
+it('切到 fuyao 后开启时重新校验权限, 不复用 当前数据源 的旧不可用状态', async () => {
   await toggleWithCachedPermission(false, true)
   expect(api.quoteStatus).toHaveBeenCalled()
   expect(api.updateRealtimeQuotes).toHaveBeenCalledWith(true)

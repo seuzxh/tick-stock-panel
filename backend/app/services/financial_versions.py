@@ -174,7 +174,7 @@ def _evidence(frame: pl.DataFrame, source: str) -> pl.DataFrame:
     )
 
 
-def publish_versions(root: Path, table: str, source: str, frame: pl.DataFrame, *, guard=nullcontext) -> int:
+def publish_versions(root: Path, table: str, source: str, frame: pl.DataFrame, *, guard=nullcontext, whole_rows=False) -> int:
     """Commit new revisions and the compatible latest view together. Return latest row count."""
     from app.market_repository import replace_with_retry
     from app.services.financial_sync import _merge_report_history
@@ -207,7 +207,12 @@ def publish_versions(root: Path, table: str, source: str, frame: pl.DataFrame, *
             if source != "akshare":
                 current = _ratio_scale(current, .01)
             current = current.with_columns(pl.lit(True).alias("_ratios_decimal"))
-        latest = _merge_report_history(previous, current)
+        if whole_rows:
+            latest = pl.concat([previous, current], how="diagonal_relaxed").unique(
+                ["symbol", "period_end"], keep="last", maintain_order=True,
+            )
+        else:
+            latest = _merge_report_history(previous, current)
         partition = None
         if not revisions.is_empty():
             directory.mkdir(parents=True, exist_ok=True)

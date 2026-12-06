@@ -35,11 +35,20 @@ def check_quarter_shares(root: Path, symbol: str, year: int, quarter: int) -> di
         if not known.is_empty():
             local = known.row(-1, named=True)
 
-    status = "matched"
-    if any(local.get(key) is not None and local[key] != reference[key] for key in _FIELDS):
-        status = "conflict"
-    elif any(local.get(key) is None for key in _FIELDS):
-        status = "missing"
-    check = {**reference, "status": status, **{f"akshare_{key}": local.get(key) for key in _FIELDS}}
-    publish_versions(root / "reference_checks", "shares", "baostock", pl.DataFrame([check]))
+    # A capital change and a quarterly filing may share a date without being the
+    # same disclosure. BaoStock liqaShare does not promise an A-only denominator.
+    filing = local.get("disclosure_type") == "quarterly_report"
+    same_float = bool(reference.get("float_scope")) and local.get("float_scope") == reference.get("float_scope")
+    comparison = {}
+    for field in _FIELDS:
+        if local.get(field) is None:
+            comparison[field] = "missing"
+        elif not filing or (field == "float_shares" and not same_float):
+            comparison[field] = "incomparable"
+        else:
+            comparison[field] = "matched" if local[field] == reference[field] else "conflict"
+    status = next(key for key in ("conflict", "missing", "incomparable", "matched") if key in comparison.values())
+    check = {**reference, "status": status, "comparison": comparison,
+             **{f"akshare_{key}": local.get(key) for key in _FIELDS}}
+    publish_versions(root / "reference_checks", "shares", "baostock", pl.DataFrame([check]), whole_rows=True)
     return check

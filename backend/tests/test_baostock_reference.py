@@ -64,7 +64,7 @@ def test_constituents_require_dated_stock_identity(monkeypatch, pool, method):
     def query(name, **kw):
         assert name == method
         assert kw["date"] == "2026-12-04"
-        return [{"updateDate": "2026-12-04", "code": "sh.600519"}] * 2
+        return [{"updateDate": "2026-11-30", "code": "sh.600519"}] * 2
 
     monkeypatch.setattr(reference, "query", query)
     assert reference.constituents(pool, DAY) == ["600519.SH"]
@@ -76,7 +76,7 @@ def test_constituents_require_dated_stock_identity(monkeypatch, pool, method):
 ])
 def test_bad_member_never_publishes_partial_pool(monkeypatch, stamp, code):
     monkeypatch.setattr(reference, "query", lambda *a, **kw: [
-        {"updateDate": "2026-12-04", "code": "sz.000001"}, {"updateDate": stamp, "code": code},
+        {"updateDate": "2026-11-30", "code": "sz.000001"}, {"updateDate": stamp, "code": code},
     ])
     assert reference.constituents("CSI300", DAY) == []
 
@@ -86,7 +86,7 @@ def test_pool_caches_only_verified_snapshot(tmp_path, monkeypatch):
 
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     monkeypatch.setattr(market_pools, "cn_today", lambda: DAY)
-    responses = iter([[], [{"updateDate": "2026-12-04", "code": "sz.000001"}]])
+    responses = iter([[], [{"updateDate": "2026-11-30", "code": "sz.000001"}]])
     monkeypatch.setattr(reference, "query", lambda *a, **kw: next(responses))
     assert market_pools.get_pool("CSI500") == []
     assert market_pools.get_pool("CSI500") == ["000001.SZ"]
@@ -104,8 +104,9 @@ def test_quarter_rejects_mismatched_or_invalid_evidence(monkeypatch, field, valu
 
 
 @pytest.mark.parametrize(("local", "expected"), [
-    ({}, "matched"), ({"float_shares": 1256197799}, "conflict"),
-    ({"announce_date": date(2025, 4, 2)}, "conflict"),
+    ({}, "incomparable"), ({"float_shares": 1256197799}, "incomparable"),
+    ({"announce_date": date(2025, 4, 2)}, "incomparable"),
+    ({"disclosure_type": "quarterly_report", "total_shares": 1256197801}, "conflict"),
     ({"period_end": date(2024, 9, 30)}, "missing"),
 ])
 def test_explicit_share_check_preserves_both_sources(tmp_path, monkeypatch, local, expected):
@@ -164,3 +165,13 @@ def test_share_check_api_unknown_unavailable_and_invalid(tmp_path, monkeypatch):
     monkeypatch.setattr(custom, "get_provider", unavailable)
     assert client.post(url, json=params).status_code == 503
     assert not (tmp_path / "financials").exists()
+
+
+def test_verification_does_not_inherit_previous_fields(tmp_path):
+    for status, count in [("matched", 200), ("missing", None)]:
+        item = pl.DataFrame([{"symbol": "600519.SH", "period_end": date(2024, 12, 31),
+                              "status": status, "akshare_float_shares": count}])
+        versions.publish_versions(tmp_path, "shares", "baostock", item, whole_rows=True)
+    latest = pl.read_parquet(tmp_path / "financials/shares/part.parquet")
+    assert latest["status"].item() == "missing"
+    assert latest["akshare_float_shares"].item() is None

@@ -127,7 +127,8 @@ def normalize(table: str, symbol: str, row: dict) -> dict:
     }
     if table == "shares":
         total = _shares(row.get("总股本"))
-        result.update(total_shares=total, float_shares=_valid_float(_float_shares(row), total))
+        result.update(total_shares=total, float_shares=_valid_float(_float_shares(row), total),
+                      disclosure_type="capital_change", float_scope="circulating_a")
         return result
     for field, keys in FIELDS[table].items():
         value = None

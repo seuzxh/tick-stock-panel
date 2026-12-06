@@ -1,7 +1,7 @@
 """BaoStock reference queries. Never infer a missing day or use a different period."""
 
 import re
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from threading import Event
 
@@ -33,9 +33,10 @@ def constituents(pool_id: str, day: date, *, cancel: Event | None = None) -> lis
     stamp = day.isoformat()
     rows = query(_POOLS[pool_id], date=stamp, cancel=cancel)
     symbols = set()
+    # All three indices publish a weekly snapshot on Monday.
+    monday = (day - timedelta(days=day.weekday())).isoformat()
     for row in rows:
-        # The API provides a snapshot date but no interval proving continued membership.
-        if row.get("updateDate") != stamp:
+        if row.get("updateDate") != monday:
             return []
         market, _, code = str(row.get("code")).partition(".")
         symbol = f"{code}.{market.upper()}"

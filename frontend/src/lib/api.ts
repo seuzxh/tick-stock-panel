@@ -197,7 +197,8 @@ export interface FinancialCashFlowRecord {
 
 export interface FinancialShareCheck {
   symbol: string
-  status: 'matched' | 'conflict' | 'missing'
+  status: 'matched' | 'conflict' | 'missing' | 'incomparable'
+  comparison?: Record<string, 'matched' | 'conflict' | 'missing' | 'incomparable'>
   period_end?: string
   announce_date?: string
   total_shares?: number

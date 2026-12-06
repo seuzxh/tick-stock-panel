@@ -449,7 +449,7 @@ function DataSourceStep({ onNext, onBack }: { onNext: () => void; onBack: () => 
         <h2 className="text-xl font-bold text-foreground">配置数据源</h2>
       </div>
       <p className="mt-2.5 text-sm text-secondary leading-relaxed">
-        请先配置 GXQuotes 授权网关。启用 AKShare 后可同步公开财务数据，BaoStock 提供交易日历和部分证券的复权因子。保存连接信息不会改变已选来源。
+        请先配置 GXQuotes 授权网关。启用 AKShare 后可同步公开财务数据，在交易日历设置中可选择 BaoStock，复权仅覆盖已核验的证券和期间。保存连接信息不会改变已选来源。
       </p>
       <GXGatewaySection />
       <p className="mt-4 text-xs text-muted">其他可选数据源

@@ -77,3 +77,11 @@ export function routeProviderDisplay(matrix: CapabilityMatrix | undefined, id: R
   const cap = routeCap(matrix, id)
   return cap?.usable ? cap.effective_display : null
 }
+
+export function routeProblem(cap?: CapabilityRoute): string {
+  if (!cap) return '暂时无法确认来源状态'
+  if (cap.usable) return ''
+  if (!cap.current) return '尚未选择来源'
+  const pending = cap.pending?.find(candidate => candidate.name === cap.current)
+  return pending?.note || pending?.status || '已选来源不可用或未声明此能力'
+}

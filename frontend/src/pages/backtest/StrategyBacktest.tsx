@@ -31,7 +31,8 @@ import { cnSignal } from '@/lib/signals'
 import { useCustomSignalNames } from '@/lib/useCustomSignalNames'
 import { SignalPicker } from '@/components/screener/SignalPicker'
 import { startBacktest, stopBacktest, tryReconnect, useBacktestTask } from '@/lib/backtestTask'
-import { useDataStatus, useCapabilities } from '@/lib/useSharedQueries'
+import { routeCap, routeProblem } from '@/lib/capability-labels'
+import { useDataStatus, useCapabilityMatrix } from '@/lib/useSharedQueries'
 import { EmptyState } from '@/components/EmptyState'
 import { WarmupBadge } from '@/components/WarmupBadge'
 import { DatePicker } from '@/components/DatePicker'
@@ -1045,10 +1046,12 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed, snapshotInput 
   const candidateParameters = useRef<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   // 分钟K成交价细化: 不改变信号日或成交日, 依赖分钟K批量数据
-  const { data: caps } = useCapabilities()
-  const hasMinuteBatch = !!caps?.capabilities?.['kline.minute.batch']
+  const { data: matrix } = useCapabilityMatrix()
+  const minute = routeCap(matrix, 'minute')
+  const hasMinuteBatch = !!minute?.usable && !matrix?.migration?.pending
+  const minuteProblem = matrix?.migration?.pending ? '请先完成行情迁移' : routeProblem(minute)
   const toggleMinuteFill = () => {
-    if (!hasMinuteBatch) return
+    if (!hasMinuteBatch && !highGranularity) return
     if (highGranularity) {
       if (exitFill === 'signal_next_minute') setExitFill('close_t')
     }
@@ -1339,7 +1342,8 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed, snapshotInput 
     && (lastFilterConfig?.asset_type ?? 'stock') === assetType
     && lastFilterConfig?.snapshot?.snapshot_id === snapshotInput?.ref.snapshot_id
     ? lastFilterConfig?.filter_data_version as string | undefined : undefined
-  const canRun = !dynamicProblem && !filterProblem && !!selectedStrategy && !strategyDetail.isLoading && !backtestDataUnavailable
+  const minuteBlocked = !snapshotInput && !dynamicMode && !isMinuteStrategy && highGranularity && !hasMinuteBatch
+  const canRun = !minuteBlocked && !dynamicProblem && !filterProblem && !!selectedStrategy && !strategyDetail.isLoading && !backtestDataUnavailable
     && (!snapshotInput || (!!strategyDetail.data && strategyDetail.data.execution_backend !== 'minute_filter'))
   const handleRun = (force = false, useLatest = false) => {
     if (!canRun || !selectedStrategy) return
@@ -1878,13 +1882,13 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed, snapshotInput 
               <Gauge className={`h-3 w-3 ${highGranularity ? 'text-amber-400' : 'text-muted/50'}`} />
               <button
                 onClick={toggleMinuteFill}
-                disabled={!hasMinuteBatch}
+                disabled={!hasMinuteBatch && !highGranularity}
                 title={!hasMinuteBatch
-                  ? '分钟K成交价：分钟K(批量)数据不可用'
+                  ? minuteProblem
                   : '分钟K成交：细化成交价，并为兼容的卖出信号提供下一分钟成交。'
                 }
                 className={`group relative inline-flex h-3.5 w-6 items-center rounded-full shrink-0 transition-colors duration-200 ${
-                  !hasMinuteBatch ? 'bg-elevated opacity-50 cursor-not-allowed'
+                  !hasMinuteBatch && !highGranularity ? 'bg-elevated opacity-50 cursor-not-allowed'
                   : highGranularity ? 'bg-amber-500 cursor-pointer'
                   : 'bg-elevated cursor-pointer'
                 }`}
@@ -1895,7 +1899,7 @@ export function StrategyBacktest({ loadCandidate, onLoadConsumed, snapshotInput 
               </button>
               <span className={`text-[9px] font-medium ${highGranularity ? 'text-amber-400' : 'text-muted/50'}`}>分钟成交</span>
               {!hasMinuteBatch && (
-                <span className="text-[8px] text-accent/70 font-medium bg-accent/10 px-1 py-px rounded">分钟K</span>
+                <span className="text-[8px] text-accent/70 font-medium bg-accent/10 px-1 py-px rounded">{minuteProblem}{highGranularity && '，请关闭分钟成交或重新配置'}</span>
               )}
             </div>
             )}

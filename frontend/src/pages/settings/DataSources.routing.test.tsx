@@ -73,7 +73,13 @@ test('gateway test is explicit, clearing restores env, migration failure never f
       id: field, label: field, field, current: field === 'daily_data_provider' ? 'demo' : '', candidates: [], pending: [],
     })),
   })
-  api.migrateGX.mockRejectedValueOnce(Object.assign(new Error('设置已变更'), { status: 409 }))
+  api.migrateGX.mockImplementationOnce(async () => {
+    api.capabilityMatrix.mockResolvedValue({
+      migration: { pending: true, revision: 'revision-4', target: { ...target, daily_data_provider: 'gxquotes' }, blockers: [] },
+      capabilities: [{ id: 'daily', label: '日 K', field: 'daily_data_provider', current: 'demo', candidates: [], pending: [] }],
+    })
+    throw Object.assign(new Error('设置已变更'), { status: 409 })
+  })
   const node = document.createElement('div')
   document.body.append(node)
   const root = createRoot(node)
@@ -109,14 +115,19 @@ test('gateway test is explicit, clearing restores env, migration failure never f
     expect(api.migrateGX).toHaveBeenCalledTimes(1)
     expect(button('确认迁移')).toBeUndefined()
     api.migrateGX.mockImplementationOnce(async () => {
-      api.capabilityMatrix.mockResolvedValue({ migration: { pending: false }, capabilities: [] })
+      api.capabilityMatrix.mockResolvedValue({ migration: { pending: false }, capabilities: [{
+        id: 'daily', label: '日 K', field: 'daily_data_provider', current: 'gxquotes', usable: true,
+        effective: 'gxquotes', effective_display: '已迁入的日线源', candidates: [], pending: [],
+      }] })
       return target
     })
     await vi.waitFor(() => expect(button('预览迁移至 GXQuotes')?.disabled).toBe(false))
     await click('预览迁移至 GXQuotes')
     await click('确认迁移')
     await vi.waitFor(() => expect(button('预览迁移至 GXQuotes')).toBeUndefined())
+    expect(node.textContent).toContain('已迁入的日线源')
     expect(api.migrateGX).toHaveBeenCalledTimes(2)
+    expect(api.migrateGX).toHaveBeenLastCalledWith('revision-4')
     expect(api.updateDataProviders).not.toHaveBeenCalled()
   } finally {
     confirm.mockRestore()

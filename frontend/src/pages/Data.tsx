@@ -29,7 +29,7 @@ import {
   useDataStatus,
 } from '@/lib/useSharedQueries'
 import { useToggleRealtimeQuotes, useUpdateQuoteInterval } from '@/lib/useSharedMutations'
-import { MissingCapChip, routeCap, routeCapUsable, routeProviderDisplay, type RouteCapId } from '@/lib/capability-labels'
+import { MissingCapChip, routeProblem, routeCap, routeCapUsable, routeProviderDisplay, type RouteCapId } from '@/lib/capability-labels'
 import { QK, DAILY_DATA_QUERY_PREFIXES } from '@/lib/queryKeys'
 import { PageHeader } from '@/components/PageHeader'
 import { useAdjFactorSyncGate } from '@/components/AdjFactorSyncGate'
@@ -198,7 +198,7 @@ export function Data() {
   // —— 能力路由门控 (全项目统一判定) ——
   const matrix = useCapabilityMatrix()
   const runtimeCaps = caps.data?.capabilities
-  const usableOr = (id: RouteCapId, tfHas: boolean) => routeCapUsable(matrix.data, id) ?? tfHas
+  const usableOr = (id: RouteCapId, runtimeHas: boolean) => routeCapUsable(matrix.data, id) ?? runtimeHas
   // 合并视角 caps: 运行时能力 + 路由可用性覆盖, 卡片徽章/显隐/设置弹窗共用
   const mergedCaps = useMemo(() => {
     const m: Record<string, CapLimitValue> = { ...(runtimeCaps ?? {}) }
@@ -603,7 +603,7 @@ export function Data() {
           <div className="flex items-center gap-3">
             <button
               onClick={() => adjGate.guard(() => startSync.mutate())}
-              disabled={isStarting}
+              disabled={isStarting || isRunning || !hasDailyBatchCap || matrix.data?.migration?.pending}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-btn bg-gradient-to-r from-accent/25 to-accent/10 border border-accent/30 text-accent text-xs font-medium hover:from-accent/35 hover:to-accent/20 disabled:opacity-40 transition-all duration-150 ${
                 !hasData && !isLoading && !isStarting && !isRunning ? 'animate-breath-sync' : ''
               }`}
@@ -683,7 +683,7 @@ export function Data() {
           <div className="flex items-center gap-2 rounded-card border border-border bg-elevated/40 px-3 py-2 text-xs">
             <Info className="h-4 w-4 shrink-0 text-muted" />
             <span className="text-secondary leading-relaxed">
-              日 K 数据源尚未就绪，请前往
+              日 K 数据源{routeProblem(routeCap(matrix.data, 'daily'))}，请前往
               <Link to="/settings?tab=data-sources&highlight=data-sources" className="mx-0.5 font-medium text-accent hover:underline">
                 数据源设置
               </Link>

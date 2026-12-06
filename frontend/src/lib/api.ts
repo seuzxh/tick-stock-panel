@@ -4260,25 +4260,6 @@ export const api = {
   refreshCache: () => request<{ ok: boolean }>('/api/data/refresh-cache', { method: 'POST' }),
   enrichedSchema: (table: string) => request<EnrichedField[]>(`/api/data/schema/${table}`),
 
-  testEndpoint: (url: string, rounds?: number) =>
-    request<{
-      ok: boolean
-      url: string
-      rounds: number
-      success: number
-      median_ms: number | null
-      min_ms?: number | null
-      max_ms?: number | null
-      /** 兼容旧字段,等于 median_ms */
-      latency_ms?: number | null
-      error?: string
-    }>(
-      '/api/settings/test_endpoint', {
-        method: 'POST',
-        body: JSON.stringify({ url, rounds }),
-      },
-    ),
-
   // ===== 扩展数据 =====
   extDataList: () =>
     request<{ items: ExtDataConfig[] }>('/api/ext-data'),

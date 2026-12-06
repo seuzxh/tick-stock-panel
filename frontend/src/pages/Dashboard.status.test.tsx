@@ -14,6 +14,7 @@ vi.mock('@/lib/api', () => ({ api: {
   settings: vi.fn(async () => ({ onboarding_completed: true })),
   preferences: vi.fn(async () => ({})),
   capabilities: vi.fn(async () => ({ capabilities: {} })),
+  capabilityMatrix: vi.fn(async () => ({ capabilities: [{ id: 'daily', usable: true }] })),
   pipelineJobs: vi.fn(async () => ({ active_id: null })),
   pipelineJob: vi.fn(),
   pipelineRun: vi.fn(),
@@ -90,4 +91,16 @@ it('等统计可用后才为真正无数据的新用户弹出引导', async () =
   expect(host.textContent).toContain('立即获取数据')
   expect(host.textContent).toContain('欢迎首次使用')
   expect(sessionStorage.getItem('tf_welcome_shown')).toBe('1')
+})
+
+it('日线网关未配置时只允许进入配置，保留后续引导', async () => {
+  vi.mocked(api.dataStatus).mockResolvedValue({ ...busy, stats_pending: false })
+  vi.mocked(api.capabilityMatrix).mockResolvedValueOnce({ capabilities: [{
+    id: 'daily', usable: false, current: 'gxquotes', pending: [{ name: 'gxquotes', status: '请先配置网关' }],
+  }] } as Awaited<ReturnType<typeof api.capabilityMatrix>>)
+  await render()
+  await tick(100)
+  expect(host.textContent).toContain('请先配置网关')
+  expect(host.textContent).not.toContain('立即获取数据')
+  expect(sessionStorage.getItem('tf_welcome_shown')).toBeNull()
 })

@@ -8,7 +8,8 @@ import { api, type AlertEvent, type DataStatus } from '@/lib/api'
 import { getFrontendExtensionRoutes } from '@/extensions/registry'
 import { QK } from '@/lib/queryKeys'
 import { DimensionMembersDialog, type DimensionMembersTarget } from '@/components/DimensionMembersDialog'
-import { useDataStatus, useCapabilities, useSettings, usePreferences } from '@/lib/useSharedQueries'
+import { routeCap, routeProblem } from '@/lib/capability-labels'
+import { useDataStatus, useCapabilityMatrix, useCapabilities, useSettings, usePreferences } from '@/lib/useSharedQueries'
 import { StockPreviewDialog } from '@/components/StockPreviewDialog'
 import type { NavItem } from '@/lib/listNav'
 import { SettingsModal } from '@/components/data/SettingsModal'
@@ -84,6 +85,9 @@ export function Dashboard() {
   })
   const data = overview.data
   const caps = useCapabilities()
+  const matrix = useCapabilityMatrix()
+  const daily = routeCap(matrix.data, 'daily')
+  const dailyReady = daily?.usable && !matrix.data?.migration?.pending
   const settings = useSettings()
   const hasDepth = !!caps.data?.capabilities?.['depth5.batch']
   const sealedReady = !!data?.limit?.sealed_ready
@@ -132,12 +136,12 @@ export function Dashboard() {
   // 「开始获取」前若无除权因子能力, 先弹前置确认 (adjGate.guard)
   const adjGate = useAdjFactorSyncGate()
   useEffect(() => {
-    if (!hasNoData) return
+    if (!hasNoData || !dailyReady) return
     if (settings.data?.onboarding_completed === false) return  // 还在引导流程中,不重复弹
     if (sessionStorage.getItem('tf_welcome_shown')) return
     sessionStorage.setItem('tf_welcome_shown', '1')
     setShowWelcomeModal(true)
-  }, [hasNoData, settings.data?.onboarding_completed])
+  }, [hasNoData, dailyReady, settings.data?.onboarding_completed])
 
   // 同步完成后刷新看板数据
   useEffect(() => {
@@ -219,8 +223,13 @@ export function Dashboard() {
 
   return (
     <div className="min-h-full bg-base p-1.5">
-      {/* 无本地数据常驻引导卡片 —— 一键触发盘后管道获取数据(无 Key 也可) */}
-      {hasNoData && (
+      {hasNoData && !dailyReady && !isFetching && (
+        <div className="mb-3 rounded-card bg-surface p-4 text-sm">
+          {matrix.data?.migration?.pending ? '请先完成行情来源迁移' : '日 K 数据源' + routeProblem(daily)}
+          <Link className="ml-2 text-accent" to="/settings?tab=data-sources">前往数据源配置</Link>
+        </div>
+      )}
+      {hasNoData && (dailyReady || isFetching) && (
         <FetchDataCard
           isFetching={isFetching}
           isStarting={startFetch.isPending}
@@ -233,7 +242,7 @@ export function Dashboard() {
       )}
       {/* 首次使用自动弹窗(同会话仅一次) */}
       <AnimatePresence>
-        {showWelcomeModal && (
+        {showWelcomeModal && dailyReady && (
           <WelcomeFetchModal
             providerLabel={providerLabel}
             onClose={() => setShowWelcomeModal(false)}

@@ -39,6 +39,7 @@ import {
 import { QK } from '@/lib/queryKeys'
 import { invalidateMarketQueries, usePreferences } from '@/lib/useSharedQueries'
 import { AnchorWrap } from '@/lib/useCardFlash'
+import { routeProblem } from '@/lib/capability-labels'
 import { matrixRoutes, buildProviderRouting } from '@/lib/provider-routing'
 import { toast } from '@/components/Toast'
 import { Modal } from '@/components/Modal'
@@ -141,7 +142,7 @@ function CapabilityCard({ cap, pendingKey, onSelect }: {
             title={`「${cap.label}」当前路由的源无法提供该能力 — 可切换下方可用源, 或在数据源区接入其他源`}
           >
             <AlertTriangle className="h-3 w-3 shrink-0" />
-            {cap.effective_display || '待配置'} · 能力不可用
+            {cap.effective_display || '待配置'} · {routeProblem(cap)}
           </span>
         ) : (
           <>

@@ -559,10 +559,12 @@ def test_test_dataset_realtime_preview(monkeypatch):
     assert out["preview"][0]["change_pct"] == pytest.approx(0.0172)
 
 
-def test_test_dataset_unsupported_dataset_reports_fallback(monkeypatch):
+def test_unsupported_minute_reports_unavailable_without_fallback(monkeypatch):
     provider, _ = _provider_with(monkeypatch, [[]])
     out = provider.test_dataset("minute")
-    assert "error" in out and "回退" in out["error"]
+    assert out["rows"] == 0
+    assert "未接入 minute" in out["error"]
+    assert "回退" not in out["error"]
 
 
 def test_close_is_idempotent(monkeypatch):

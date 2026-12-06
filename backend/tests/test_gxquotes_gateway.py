@@ -126,7 +126,8 @@ def test_known_package_never_runs_and_respects_disabled(isolated, monkeypatch):
     state = dict(schema=1, active="0.5.0", enabled=True)
     packages.write_state("gxquotes", state)
     loader._load_builtin_plugins()
-    assert loader.is_builtin("gxquotes") and loader.provider_has_dataset("gxquotes", "trade_detail")
+    assert loader.is_builtin("gxquotes")
+    assert loader.provider_has_dataset("gxquotes", "trade_detail"), loader._PLUGIN_STATUS["gxquotes"]["status"]
     assert loader.plugin_manifest("gxquotes")["entry"].startswith("app.plugins.")
     packages.write_state("gxquotes", {**state, "enabled": False})
     loader.refresh_plugin("gxquotes")

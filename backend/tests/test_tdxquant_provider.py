@@ -827,7 +827,9 @@ def test_test_dataset_realtime(monkeypatch):
 
 def test_test_dataset_unsupported_dataset():
     out = _provider(_FakeClient()).test_dataset("financial")
-    assert "error" in out and "回退" in out["error"]
+    assert out["rows"] == 0
+    assert "未接入 financial" in out["error"]
+    assert "回退" not in out["error"]
 
 
 # ---------------------------------------------------------------- loader 集成

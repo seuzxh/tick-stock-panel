@@ -14,9 +14,9 @@ from app.api import settings as api
 from app.api.auth import require_management
 from app.config import settings
 from app.data_providers import capabilities, custom
+from app.data_providers.runtime import CapabilitySet
 from app.plugins.gxquotes import gateway
 from app.services import minute_adjust, preferences, provider_routing
-from app.data_providers.runtime import CapabilitySet
 
 URL = "/api/settings/gxquotes/migrate"
 
@@ -68,16 +68,33 @@ def _body():
 
 
 @pytest.mark.parametrize("version", [1, 2])
-def test_migration_publishes_verified_stock_etf_together(tmp_path, client, version):
+def test_migration_publishes_verified_stock_etf_together(tmp_path, client, version, monkeypatch):
     preferences.save({"provider_routes_version": version})
     target = provider_routing.migration_preview(tmp_path)["target"]
     parts = [_sample(tmp_path), _sample(tmp_path, etf=True)]
+    for name, data in (
+        ("user_data/watchlist.parquet", {"symbol": ["600519.SH"]}),
+        ("financials/shares/part.parquet", {"symbol": ["600519.SH"], "total_shares": [1000]}),
+        ("tivelo/snapshots/history.parquet", {"snapshot_id": ["existing"]}),
+    ):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        pl.DataFrame(data).write_parquet(path)
+    preserved = {p: p.read_bytes() for p in tmp_path.rglob("*.parquet") if p not in parts}
     original = [p.read_bytes() for p in parts]
+    old_routes = preferences.load()
+    with monkeypatch.context() as patch:
+        patch.setattr(preferences, "save", Mock(side_effect=OSError("disk full")))
+        assert client.post(URL, json=_body()).status_code == 500
+    provider_routing.initialize_routes(tmp_path)
+    assert preferences.load() == old_routes
+    assert [p.read_bytes() for p in parts] == original
+    assert all(p.read_bytes() == prior for p, prior in preserved.items())
     response = client.post(URL, json=_body())
     assert response.status_code == 200, response.text
     result = response.json()
     assert result["realtime_data_provider"] == "another"
-    for field, default in capabilities.DEFAULT_ROUTES.items():
+    for field in capabilities.DEFAULT_ROUTES:
         if field != "realtime_data_provider":
             assert result[field] == target[field]
     assert preferences.load()["dashboard_layout"] == ["untouched"]
@@ -91,6 +108,9 @@ def test_migration_publishes_verified_stock_etf_together(tmp_path, client, versi
         assert backup.read_bytes() == prior
     provider_routing.initialize_routes(tmp_path)
     assert preferences.get_daily_data_provider() == "gxquotes"
+    assert preferences.load()["provider_routes_version"] == 3
+    assert preferences.load()["realtime_data_provider"] == "another"
+    assert all(p.read_bytes() == prior for p, prior in preserved.items())
     assert client.post(URL, json=_body()).status_code == 409
 
 

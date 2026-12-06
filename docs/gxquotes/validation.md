@@ -1,10 +1,59 @@
 # GXQuotes 实施与验证记录
 
-> 以下为外部插件阶段的验证记录。当前工作台已内置 GXQuotes，配置与迁移见[使用说明](usage-and-layout.md)。
+## 当前内置版本
+
+本轮在独立工作区和隔离数据目录中验证。未执行生产迁移或修改生产路由。接入前先阅读[九项默认路由](../gxquotes-routing.md)和[备份、迁移及回退步骤](usage-and-layout.md)。以下数量来自一次非交易时段只读抽样，不能据此推断盘中延迟或长期覆盖率。
+
+| 能力 | 本轮检查 | 结果及限制 |
+| --- | --- | --- |
+| 目录 | 分资产枚举 | 股票 5,582 只，ETF 1,750 只，普通指数 1,024 条 |
+| 原价日 K | 沪、深、京、ETF 和普通指数各 1 只 | 合计 25 行 |
+| 历史分钟 | 同一组 5 只标的 | 合计 15 行，未据此推断最长历史深度 |
+| 全市场快照 | 按股票目录核对 | 5,582 条，约 6.8 秒，行情时间缺失 0 条，成交量缺失 4 条。空值保留 |
+| 当日全市场分钟 | 最新分钟窗口 | 非交易时段返回 0 行，约 8.2 秒。盘中覆盖仍需复验 |
+| 五档 | 沪、深各 1 只 | 2 只均返回盘口 |
+| L1 聚合成交 | 贵州茅台最近 10 条 | 上游返回上一交易日 2026-12-04 的记录，按返回日期单独解析得到 10 条。工作台当日查询拒绝过期数据。未验证当日连续性或 L2 |
+| 财务五表 | AKShare，贵州茅台、平安银行 | 核对报告期、公告日、修订和股本单位。缺少时间证据的历史值仅用于展示，详见[免费来源抽样](../market-data-interface-catalog.md#free-sources) |
+| 复权因子 | BaoStock，两只沪深股票 2024–2025 年 8 次事件 | 逐次对照原价前收，按分舍入后均一致。未开放北交所、ETF 和指数因子 |
+
+五类行情样本为 `600519.SH`、`000001.SZ`、`920001.BJ`、`510300.SH` 和 `000001.SH`。单股样本、目录枚举和全市场轮询分别执行。公告、新闻和研报索引由可选采集器处理，覆盖和访问限制见[行情接口清单](../market-data-interface-catalog.md)。
+
+### 安装与升级检查
+
+- 新库验证九项默认路由。仅安装基础依赖的精简环境也可启动，缺少公开数据包时显示未就绪。精简环境专项检查 28 项通过、3 项跳过。
+- 对 v1、v2 测试库分别执行预览、模拟写盘失败、重启恢复、成功迁移、再次初始化。核对股票与 ETF 分钟转换、原始备份、第三方选择、自选股、股本及历史快照样本。另用研究引擎打开已发布快照，核对标识、版本及离线重放。
+- 启动和重新检测回归在独立进程运行，带入已停用的 Key 并拦截域名解析，访问旧行情域名的尝试为 0。CI 同时检查依赖、导入、请求地址和构建入口，受控文件新增违规项为 0。
+- 保留项逐条限定在域名拦截、旧路由与密钥识别、旧数据目录发现、Hub Cookie 防泄漏、Webhook 既有签名请求头及其帮助文案、macOS 应用标识。测试夹具、归档调查和旧快照来源标签仅用于验证或解释历史数据。
+- 前端 133 个测试文件共 1,002 项通过，生产构建成功。检查了 `tivelo-data` 的 wheel 和源码包，均不携带旧行情依赖。macOS 本机构建检查包含 AKShare、BaoStock 和原生运行库，应用内引擎状态命令离线启动成功。本机未运行 Docker、Linux 或 Windows 发行包。
+- [交易日复验清单](../gxquotes-trading-day.md)覆盖开盘、午休、尾盘、停牌、断网恢复和跨日重启。切换实际工作台前应按目标网关的授权范围复验。
+
+### 复现方法
+
+从仓库根目录运行。在线探测需要事先配置授权网关环境变量 `KLINE_API_BASE_URL`。全市场和外部数据源请求会访问各自的服务，请控制执行频率。
+
+```bash
+uv sync --directory backend --frozen --extra dev --extra open-data
+backend/.venv/bin/python scripts/check_retired_market_source.py
+uv run --directory backend --no-sync pytest tests ../packages/tivelo-data/tests -q
+pnpm --dir frontend exec vitest run
+pnpm --dir frontend build
+uv run --no-project --with-requirements requirements-docs.txt mkdocs build --strict
+
+# 在线只读检查
+backend/.venv/bin/python scripts/probe_gxquotes.py
+backend/.venv/bin/python scripts/probe_gxquotes.py --full-market --output /tmp/gxquotes-report.json
+RUN_BAOSTOCK_LIVE=1 uv run --directory backend --no-sync pytest tests/test_baostock_live.py -q
+```
+
+运行中的工作台可按[接口与自检](../gxquotes-routing.md#接口与自检)核对实际生效来源。若迁移未完成，请先恢复事务备份并比对原分区、偏好和快照摘要。
+
+## 旧版外部插件历史记录
+
+> 以下仅用于追溯早期协议测试。当前版本已内置 GXQuotes，无需安装外部 ZIP。实际安装和迁移请使用本文开头的当前说明。
 
 日期：2026-11-30，接口补充验证更新于 2026-12-02。目标宿主为 TSP 0.4.3；源码基线 `4ad94c75`，实现分支 `feat/gxquotes-provider`，并已同步 `main@62ed118a`。GXQuotes 协议参考 `b3a6a896`；本轮使用 [quotes-agent](https://github.com/seuzxh/tztapi-agent) 的官方文档和验证规范（安装基线 `84896946`）。网关由用户授权提供，地址不进入代码、文档和 ZIP。
 
-## 交付范围
+### 交付范围
 
 已实现 [外部插件源码及安装说明](../../examples/gxquotes-data-source/README.md)：`instruments`、`daily`、`minute`、`realtime`、`full_minute`、`depth5`、`trade_detail`，并提供板块目录、板块成分和个股反向板块关系扩展方法。逐接口的 TZT 请求格式、响应示例、字段换算和失败语义统一收录在 [GXQuotes 接口文档索引](README.md)。插件负责取数、限流和供应商响应规范化；TSP 核心负责能力路由、行情持久化以及标准 REST 出口。未安装到生产环境、未改变生产路由。
 
@@ -18,10 +67,10 @@
 | provider | 股票/ETF/指数独立目录，有界日线/分钟迭代，完整快照及指数/ETF 补拉，批量分钟修复/最新更新 |
 | boards | 10007 四类目录、10005 正向成分、10000 的 900/901/923 反向关系；板块身份不冒充交易所证券 |
 | depth5 | Gear10 前五档标准化；价格为元、量为手、时间为 Unix 毫秒；非整数手不截断 |
-| trade_detail | Action 10003 / 属性 504 当日聚合记录；标准服务与 REST 路由；无 TickFlow 静默兜底 |
+| trade_detail | Action 10003 / 属性 504 当日聚合记录，标准服务与 REST 路由，禁止跨源补拉 |
 | build/probe | ZIP 文件白名单打包；只读、小样本或显式全市场探测，输出脱敏 JSON |
 
-### 能力结论
+#### 能力结论
 
 | 分类 | GXQuotes 能力 | 当前结论 |
 | --- | --- | --- |
@@ -30,7 +79,7 @@
 | 待确认后再规划 | 集合竞价成交明细 | 尚未完成目标字段、日期、分页和宿主标准契约验证，不进入插件清单 |
 | 当前不可替换 | 除权因子、财务数据、Level-2 逐笔成交/逐笔委托/委托队列 | 没有已验证的等价协议与标准映射；Action 10003 不是 Level-2 证据 |
 
-## 请求与字段依据
+### 请求与字段依据
 
 官方文件随 quotes-agent 安装，以下为文档名称与章节，避免把 SDK 习惯参数当作协议。
 
@@ -51,7 +100,7 @@
 | 10005 板块成分 | 同文档「板块菜单排行接口」及 block 参数说明 | 【实测确认】`block.type=1, block.include=0` 对行业板块 991002 得到 48 只唯一成分，不含板块自身 |
 | 900/901/923 反向关系 | 属性表 §2 的 CoIndBlkIdx / CoBlkIdx / RegionBlkIdx | 【实测确认】必须配置各属性的 `.props=0|1|2`；600667 得到 20 条去重关系，行业正反向交叉一致 |
 
-### ETF、普通指数与板块目录接口
+#### ETF、普通指数与板块目录接口
 
 以下能力已在插件中实现。`instruments` 是独立标准数据集，可分别路由股票、ETF 和普通指数目录；板块方法仍属于插件扩展接口，不会因为安装插件就自动发布到宿主扩展表。
 
@@ -66,7 +115,7 @@
 
 目录分页应按代码等稳定字段排序并在同一轮核验 `max`、起始位置、唯一性与顺序；不能用实时涨跌幅排序的多页结果证明完整证券池。普通指数目录与 10007 板块指数目录必须分开存储和标记。
 
-## 实测记录
+### 实测记录
 
 本轮 GET 只读请求使用授权网关，无交易操作。早期 10000 两股/五资产样本确认股票、指数、ETF、北证编码；后续全市场测试显式限制为 100 只一批。
 
@@ -97,7 +146,7 @@
 
 【实测确认】新建临时数据目录完成真实网关 → Provider → 宿主日线同步/分钟写入 → Parquet → DuckDB 查询验证：两只股票日线写入与查询均为 14 行；每只请求最近 300 根分钟并裁剪当日，合计 404 行。重复写入后查询仍为 404 行，无重复。日线流式写入后按宿主流程刷新视图；原价标记仅用于本次新建空库。临时目录已清理，未触及生产数据。
 
-## 审查修复
+### 审查修复
 
 独立审查发现并以先失败后通过的测试修复：HTTP 库泄露网关日志；无行情时间快照可能进入当日日 K；活跃证券缺当日分钟被视为成功；已确认上市边界仍被当作历史截断。另将探测脚本全部代码覆盖和逐页取消检查按影响提升为必须修复项。
 
@@ -108,11 +157,11 @@
 - 完整扩展快照的零列空帧按声明字段写成零行 Parquet；个股多板块关系用 `(symbol, board_id)` 去重，不再丢失一对多关系。
 - 板块成分在请求前核对分类目录；直接 YAML 源不能声明仅 Python Provider 实现的成交明细能力。
 - 成交明细核对预期交易所场次，K 线在 Provider 边界校验 OHLC 必须位于最高/最低价包络内。
-- 最终 PR Review 后补齐：目录同步读取原始选择并检查能力，所选源缺失时禁止回退 TickFlow 覆盖旧目录；股票同步池排除 ETF，GXQuotes 日 K 同时校验资产目录。
+- 目录同步校验已选源，缺失时保留旧目录。股票同步池排除 ETF，GXQuotes 日 K 校验资产目录。
 - 板块成分严格解析分页整数并拒绝跨分类同码；存储验收把空证券/日期业务键列为失败。
 - API 验收调用日 K 时显式 `allow_bootstrap=false`，冷库检查不会触发供应商请求、Parquet 写入或视图刷新。
 
-## 测试记录与环境边界
+### 测试记录与环境边界
 
 - 初版 0.1.0 至 0.4.0 的阶段性验证记录保留在 Git 历史；本节以 0.5.0 的最终工作树为准。
 - GXQuotes Provider 定向测试覆盖 60 分钟分页、三类证券目录、四类板块目录、板块成分及反向关系；相关能力、同步和扩展数据定向回归 **114 项通过**。
@@ -121,7 +170,7 @@
 - 同步 `main@62ed118a` 并移除旧 `gxquotes_minute` 包后，GXQuotes、独立能力路由、指数/ETF 目录、全量分钟门禁、扩展表写入和插件安装兼容回归 **393 项通过**；前端能力路由 **11 项通过**。
 - 前端能力路由 Vitest 与生产构建均纳入最终验证。
 - 最小真实调用：600519 Gear10 正常产出五档并保留非整数手；Action 10003 返回 5 条、8 个标准字段，证券身份一致。请求地址和完整响应未写入报告或仓库。
-- 同步 main 与兼容修复完成后，独立 CPython 3.13.3 完整后端回归：**5,361 项通过、7 项跳过、1 项预期失败、557 条警告**，耗时 796.92 秒；进程退出码为 0。运行时以空的 `TICKFLOW_ENV_FILE` 隔离开发机 `.env`，并允许测试绑定本机临时端口、读取构建缓存及检查子进程。
+- 外部插件阶段使用独立解释器复测后端，5,361 项通过、7 项跳过、1 项预期失败。当前版本的结果见本文开头。
 - 新增/相关 Python 文件 Ruff E/F/I 检查与 `compileall` 通过；MkDocs 严格构建通过；源码 ZIP 已生成。生产路由未切换。
 
 完整回归执行 `python -m pytest -q`。第一次完整运行跨越北京时间午夜，捕获了一个测试日期冻结问题，同时“所有路由”测试暴露共享 HTTP 配置尚未识别第八个标准能力；分别确认根因后只补齐共享数据集契约，统一日期下单测通过。最终复核时，受限执行环境因禁止回环端口、构建缓存和进程枚举产生权限型假失败；切换到正常本机测试权限后，完整回归退出码为 0。
@@ -130,7 +179,7 @@
 
 首次全量测试的失败项清单保留在本文末尾，以区别于本插件的定向测试结果。
 
-## 实施决策与影响
+### 实施决策与影响
 
 | 决策 | 原因与限制 |
 | --- | --- |
@@ -147,147 +196,3 @@
 | 板块暂不加入通用能力矩阵 | 当前宿主尚无通用 boards 能力与调度契约；先提供插件扩展方法，避免把 GXQuotes 专用类型写入核心路由 |
 
 独立审查中的重要问题均有回归测试覆盖；无延后处理的轻微审查项。完整时段、发行环境和生产切换属于下方现场验收范围。
-
-## 上线前必须完成
-
-1. 备份历史数据，先在隔离目录安装 ZIP 和逐能力试拉。
-2. 旧分钟库必须通过宿主 `POST /api/kline/minute-migrate` 完成原价基准迁移，确认 `marked=true` 后再启用分钟路由。禁止直接给旧前复权文件补 `.raw_basis`；空库也使用宿主原价初始化流程。
-3. 保留且验证现有除权因子来源；插件未声明 `adj_factor`，不能用 GXQuotes 的后复权/原价累计比值直接替换单事件因子。
-4. 【未验证】完整交易时段、跨日重启、网络波动、长期内存和 Docker/桌面发行包安装尚待现场验收。对生产切换、生产数据重写和公开发布均未执行。
-5. 【未验证】证券池日内变化、上市日元数据不足、实际最大分钟历史深度、跨进程限流；当前行为已明确失败或注明边界，不保证无限历史或分布式额度。
-
-## 复现命令
-
-从仓库根目录：
-
-```bash
-backend/.venv/bin/python scripts/probe_gxquotes.py
-backend/.venv/bin/python scripts/probe_gxquotes.py --full-market --output /tmp/gxquotes-report.json
-python3 scripts/build_gxquotes_plugin.py --output /tmp/gxquotes-0.5.0.zip
-```
-
-`KLINE_API_BASE_URL` 必须配置在运行命令的环境；不要把地址粘进仓库文件。`--full-market` 会进行完整证券枚举和行情轮询。测试在 backend 目录执行 `python -m pytest tests/test_gxquotes_provider.py -q`。
-
-若遇到本文所述 Homebrew 符号链接问题，可用 uv 的独立解释器复现验证环境：
-
-```bash
-uv python install 3.13.3
-cd backend
-UV_MANAGED_PYTHON=1 UV_PROJECT_ENVIRONMENT=.venv-managed uv sync --frozen --extra dev --python 3.13.3
-.venv-managed/bin/python -m pytest -q
-.venv-managed/bin/python -m pytest tests/test_gxquotes_provider.py tests/test_external_source_routing.py -q
-```
-
-测试中的本机 HTTP 服务和引擎子进程需要相应执行权限；不要通过删测试或绕过引擎完整性校验使环境报错消失。
-
-## 自动化数据检查
-
-`scripts/check_market_data.py` 把发布流水线和现场验收需要的只读检查统一为一份 JSON 报告：
-
-- `--mode api`：经 TSP 服务检查健康状态、数据源加载、`daily` / `minute` / `realtime` / `full_minute` / `depth5` / `trade_detail` 的最终路由、分钟刷新状态，以及样本日 K、分钟 K 和最多 20 条 L1 聚合成交明细。日 K 请求固定 `allow_bootstrap=false`，只读本地结果，不会在验收过程中回补被检查的数据。它不绕过宿主直接访问 GXQuotes，因此能证明实际服务路由，而不只是供应商接口可达。
-- `--mode storage`：扫描日线股票、指数、ETF 和分钟股票、ETF 的 Parquet，检查日期覆盖、证券/日期业务键非空、业务键重复、OHLCV 合法性、分区日期和样本标的历史分钟完整性。当日分钟可能仍在形成，完整性检查会跳过当前交易日。
-- `--mode all`：同时执行上述两类检查。`--strict` 会让任何警告阻断发布。
-
-示例：
-
-```bash
-TSP_API_BASE_URL=http://127.0.0.1:3018 \
-  backend/.venv/bin/python scripts/check_market_data.py \
-  --mode api --expect-provider gxquotes \
-  --symbols 600519.SH,000001.SZ \
-  --output /tmp/market-data-api.json
-
-DATA_DIR=/path/to/tsp-data \
-  backend/.venv/bin/python scripts/check_market_data.py \
-  --mode storage --strict \
-  --output /tmp/market-data-storage.json
-```
-
-API 模式读取 `TSP_API_BASE_URL`，storage 模式读取 `DATA_DIR`；二者都可用同名命令行参数覆盖。这里的 TSP 地址不同于供应商插件读取的 `KLINE_API_BASE_URL`。报告会脱敏，不记录服务 URL、网关 URL或数据目录绝对路径。退出码 `0` 表示通过，`1` 表示数据失败或严格模式警告，`2` 表示配置、连接、响应或文件读取错误。
-
-该脚本是运行态和最终落盘抽查，不替代 `probe_gxquotes.py` 的供应商协议探测，也不宣称完成全市场、完整交易时段或长期稳定性验收。流水线使用前应准备已启动的 TSP 服务和代表性数据目录；详细命令、GitHub Actions artifact 示例及运维边界见[插件说明](../../examples/gxquotes-data-source/README.md#运行时数据检查)。
-
-<details>
-<summary>首次 Homebrew 环境全量测试失败项（后续以隔离解释器复测）</summary>
-
-```text
-FAILED tests/backtest/test_worker_process.py::test_strategy_stream_reuses_published_daily_snapshot_after_source_updates
-FAILED tests/test_engine_native_data.py::test_source_update_between_job_submission_and_spawn
-FAILED tests/test_engine_repository_daily.py::test_v1_writer_to_hosted_capture_and_independent_reader
-FAILED tests/test_engine_repository_daily.py::test_host_persists_decimal_source_location_and_replays_before_and_after_repair
-FAILED tests/test_engine_repository_factors.py::test_repository_writers_to_research_worker_and_both_free_backtest_views
-FAILED tests/test_engine_repository_factors.py::test_raw_factor_failure_reports_the_same_source_row_in_cli_and_workbench
-FAILED tests/test_engine_repository_minute.py::test_v1_minute_store_to_worker_and_standalone_minute_fills[False]
-FAILED tests/test_engine_repository_minute.py::test_v1_minute_store_to_worker_and_standalone_minute_fills[True]
-FAILED tests/test_engine_routed_daily.py::test_different_daily_and_factor_sources_reach_both_free_views_through_workers[tickflow]
-FAILED tests/test_engine_routed_daily.py::test_different_daily_and_factor_sources_reach_both_free_views_through_workers[dividends]
-FAILED tests/test_engine_routed_daily.py::test_different_daily_and_factor_sources_reach_both_free_views_through_workers[fuyao]
-FAILED tests/test_engine_routed_daily.py::test_different_daily_and_factor_sources_reach_both_free_views_through_workers[tdxquant]
-FAILED tests/test_engine_routed_daily.py::test_capture_through_api_spawn_and_export[desk]
-FAILED tests/test_engine_routed_daily.py::test_capture_through_api_spawn_and_export[tickflow]
-FAILED tests/test_engine_routed_daily.py::test_capture_through_api_spawn_and_export[fuyao]
-FAILED tests/test_engine_routed_daily.py::test_capture_through_api_spawn_and_export[tdxquant]
-FAILED tests/test_engine_routed_daily.py::test_new_observation_needed_only_for_unsealed_live_sync
-FAILED tests/test_engine_routed_daily.py::test_retry_after_publication_failure_reuses_sealed_facts
-FAILED tests/test_tivelo_execution_integration.py::test_published_data_snapshot_drives_the_independent_daily_runner
-ERROR tests/test_engine_extension_fields.py::test_tsp_ranking_capture_changes_real_fill_only_after_publication[python]
-ERROR tests/test_engine_extension_fields.py::test_tsp_ranking_capture_changes_real_fill_only_after_publication[controlled]
-ERROR tests/test_engine_jobs.py::test_real_spawn_dag_records_reports_and_reuses_after_restart
-ERROR tests/test_engine_jobs.py::test_failed_node_blocks_dependents_and_retry_reuses_verified_parent
-ERROR tests/test_engine_jobs.py::test_recovery_checks_live_lock_and_fences_delayed_dispatch
-ERROR tests/test_engine_jobs.py::test_recovery_keeps_a_committed_result_after_lost_worker_ack
-ERROR tests/test_engine_jobs.py::test_cancel_before_execution_and_after_final_commit_have_distinct_outcomes
-ERROR tests/test_engine_jobs.py::test_missing_facts_fail_without_reusing_old_output
-ERROR tests/test_engine_jobs.py::test_final_commit_is_recovered_when_state_write_did_not_happen
-ERROR tests/test_engine_jobs.py::test_preview_catalog_and_checked_submission
-ERROR tests/test_engine_jobs.py::test_save_price_variant_retains_input_and_runs_checked_new_basis
-ERROR tests/test_engine_jobs.py::test_changed_valid_run_metadata_rejects_the_checked_plan
-ERROR tests/test_engine_jobs.py::test_preview_budget_change_requires_another_check
-ERROR tests/test_engine_jobs.py::test_catalog_is_bounded_and_rejects_symlinks_and_broken_metadata
-ERROR tests/test_engine_jobs.py::test_api_schema_submission_reports_errors_and_missing_service
-ERROR tests/test_engine_jobs.py::test_effective_memory_policy_is_frozen_on_submission
-ERROR tests/test_engine_jobs.py::test_real_spawn_rss_rejection_stops_process_and_preserves_failure
-ERROR tests/test_engine_jobs.py::test_real_spawn_timeout_stops_noncooperative_strategy
-ERROR tests/test_engine_jobs.py::test_cancel_running_process_stops_before_report_and_releases_capacity
-ERROR tests/test_engine_jobs.py::test_cancel_between_parent_check_and_dispatch_remains_cancelled
-ERROR tests/test_engine_jobs.py::test_scheduler_shutdown_keeps_owner_until_active_work_exits
-ERROR tests/test_engine_jobs.py::test_data_preparation_runs_full_chain_and_captures_definition
-ERROR tests/test_engine_jobs.py::test_portable_market_events_are_published_by_the_research_worker[order_book_observation]
-ERROR tests/test_engine_jobs.py::test_portable_market_events_are_published_by_the_research_worker[trade_print]
-ERROR tests/test_engine_jobs.py::test_preparation_opens_only_after_admission_and_closes_each_source_once[False]
-ERROR tests/test_engine_jobs.py::test_preparation_opens_only_after_admission_and_closes_each_source_once[True]
-ERROR tests/test_engine_jobs.py::test_preparation_retry_keeps_published_sources_and_rejects_changed_input
-ERROR tests/test_engine_jobs.py::test_empty_source_without_explicit_event_coverage_blocks_backtest
-ERROR tests/test_engine_jobs.py::test_published_dataset_survives_lost_ack_and_snapshot_pin_is_released
-ERROR tests/test_engine_jobs.py::test_cancel_during_workbench_snapshot_export_releases_reference
-ERROR tests/test_engine_jobs.py::test_workbench_and_cli_share_witnessed_continuous_run
-ERROR tests/test_engine_publication_schedules.py::test_api_admits_each_version_once_across_restart_and_runs_exact_snapshot
-ERROR tests/test_engine_publication_schedules.py::test_failed_admission_retries_original_receipt_and_mixed_graph_preserves_dependencies
-ERROR tests/test_engine_publication_schedules.py::test_stream_replacement_is_local_to_the_subscription
-ERROR tests/test_engine_publication_schedules.py::test_validate_subscription_graph_pins_and_historical_basis
-ERROR tests/test_engine_publication_schedules.py::test_concurrent_claims_and_equal_timestamps_do_not_merge_publications
-ERROR tests/test_engine_publication_schedules.py::test_different_fact_type_and_altered_event_never_admit_a_task
-ERROR tests/test_engine_schedules.py::test_paused_creation_idempotence_and_immutable_definition
-ERROR tests/test_engine_schedules.py::test_missed_slots_rollback_overlap_and_restart_keep_one_job
-ERROR tests/test_engine_schedules.py::test_prepared_dispatch_survives_pause_restart_and_input_change
-ERROR tests/test_engine_schedules.py::test_submitted_job_is_reconciled_without_reopening_changed_inputs
-ERROR tests/test_engine_schedules.py::test_invalid_input_pauses_only_its_schedule_without_old_snapshot_fallback
-ERROR tests/test_engine_schedules.py::test_end_boundary_and_bounded_lists - t...
-ERROR tests/test_engine_schedules.py::test_unknown_schedule_schema_disables_only_schedules
-ERROR tests/test_engine_schedules.py::test_schedule_api_and_paused_creation
-ERROR tests/test_engine_schedules.py::test_background_trigger_runs_while_worker_is_busy_and_shutdown_holds_owner
-ERROR tests/test_engine_schedules.py::test_unprepared_request_key_collision_is_not_adopted
-ERROR tests/test_engine_schedules.py::test_queue_admission_failure_retains_locked_plan_and_pauses
-ERROR tests/test_engine_schedules.py::test_pending_outbox_and_reference_paths_are_preserved
-ERROR tests/test_engine_schedules.py::test_schedule_count_and_enabled_capacity_are_bounded
-ERROR tests/test_engine_schedules.py::test_committed_job_wins_admission_acknowledgement_failure
-ERROR tests/test_engine_schedules.py::test_shutdown_during_trigger_preserves_owner_and_prepared_dispatch
-ERROR tests/test_engine_trading_schedules.py::test_market_holiday_catchup_restart_and_original_report
-ERROR tests/test_engine_trading_schedules.py::test_trading_schedules_pin_venue_and_resolve_the_open_in_local_time
-ERROR tests/test_engine_trading_schedules.py::test_concurrent_market_claims_and_lost_receipt_are_idempotent
-ERROR tests/test_engine_trading_schedules.py::test_interval_compatibility_and_damaged_calendar_are_isolated
-ERROR tests/test_engine_trading_schedules.py::test_market_day_drives_daily_capture_workers_from_separate_partitions
-ERROR tests/test_engine_trading_schedules.py::test_market_capture_rejects_unbound_dates_and_unrelated_templates
-```
-
-</details>

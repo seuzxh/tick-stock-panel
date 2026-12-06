@@ -203,7 +203,7 @@ def run_api_checks(
                 default_errors.append("legacy_routes")
             for name in (*ROUTED_CAPABILITIES, "adj_factor", "financial"):
                 row = by_id.get(name, {})
-                expected = "gxquotes" if name in ROUTED_CAPABILITIES else ""
+                expected = {"financial": "akshare", "adj_factor": "baostock"}.get(name, "gxquotes")
                 if (any(row.get(k) != expected for k in ("default", "current", "effective"))
                         or row.get("usable") is not bool(expected)):
                     default_errors.append(name)
@@ -709,7 +709,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     expectation = parser.add_mutually_exclusive_group()
     expectation.add_argument("--expect-provider")
     expectation.add_argument("--expect-gxquotes-defaults", action="store_true",
-                             help="Verify all nine routes, including disabled factors and financials")
+                             help="Verify all nine routes, including BaoStock factors and AKShare financials")
     parser.add_argument("--timeout", type=float, default=10.0)
     parser.add_argument("--strict", action="store_true")
     parser.add_argument("--output", type=Path)

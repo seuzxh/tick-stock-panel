@@ -160,8 +160,9 @@ def test_default_profile_audit(checker, change):
             if change == "wrong_default":
                 rows[0]["default"] = "tickflow"
             for name in ("financial", "adj_factor"):
-                value = "tickflow" if change == "unexpected_factor" and name == "adj_factor" else ""
-                rows.append(dict(id=name, default="", current=value, effective=value, usable=bool(value)))
+                default = "baostock" if name == "adj_factor" else "akshare"
+                value = "tickflow" if change == "unexpected_factor" and name == "adj_factor" else default
+                rows.append(dict(id=name, default=default, current=value, effective=value, usable=bool(value)))
         return httpx.Response(200, json=payload)
 
     with client_for(handler) as client:

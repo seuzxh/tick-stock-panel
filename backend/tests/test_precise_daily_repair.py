@@ -9,7 +9,7 @@ import pytest
 
 from app.market_time import CN_TZ
 from app.services import data_integrity, integrity_check, kline_sync
-from app.tickflow.repository import DataStore, KlineRepository
+from app.market_repository import DataStore, KlineRepository
 
 A, B = "600001.SH", "600002.SH"
 TODAY = date(2026, 10, 30)
@@ -190,7 +190,7 @@ def test_nontrading_cleanup_waits_for_all_required_source_rows(env, monkeypatch)
 
 def test_repair_requests_full_beijing_day_through_tickflow_adapter(env, monkeypatch):
     monkeypatch.setattr("app.services.preferences.get_daily_data_provider", lambda: "tickflow")
-    from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
+    from app.data_providers.runtime import Cap, CapabilityLimits, CapabilitySet
 
     requested = []
     def batch(symbols, **kwargs):
@@ -429,7 +429,7 @@ def test_repair_rejects_linked_history_and_preserves_outside_file(env, table):
 
 @pytest.mark.parametrize("asset,symbol", [("etf", "510300.SH"), ("index", "000001.SH")])
 def test_etf_and_index_repairs_never_write_stock_data(env, monkeypatch, asset, symbol):
-    from app.tickflow.repository import daily_dirname
+    from app.market_repository import daily_dirname
 
     stock_before = {p: p.read_bytes() for p in (env.root / "kline_daily").rglob("*.parquet")}
     for n in range(3):

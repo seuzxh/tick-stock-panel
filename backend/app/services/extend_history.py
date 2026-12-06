@@ -23,8 +23,8 @@ from datetime import date, datetime, timedelta
 from app.parquet import parquet_glob
 from app.services import kline_sync
 from app.services.pipeline_jobs import job_store
-from app.tickflow.capabilities import CapabilitySet
-from app.tickflow.repository import KlineRepository
+from app.data_providers.runtime import CapabilitySet
+from app.market_repository import KlineRepository
 
 logger = logging.getLogger(__name__)
 

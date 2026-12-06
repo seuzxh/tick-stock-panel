@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import polars as pl
 
 from app.services import kline_sync
-from app.tickflow.repository import DataStore, KlineRepository
+from app.market_repository import DataStore, KlineRepository
 
 
 def _write_instruments(data_dir, symbols: list[str]) -> None:

@@ -51,6 +51,13 @@ _ENRICHED_WARMUP_MAX_ATTEMPTS = 3
 _ENRICHED_WARMUP_PUBLISH_WAIT_SECONDS = 5.0
 
 
+def source_expr(columns: set[str]) -> str:
+    """History without provenance must not inherit today's configured provider."""
+    if "source" not in columns:
+        return "'unknown' AS source"
+    return "COALESCE(NULLIF(trim(source), ''), 'unknown') AS source"
+
+
 def _parquet_view_sql(name: str, glob: str) -> str:
     # DuckDB cannot bind parameters in CREATE VIEW.
     literal = glob.replace("'", "''")
@@ -239,73 +246,41 @@ class DataStore:
         传独立 cursor (rebuild_views/refresh_index_views), 初始化走根连接。
         """
         db = con if con is not None else self.db
-        daily_parts: list[str] = []
-        enriched_parts: list[str] = []
-        minute_parts: list[str] = []
-        inst_parts: list[str] = []
-
-        if self._has_parquet("kline_daily"):
-            daily_parts.append("""
-                SELECT symbol, date, open, high, low, close, volume, amount,
-                       'stock' AS asset_type, 'tickflow' AS source
-                FROM kline_daily
-            """)
-        if self._has_parquet("kline_index_daily"):
-            daily_parts.append("""
-                SELECT symbol, date, open, high, low, close, volume, amount,
-                       'index' AS asset_type, 'tickflow' AS source
-                FROM kline_index_daily
-            """)
-        if self._has_parquet("kline_etf_daily"):
-            daily_parts.append("""
-                SELECT symbol, date, open, high, low, close, volume, amount,
-                       'etf' AS asset_type, 'tickflow' AS source
-                FROM kline_etf_daily
-            """)
-
-        if self._has_parquet("kline_daily_enriched"):
-            enriched_parts.append("SELECT *, 'stock' AS asset_type, 'tickflow' AS source FROM kline_enriched")
-        if self._has_parquet("kline_index_enriched"):
-            enriched_parts.append("SELECT *, 'index' AS asset_type, 'tickflow' AS source FROM kline_index_enriched")
-        if self._has_parquet("kline_etf_enriched"):
-            enriched_parts.append("SELECT *, 'etf' AS asset_type, 'tickflow' AS source FROM kline_etf_enriched")
-
-        if self._has_parquet("kline_minute"):
-            minute_parts.append("""
-                SELECT symbol, datetime, open, high, low, close, volume, amount,
-                       'stock' AS asset_type, 'tickflow' AS source
-                FROM kline_minute
-            """)
-        if self._has_parquet("kline_etf_minute"):
-            minute_parts.append("""
-                SELECT symbol, datetime, open, high, low, close, volume, amount,
-                       'etf' AS asset_type, 'tickflow' AS source
-                FROM kline_etf_minute
-            """)
-
-        if self._has_parquet("instruments"):
-            inst_parts.append("""
-                SELECT symbol, name, code, exchange, 'stock' AS asset_type, 'tickflow' AS source
-                FROM instruments
-            """)
-        if self._has_parquet("instruments_index"):
-            inst_parts.append("""
-                SELECT symbol, name, code, NULL AS exchange, 'index' AS asset_type, 'tickflow' AS source
-                FROM instruments_index
-                WHERE coalesce(asset_type, 'index') != 'etf'
-            """)
-        if self._has_parquet("instruments_etf"):
-            inst_parts.append("""
-                SELECT symbol, name, code, NULL AS exchange, 'etf' AS asset_type, 'tickflow' AS source
-                FROM instruments_etf
-            """)
-
-        unions = {
-            "kline_daily_all": daily_parts,
-            "kline_enriched_all": enriched_parts,
-            "kline_minute_all": minute_parts,
-            "instruments_all": inst_parts,
+        unions: dict[str, list[str]] = {
+            "kline_daily_all": [], "kline_enriched_all": [],
+            "kline_minute_all": [], "instruments_all": [],
         }
+        for asset, suffix in (("stock", ""), ("index", "_index"), ("etf", "_etf")):
+            for dataset in ("daily", "minute", "enriched", "instruments"):
+                if asset == "index" and dataset == "minute":
+                    continue
+                catalog = dataset == "instruments"
+                view = f"instruments{suffix}" if catalog else f"kline{suffix}_{dataset}"
+                folder = "kline_daily_enriched" if view == "kline_enriched" else view
+                if not self._has_parquet(folder):
+                    continue
+                try:
+                    columns = {row[0] for row in db.execute(f"DESCRIBE {view}").fetchall()}
+                except duckdb.Error:
+                    logger.debug("skipping unreadable view %s", view, exc_info=True)
+                    continue
+                where = ""
+                if catalog:
+                    exchange = "exchange" if "exchange" in columns else "NULL AS exchange"
+                    fields = f"symbol, name, code, {exchange}"
+                    if asset == "index" and "asset_type" in columns:
+                        where = " WHERE coalesce(asset_type, 'index') != 'etf'"
+                elif dataset == "enriched":
+                    extra = sorted(columns & {"source", "asset_type"})
+                    fields = "* EXCLUDE (" + ", ".join(extra) + ")" if extra else "*"
+                else:
+                    when = "datetime" if dataset == "minute" else "date"
+                    fields = f"symbol, {when}, open, high, low, close, volume, amount"
+                target = "instruments_all" if catalog else f"kline_{dataset}_all"
+                unions[target].append(
+                    f"SELECT {fields}, '{asset}' AS asset_type, {source_expr(columns)} "
+                    f"FROM {view}{where}"
+                )
         for name, parts in unions.items():
             if not parts:
                 continue
@@ -2334,7 +2309,7 @@ class KlineRepository:
         if df.is_empty():
             return
         from app.indicators.pipeline import ENRICHED_STORAGE_COLS
-        storage_cols = [c for c in ENRICHED_STORAGE_COLS if c in df.columns]
+        storage_cols = [c for c in (*ENRICHED_STORAGE_COLS, "source") if c in df.columns]
         df_storage = df.select(storage_cols)
         self._write_daily_partition(df_storage, "kline_daily_enriched")
 
@@ -2349,7 +2324,7 @@ class KlineRepository:
         if df.is_empty():
             return
         from app.indicators.pipeline import ENRICHED_STORAGE_COLS
-        storage_cols = [c for c in ENRICHED_STORAGE_COLS if c in df.columns]
+        storage_cols = [c for c in (*ENRICHED_STORAGE_COLS, "source") if c in df.columns]
         df_storage = df.select(storage_cols)
         self._write_daily_partition(df_storage, "kline_index_enriched")
 
@@ -2364,7 +2339,7 @@ class KlineRepository:
         if df.is_empty():
             return
         from app.indicators.pipeline import ENRICHED_STORAGE_COLS
-        storage_cols = [c for c in ENRICHED_STORAGE_COLS if c in df.columns]
+        storage_cols = [c for c in (*ENRICHED_STORAGE_COLS, "source") if c in df.columns]
         df_storage = df.select(storage_cols)
         self._write_daily_partition(df_storage, "kline_etf_enriched")
 
@@ -2836,7 +2811,7 @@ class KlineRepository:
         merged_cache = merged_cache.sort(["symbol"])
 
         from app.indicators.pipeline import ENRICHED_STORAGE_COLS
-        storage_cols = [c for c in ENRICHED_STORAGE_COLS if c in df.columns]
+        storage_cols = [c for c in (*ENRICHED_STORAGE_COLS, "source") if c in df.columns]
         df_storage = df.select(storage_cols).sort(["symbol"])
         base = self.store.data_dir / table
         ds = dt.isoformat() if hasattr(dt, "isoformat") else str(dt)
@@ -2909,7 +2884,7 @@ class KlineRepository:
             return
 
         from app.indicators.pipeline import ENRICHED_STORAGE_COLS
-        storage_cols = [c for c in ENRICHED_STORAGE_COLS if c in df.columns]
+        storage_cols = [c for c in (*ENRICHED_STORAGE_COLS, "source") if c in df.columns]
         df_storage = df.select(storage_cols).sort(["symbol"])
         base = self.store.data_dir / table
         ds = dt.isoformat() if hasattr(dt, "isoformat") else str(dt)

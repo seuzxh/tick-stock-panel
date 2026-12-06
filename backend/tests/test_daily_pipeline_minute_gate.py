@@ -13,7 +13,7 @@ import pytest
 
 from app.jobs import daily_pipeline
 from app.services import data_integrity, preferences
-from app.tickflow.capabilities import CapabilitySet
+from app.data_providers.runtime import CapabilitySet
 
 
 def _run_pipeline(tmp_path: Path, monkeypatch, minute_provider: str) -> tuple[dict, list[dict]]:

@@ -312,7 +312,7 @@ def test_minute_price_indicators_tolerate_invalid_optional_trade_fields(client):
 
 def test_minute_evaluation_warms_up_during_daily_publication(client, tmp_path):
     from app.enriched_generation import EnrichedPublication
-    from app.tickflow.repository import DataStore, KlineRepository
+    from app.market_repository import DataStore, KlineRepository
 
     repo = KlineRepository(DataStore(tmp_path))
     client.app.state.repo = repo
@@ -499,7 +499,7 @@ def test_concurrent_windows_cannot_overwrite_each_others_library(client):
 def test_minute_history_version_tracks_repairs_factors_and_basis(
     tmp_path, monkeypatch, asset_type, minute_table, factor_table
 ):
-    from app.tickflow.repository import DataStore, KlineRepository
+    from app.market_repository import DataStore, KlineRepository
 
     repo = KlineRepository(DataStore(tmp_path))
     # A glob may contain Windows separators even when the test runs on Unix.
@@ -525,7 +525,7 @@ def test_minute_history_version_tracks_repairs_factors_and_basis(
 
 
 def test_minute_history_version_skips_cache_when_stat_fails(tmp_path, monkeypatch):
-    from app.tickflow.repository import DataStore, KlineRepository
+    from app.market_repository import DataStore, KlineRepository
 
     repo = KlineRepository(DataStore(tmp_path))
     day = date(2026, 1, 2)

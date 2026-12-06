@@ -7,7 +7,7 @@ import pytest
 from app import config
 from app.parquet import parquet_glob
 from app.services.kline_sync import _write_minute_partition
-from app.tickflow.repository import DataStore, KlineRepository
+from app.market_repository import DataStore, KlineRepository
 
 DAY = date(2026, 11, 25)
 

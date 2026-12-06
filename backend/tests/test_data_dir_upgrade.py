@@ -12,7 +12,7 @@ import pytest
 from app import desktop, secrets_store
 from app.config import settings
 from app.services import preferences
-from app.tickflow.repository import DataStore
+from app.market_repository import DataStore
 
 
 @pytest.fixture

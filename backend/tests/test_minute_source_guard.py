@@ -12,8 +12,8 @@ from app.data_providers.custom import loader
 from app.data_providers.custom.config import AuthConfig, CustomSourceConfig, DatasetConfig
 from app.services import kline_sync, minute_shared_pull, preferences
 from app.services.shared_work import WorkBusyError
-from app.tickflow.capabilities import Cap, CapabilitySet
-from app.tickflow.repository import DataStore, KlineRepository
+from app.data_providers.runtime import Cap, CapabilitySet
+from app.market_repository import DataStore, KlineRepository
 
 
 @pytest.fixture(autouse=True)

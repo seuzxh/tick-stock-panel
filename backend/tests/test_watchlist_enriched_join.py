@@ -630,7 +630,7 @@ def test_dates_etf_none_when_no_etf_in_watchlist(monkeypatch):
 def test_legacy_instrument_files_keep_one_watchlist_row(monkeypatch, tmp_path, date_columns):
     from app.config import settings
     from app.services import watchlist
-    from app.tickflow.repository import DataStore, KlineRepository
+    from app.market_repository import DataStore, KlineRepository
 
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     symbol = "600327.SH"

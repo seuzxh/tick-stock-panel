@@ -8,7 +8,7 @@ import polars as pl
 import pytest
 
 from app.services import kline_sync
-from app.tickflow.repository import DataStore, KlineRepository
+from app.market_repository import DataStore, KlineRepository
 
 
 def _daily(symbol: str, day: date) -> pl.DataFrame:

@@ -34,7 +34,7 @@ class _FakeCapSet:
         self._has = has_intraday_batch
 
     def has(self, cap) -> bool:
-        from app.tickflow.capabilities import Cap
+        from app.data_providers.runtime import Cap
 
         # 服务门控挂 INTRADAY_UNIVERSE, 修复轮用 INTRADAY_BATCH — 两者同档, 一起授/不授
         return self._has and cap in (Cap.INTRADAY_BATCH, Cap.INTRADAY_UNIVERSE)

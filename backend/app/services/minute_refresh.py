@@ -150,7 +150,7 @@ class MinuteRefreshService:
         if capset is None:
             return False
         try:
-            from app.tickflow.capabilities import Cap
+            from app.data_providers.runtime import Cap
 
             # 能力快照可能来自旧来源；单股 minute 不能冒充 full_minute。
             if self._resolve_custom()[1].startswith("unavailable:"):

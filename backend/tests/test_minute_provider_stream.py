@@ -304,8 +304,8 @@ def test_cancel_during_source_rate_wait_does_not_start_another_request(monkeypat
 def test_stream_failure_preserves_queryable_partitions_and_retry_is_idempotent(monkeypatch, tmp_path, asset_type):
     from polars.testing import assert_frame_equal
 
-    from app.tickflow.capabilities import CapabilitySet
-    from app.tickflow.repository import DataStore, KlineRepository
+    from app.data_providers.runtime import CapabilitySet
+    from app.market_repository import DataStore, KlineRepository
 
     repo = KlineRepository(DataStore(tmp_path))
     source = StreamSource(size=1, fail=True)

@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from app.api import indices
 from app.market_time import CN_TZ
-from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
+from app.data_providers.runtime import Cap, CapabilityLimits, CapabilitySet
 
 _fetch_minute_single = indices.kline_sync.fetch_minute_single
 

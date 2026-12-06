@@ -85,7 +85,7 @@ def _enforce_minute_beijing_wallclock(df: pl.DataFrame, *, source: str) -> pl.Da
     return df
 
 
-def _normalize_minute(df_in, default_symbol: str | None = None, *, source: str = "tickflow") -> pl.DataFrame:
+def _normalize_minute(df_in, default_symbol: str | None = None, *, source: str = "unknown") -> pl.DataFrame:
     """把 SDK 返回的分钟 K 数据规范成 canonical 列 (datetime 收口为北京墙钟)。"""
     if df_in is None or len(df_in) == 0:
         return pl.DataFrame()
@@ -144,7 +144,7 @@ def _normalize_minute(df_in, default_symbol: str | None = None, *, source: str =
             df = df.with_columns(pl.col(col).cast(pl.Float64, strict=False))
 
     keep = [c for c in CANONICAL_MINUTE_COLS if c in df.columns]
-    return df.select(keep)
+    return df.select(keep).with_columns(pl.lit(source).alias("source"))
 
 
 def _compact_klines_to_df(raw, default_symbol: str | None = None) -> pl.DataFrame:

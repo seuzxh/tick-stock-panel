@@ -15,7 +15,7 @@ from tivelo_data.cli import main
 from app.api.engine_jobs import router
 from app.services.engine_jobs.manager import EngineJobManager
 from app.services.engine_jobs.storage import JobStore
-from app.tickflow.repository import DataStore, KlineRepository
+from app.market_repository import DataStore, KlineRepository
 
 
 def test_v1_writer_to_hosted_capture_and_independent_reader(tmp_path, monkeypatch, capsys):

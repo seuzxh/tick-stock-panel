@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
+from app.data_providers.runtime import Cap, CapabilityLimits, CapabilitySet
 from app.tickflow.policy import _augment_custom_sources
 
 

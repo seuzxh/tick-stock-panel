@@ -18,7 +18,7 @@ from app.indicators import pipeline
 from app.jobs import daily_pipeline
 from app.jobs.daily_pipeline import _prune_partial_enriched_partitions
 from app.services import data_integrity, preferences
-from app.tickflow.capabilities import CapabilitySet
+from app.data_providers.runtime import CapabilitySet
 
 
 def _write_partition(base: Path, day: str, symbols: list[str]) -> None:

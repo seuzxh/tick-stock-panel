@@ -13,8 +13,8 @@ import polars as pl
 import pytest
 
 from app.services import index_sync, kline_sync
-from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
-from app.tickflow.repository import DataStore, KlineRepository
+from app.data_providers.runtime import Cap, CapabilityLimits, CapabilitySet
+from app.market_repository import DataStore, KlineRepository
 
 ETF = "588200.SH"
 PRE = date(2026, 3, 2)

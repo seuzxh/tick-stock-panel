@@ -16,7 +16,7 @@ from app.config import settings
 from app.data_providers import capabilities, custom
 from app.plugins.gxquotes import gateway
 from app.services import minute_adjust, preferences, provider_routing
-from app.tickflow.capabilities import CapabilitySet
+from app.data_providers.runtime import CapabilitySet
 
 URL = "/api/settings/gxquotes/migrate"
 

@@ -26,9 +26,9 @@ from app.market_time import cn_today
 from app.parquet import parquet_glob
 from app.services import index_sync, instrument_sync, kline_sync
 from app.services import preferences as _prefs
-from app.tickflow.capabilities import Cap, CapabilitySet
+from app.data_providers.runtime import Cap, CapabilitySet
 from app.tickflow.pools import get_pool
-from app.tickflow.repository import KlineRepository
+from app.market_repository import KlineRepository
 
 logger = logging.getLogger(__name__)
 

@@ -185,7 +185,8 @@ def test_custom_provider_normalizes_column_order_and_price_types(monkeypatch):
         ["600519.SH"], datetime(2026, 1, 15, 9, 25), datetime(2026, 1, 15, 15, 5), asset_type="stock",
     )
     assert fallback is False
-    assert df.columns == kline_sync.CANONICAL_MINUTE_COLS
+    assert df.columns == [*kline_sync.CANONICAL_MINUTE_COLS, "source"]
+    assert df["source"].to_list() == ["mock_src"]
     assert df.schema["volume"] == pl.Float64
 
 

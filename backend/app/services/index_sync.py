@@ -16,9 +16,9 @@ import polars as pl
 from app.indicators.pipeline import compute_enriched
 from app.parquet import parquet_glob, scan_daily_parquet
 from app.services import kline_sync, preferences
-from app.tickflow.capabilities import Cap, CapabilitySet
-from app.tickflow.rate_limits import chunked, min_batch, resolve_limit, sleep_between_batches
-from app.tickflow.repository import KlineRepository
+from app.data_providers.runtime import Cap, CapabilitySet
+from app.data_providers.rate_limits import chunked, min_batch, resolve_limit, sleep_between_batches
+from app.market_repository import KlineRepository
 
 logger = logging.getLogger(__name__)
 
@@ -123,7 +123,9 @@ def sync_index_instruments(
     frames: dict[str, pl.DataFrame] = {}
     for asset_type, enabled in (("index", pull_index), ("etf", pull_etf)):
         if enabled:
-            frames[asset_type] = _fetch_instruments_by_type(asset_type, provider_name)
+            frames[asset_type] = _fetch_instruments_by_type(asset_type, provider_name).with_columns(
+                pl.lit(provider_name).alias("source")
+            )
     if "index" in frames:
         repo.save_index_instruments(frames["index"])
     if "etf" in frames:
@@ -186,7 +188,7 @@ def _sync_custom_daily(
     ):
         if raw is None or raw.is_empty():
             continue
-        total_rows += persist_frame(raw)
+        total_rows += persist_frame(raw.with_columns(pl.lit(provider_name).alias("source")))
         logger.info("%s daily synced (custom %s): +%d rows", asset_label, provider_name, raw.height)
         del raw
         gc.collect()

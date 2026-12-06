@@ -53,7 +53,7 @@ def run():
         )
         from app.services.financial_sync import _merge_report_history
         from app.market_time import CN_TZ
-        from app.tickflow.repository import DataStore, KlineRepository
+        from app.market_repository import DataStore, KlineRepository
 
         settings.data_dir = root
         # The research does not exercise desktop legacy-data migration.

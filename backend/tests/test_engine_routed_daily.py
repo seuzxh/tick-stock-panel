@@ -263,7 +263,7 @@ def factor_input(bars):
 def test_routed_factor_permission_and_source_change(feed):
     from app.services.engine_jobs.preparation import source_provider
     from app.tickflow import policy
-    from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
+    from app.data_providers.runtime import Cap, CapabilityLimits, CapabilitySet
 
     spec = factor_input(routed())
     preferences.save({"adj_factor_provider": "tickflow"})
@@ -325,7 +325,7 @@ def test_different_daily_and_factor_sources_reach_both_free_views_through_worker
     from app import secrets_store
     from app.services import heavy_job_limiter
     from app.tickflow import policy
-    from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
+    from app.data_providers.runtime import Cap, CapabilityLimits, CapabilitySet
 
     monkeypatch.setattr(heavy_job_limiter, "_memory_admission_ok", lambda: True)
     bars = routed(end="2025-07-03T16:00:00Z")

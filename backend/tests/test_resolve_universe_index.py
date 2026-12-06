@@ -3,7 +3,7 @@ import polars as pl
 import pytest
 
 from app.jobs import daily_pipeline
-from app.tickflow.repository import DataStore, KlineRepository
+from app.market_repository import DataStore, KlineRepository
 
 
 @pytest.fixture()

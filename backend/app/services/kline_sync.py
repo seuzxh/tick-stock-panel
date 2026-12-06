@@ -39,10 +39,10 @@ from app.market_time import CN_TZ, cn_now, cn_today
 from app.parquet import parquet_glob, scan_daily_parquet
 from app.services import minute_adjust, preferences
 from app.services.shared_work import SharedWork, WorkBusyError
-from app.tickflow.capabilities import Cap, CapabilitySet
+from app.data_providers.runtime import Cap, CapabilitySet
 from app.tickflow.client import get_client
-from app.tickflow.rate_limits import chunked, resolve_limit, sleep_between_batches
-from app.tickflow.repository import KlineRepository, replace_with_retry
+from app.data_providers.rate_limits import chunked, resolve_limit, sleep_between_batches
+from app.market_repository import KlineRepository, replace_with_retry
 from app.tickflow.request_guard import (
     SDKCallTimeoutError as SDKCallTimeoutError,
 )
@@ -332,7 +332,7 @@ def iter_daily_frames(
             start_time=start_time, end_time=end_time, on_chunk_done=on_chunk_done,
         ):
             if not frame.is_empty():
-                yield frame
+                yield frame.with_columns(pl.lit(provider_name).alias("source"))
         return
     if not capset.has(Cap.KLINE_DAILY_BATCH):
         raise DailySourceUnavailableError("当前日K数据源不可用, 请检查数据源配置")
@@ -413,7 +413,7 @@ def sync_and_persist_daily_batch(
                     for df in chunks:
                         if not df.is_empty() and "symbol" in df.columns:
                             seen.update(df["symbol"].cast(pl.Utf8).unique().to_list())
-                        yield df
+                        yield df.with_columns(pl.lit(provider_name).alias("source"))
 
                 return _finalize(_persist_daily_chunks(
                     _tracking_chunks(iter_daily(
@@ -434,7 +434,7 @@ def sync_and_persist_daily_batch(
                 return _finalize(0)
             if "symbol" in df.columns:
                 seen.update(df["symbol"].cast(pl.Utf8).unique().to_list())
-            repo.append_daily(df)
+            repo.append_daily(df.with_columns(pl.lit(provider_name).alias("source")))
             d = repo.store.data_dir
             repo.refresh_view("kline_daily", parquet_glob(d / "kline_daily"))
             return _finalize(df.height)
@@ -1764,6 +1764,7 @@ def _valid_reload_minutes(
         *(column for column in CANONICAL_MINUTE_COLS if column in frame.columns and column != "amount"),
         pl.when(pl.col("amount").is_finite() & (pl.col("amount") >= 0)).then(pl.col("amount")).alias("amount")
         if "amount" in frame.columns else pl.lit(None, dtype=pl.Float64).alias("amount"),
+        *(["source"] if "source" in frame.columns else []),
     )
 
 

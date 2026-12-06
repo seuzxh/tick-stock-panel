@@ -10,7 +10,7 @@ from app.services.kline_sync import fetch_intraday_monitor_batch, intraday_monit
 from app.strategy import monitor_rules
 from app.strategy.intraday_signals import IntradaySignalEvaluator
 from app.strategy.monitor import MonitorRuleEngine
-from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
+from app.data_providers.runtime import Cap, CapabilityLimits, CapabilitySet
 
 
 def _minute_rows(prices: list[float]) -> pl.DataFrame:

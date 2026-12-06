@@ -15,7 +15,7 @@ from typing import Any
 import polars as pl
 
 from app.services.fs_utils import atomic_write_parquet
-from app.tickflow.capabilities import Cap, CapabilitySet
+from app.data_providers.runtime import Cap, CapabilitySet
 
 logger = logging.getLogger(__name__)
 

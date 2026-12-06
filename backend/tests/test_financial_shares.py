@@ -9,7 +9,7 @@ import pytest
 from app.api import data as data_api
 from app.indicators import pipeline
 from app.services import financial_sync
-from app.tickflow.capabilities import CapabilitySet
+from app.data_providers.runtime import CapabilitySet
 
 
 def _write_instruments(data_dir, symbols: list[str]) -> None:

@@ -32,8 +32,8 @@ from pathlib import Path
 
 import polars as pl
 
-from app.tickflow.capabilities import Cap
-from app.tickflow.rate_limits import (
+from app.data_providers.runtime import Cap
+from app.data_providers.rate_limits import (
     apply_safety_rpm,
     chunked,
     resolve_limit,
@@ -567,7 +567,7 @@ class DepthService:
         from app.tickflow.policy import tier_label
 
         capset = self._get_capset()
-        lim = capset.limits(__import__("app.tickflow.capabilities", fromlist=["Cap"]).Cap.DEPTH5_BATCH)
+        lim = capset.limits(__import__("app.data_providers.runtime", fromlist=["Cap"]).Cap.DEPTH5_BATCH)
         batch_size = (lim.batch if lim and lim.batch else 100)
         rpm = (lim.rpm if lim and lim.rpm else 30)
 

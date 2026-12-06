@@ -9,8 +9,8 @@ from app.data_providers.base import ProviderRequestError
 from app.market_time import CN_TZ
 from app.services import kline_sync, minute_gaps
 from app.services.shared_work import WorkBusyError
-from app.tickflow.capabilities import Cap, CapabilitySet
-from app.tickflow.repository import DataStore, KlineRepository
+from app.data_providers.runtime import Cap, CapabilitySet
+from app.market_repository import DataStore, KlineRepository
 
 DAY = date(2026, 11, 2)
 SYM = "600000.SH"

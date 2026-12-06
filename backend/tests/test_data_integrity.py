@@ -604,7 +604,7 @@ def test_pipeline_self_heals_snapshot_day(tmp_path, monkeypatch):
     from app.config import settings as app_settings
     from app.jobs import daily_pipeline
     from app.services import instrument_sync, kline_sync
-    from app.tickflow.repository import DataStore, KlineRepository
+    from app.market_repository import DataStore, KlineRepository
 
     today = datetime.now(CN_TZ).date()
     yesterday = _recent_trading_day_before(today)
@@ -657,7 +657,7 @@ def test_quotes_flush_partition_keeps_quote_ts_for_integrity_scan(tmp_path, monk
     monkeypatch.setattr("app.services.preferences.get_daily_data_provider", lambda: "tickflow")
     from app.services import kline_sync
     from app.tickflow import client as tf_client
-    from app.tickflow.repository import DataStore, KlineRepository
+    from app.market_repository import DataStore, KlineRepository
 
     snapshot_ms = _ts_ms(FRIDAY, time(11, 58))
 

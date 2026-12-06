@@ -76,7 +76,7 @@ def test_old_timestamp_is_not_hidden_by_current_partition_date(context):
 def test_restarted_cache_preserves_each_asset_quote_timestamp(tmp_path, asset, symbol):
     import polars as pl
 
-    from app.tickflow.repository import DataStore, KlineRepository
+    from app.market_repository import DataStore, KlineRepository
 
     repo = KlineRepository(DataStore(tmp_path))
     rows = pl.DataFrame([{**_row(), "symbol": symbol, "date": date(2026, 11, 6),

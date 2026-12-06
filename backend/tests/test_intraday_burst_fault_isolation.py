@@ -9,7 +9,7 @@ from unittest.mock import patch
 import polars as pl
 
 from app.services import kline_sync
-from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
+from app.data_providers.runtime import Cap, CapabilityLimits, CapabilitySet
 
 
 def _capset(batch: int = 2) -> CapabilitySet:

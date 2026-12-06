@@ -146,7 +146,7 @@ def test_empty_local_directory_does_not_trigger_tickflow(context):
 
 
 def test_repository_repeat_and_failure_preserve_catalog(context, tmp_path):
-    from app.tickflow.repository import DataStore, KlineRepository
+    from app.market_repository import DataStore, KlineRepository
 
     repo = KlineRepository(DataStore(tmp_path))
     assert index_sync.sync_index_instruments(repo) == 2
@@ -196,7 +196,7 @@ def test_pipeline_records_catalog_failure(context, tmp_path, monkeypatch):
 
     from app.jobs import daily_pipeline
     from app.services import data_integrity
-    from app.tickflow.capabilities import CapabilitySet
+    from app.data_providers.runtime import CapabilitySet
 
     monkeypatch.setattr(daily_pipeline.settings, 'data_dir', tmp_path)
     monkeypatch.setattr(preferences, 'load', lambda: {

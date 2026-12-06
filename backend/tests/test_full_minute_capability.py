@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import polars as pl
 
 from app.services.minute_refresh import MinuteRefreshService
-from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
+from app.data_providers.runtime import Cap, CapabilityLimits, CapabilitySet
 from app.tickflow.policy import _CACHE_SCHEMA_VERSION, _CAP_ALIASES, _load_tiers_yaml
 
 

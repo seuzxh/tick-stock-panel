@@ -248,7 +248,7 @@ def test_source_change_while_fetching_does_not_publish_old_quotes(market, monkey
 
 
 def test_many_visible_symbols_respect_capability_batch_limit(market, monkeypatch):
-    from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
+    from app.data_providers.runtime import Cap, CapabilityLimits, CapabilitySet
 
     service, quotes, _ = market
     service.set_app_state(SimpleNamespace(capabilities=CapabilitySet({Cap.QUOTE_BATCH: CapabilityLimits(batch=2)})))

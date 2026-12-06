@@ -13,8 +13,8 @@ import pytest
 from app.api import kline as kline_api
 from app.market_time import CN_TZ
 from app.services import kline_sync
-from app.tickflow.capabilities import Cap, CapabilitySet
-from app.tickflow.repository import DataStore, KlineRepository
+from app.data_providers.runtime import Cap, CapabilitySet
+from app.market_repository import DataStore, KlineRepository
 
 DAY = date(2026, 11, 5)
 ETF = "159558.SZ"

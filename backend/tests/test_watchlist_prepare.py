@@ -9,8 +9,8 @@ from fastapi.testclient import TestClient
 
 from app.api import kline, watchlist
 from app.services import kline_sync
-from app.tickflow.capabilities import CapabilitySet
-from app.tickflow.repository import DataStore, KlineRepository
+from app.data_providers.runtime import CapabilitySet
+from app.market_repository import DataStore, KlineRepository
 
 ETF = "159558.SZ"
 DAY = date(2026, 11, 4)

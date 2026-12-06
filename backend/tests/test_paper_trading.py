@@ -12,7 +12,7 @@ import pytest
 
 from app.market_time import CN_TZ
 from app.strategy import paper
-from app.tickflow.repository import DataStore, KlineRepository
+from app.market_repository import DataStore, KlineRepository
 
 SYM = "600519.SH"
 

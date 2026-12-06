@@ -20,7 +20,7 @@ from fastapi import HTTPException
 
 from app.services import kline_sync
 from app.services.minute_refresh import MinuteRefreshService
-from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
+from app.data_providers.runtime import Cap, CapabilityLimits, CapabilitySet
 
 _BJ = date(2026, 10, 23)
 _SYM = "600519.SH"

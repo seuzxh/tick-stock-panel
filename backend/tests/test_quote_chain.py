@@ -11,8 +11,8 @@ from app.api import intraday, kline
 from app.api import watchlist as watchlist_api
 from app.market_time import CN_TZ
 from app.services import preferences, quote_service, watchlist
-from app.tickflow.capabilities import CapabilitySet
-from app.tickflow.repository import DataStore, KlineRepository
+from app.data_providers.runtime import CapabilitySet
+from app.market_repository import DataStore, KlineRepository
 
 
 def test_three_assets_share_publication_and_readers_preserve_other_symbols(tmp_path, monkeypatch):

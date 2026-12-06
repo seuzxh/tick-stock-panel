@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from app.services import heavy_job_limiter, pipeline_jobs, preferences
 from app.services.heavy_job_limiter import HeavyJobLimiter
 from app.services.pipeline_jobs import JobCancelledError, JobStore, run_with_capacity
-from app.tickflow.repository import KlineRepository
+from app.market_repository import KlineRepository
 
 
 def wait_for(predicate, timeout=2):

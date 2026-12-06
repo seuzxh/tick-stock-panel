@@ -40,13 +40,13 @@ def _mock_minute_df(symbol: str = "600519.SH") -> pl.DataFrame:
 
 
 def _empty_capset():
-    from app.tickflow.capabilities import CapabilitySet
+    from app.data_providers.runtime import CapabilitySet
 
     return CapabilitySet()
 
 
 def _tickflow_minute_capset():
-    from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
+    from app.data_providers.runtime import Cap, CapabilityLimits, CapabilitySet
 
     return CapabilitySet({Cap.KLINE_MINUTE_BY_SYMBOL: CapabilityLimits()})
 
@@ -518,7 +518,7 @@ def test_sync_minute_batch_custom_empty_df_skips_on_segment(monkeypatch):
 
 def test_sync_and_persist_minute_custom_failure_does_not_call_tickflow(monkeypatch, tmp_path):
     """自定义源失败时，免费档增补的分钟能力不能触发 TickFlow 回退。"""
-    from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
+    from app.data_providers.runtime import Cap, CapabilityLimits, CapabilitySet
 
     provider = MagicMock()
     provider.get_minute.side_effect = httpx.TimeoutException("timeout")
@@ -868,7 +868,7 @@ def test_resolve_minute_provider_success_returns_provider(monkeypatch):
 def test_minute_allowed_resolver_exception_returns_false(monkeypatch):
     """权限入口复用安全 resolver, 插件注册异常不再穿透为 500。"""
     from app.api import kline as kline_api
-    from app.tickflow.capabilities import CapabilitySet
+    from app.data_providers.runtime import CapabilitySet
 
     monkeypatch.setattr(
         "app.services.preferences.get_minute_data_provider",
@@ -885,7 +885,7 @@ def test_minute_allowed_resolver_exception_returns_false(monkeypatch):
 
 def test_intraday_monitor_support_resolver_exception_fails_closed(monkeypatch):
     """所选自定义源无法解析时，分时监控不误报为 TickFlow 可用。"""
-    from app.tickflow.capabilities import Cap, CapabilitySet
+    from app.data_providers.runtime import Cap, CapabilitySet
 
     monkeypatch.setattr(
         kline_sync.preferences,
@@ -908,7 +908,7 @@ def test_intraday_monitor_support_resolver_exception_fails_closed(monkeypatch):
 
 def test_intraday_monitor_custom_failure_does_not_request_tickflow(monkeypatch):
     """分时监控批量取数遇到自定义源故障时，不尝试请求 TickFlow。"""
-    from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
+    from app.data_providers.runtime import Cap, CapabilityLimits, CapabilitySet
 
     provider = MagicMock()
     provider.get_minute.side_effect = httpx.TimeoutException("timeout")

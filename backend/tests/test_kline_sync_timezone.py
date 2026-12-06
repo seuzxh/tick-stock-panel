@@ -13,7 +13,7 @@ import polars as pl
 
 from app.market_time import CN_TZ
 from app.services import kline_sync
-from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
+from app.data_providers.runtime import Cap, CapabilityLimits, CapabilitySet
 
 
 def test_fetch_minute_single_window_is_beijing_wall_clock(monkeypatch):

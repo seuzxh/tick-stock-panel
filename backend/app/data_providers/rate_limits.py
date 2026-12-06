@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass
 from typing import TypeVar
 
-from app.tickflow.capabilities import Cap, CapabilitySet
+from app.data_providers.runtime import Cap, CapabilitySet
 
 T = TypeVar("T")
 

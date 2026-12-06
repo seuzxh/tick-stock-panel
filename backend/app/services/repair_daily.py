@@ -14,8 +14,8 @@ from pathlib import Path
 
 from app.market_time import CN_TZ, cn_today
 from app.parquet import parquet_glob
-from app.tickflow.capabilities import CapabilitySet
-from app.tickflow.repository import KlineRepository
+from app.data_providers.runtime import CapabilitySet
+from app.market_repository import KlineRepository
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +53,7 @@ def repair_integrity_issues(repo, capset, issues, *, backup_dir: Path, on_progre
 
     from app.indicators.pipeline import recompute_daily_symbols
     from app.services import daily_health, data_integrity, kline_sync
-    from app.tickflow.repository import daily_dirname
+    from app.market_repository import daily_dirname
 
     root = Path(repo.store.data_dir)
     targets = plan_daily_repair(issues)

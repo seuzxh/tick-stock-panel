@@ -140,7 +140,7 @@ def run_live(
     """
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    from app.tickflow.rate_limits import SAFETY_RPM_FACTOR, apply_safety_rpm
+    from app.data_providers.rate_limits import SAFETY_RPM_FACTOR, apply_safety_rpm
 
     if client is not None:
         # Test/injection path: do not import app.tickflow.client (pulls tickflow SDK).

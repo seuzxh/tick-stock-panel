@@ -9,7 +9,7 @@ from app.config import Settings, settings
 from app.data_providers import custom
 from app.services import minute_adjust, preferences
 from app.tickflow import policy
-from app.tickflow.capabilities import Cap, CapabilitySet
+from app.data_providers.runtime import Cap, CapabilitySet
 
 
 @pytest.fixture(autouse=True)

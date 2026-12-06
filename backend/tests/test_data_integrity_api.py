@@ -22,7 +22,7 @@ from app.services import (
 
 @pytest.fixture
 def app_env(tmp_path, monkeypatch):
-    from app.tickflow.repository import DataStore, KlineRepository
+    from app.market_repository import DataStore, KlineRepository
     store = pipeline_jobs.JobStore(store_dir=tmp_path / "jobs")
     monkeypatch.setattr(data, "job_store", store)
     monkeypatch.setattr(pipeline_jobs, "job_store", store)

@@ -112,6 +112,8 @@ def _fetch_instruments_via_provider() -> list[dict] | None:
         logger.warning("provider %s get_instruments 失败: %s", provider_name, e)
         return []
     rows = _flatten_instruments(items)
+    for row in rows:
+        row["source"] = provider_name
     logger.info("instruments via %s: %d stocks", provider_name, len(rows))
     return rows
 

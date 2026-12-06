@@ -151,7 +151,7 @@ def test_strategy_stream_reuses_published_daily_snapshot_after_source_updates(tm
     from app.config import settings
     from app.services import heavy_job_limiter
     from app.services.engine_jobs.manager import EngineJobManager
-    from app.tickflow.repository import DataStore, KlineRepository
+    from app.market_repository import DataStore, KlineRepository
 
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -797,7 +797,7 @@ def _mining_runtime_services(data_dir):
     from app.backtest.strategy import StrategyBacktestService
     from app.strategy import config as strategy_config
     from app.strategy.engine import StrategyEngine
-    from app.tickflow.repository import DataStore, KlineRepository
+    from app.market_repository import DataStore, KlineRepository
 
     store = DataStore(data_dir)
     repo = KlineRepository(store)
@@ -968,7 +968,7 @@ def test_spawn_robust_optimize_runs_k_segments_in_worker(tmp_path):
 
 
 def test_backtest_repository_defers_duckdb_until_sql(tmp_path, monkeypatch):
-    from app.tickflow.repository import DataStore, KlineRepository
+    from app.market_repository import DataStore, KlineRepository
 
     init_database = DataStore._open_database
     opens = []

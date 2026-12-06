@@ -23,8 +23,8 @@ def _tickflow_source(source, *, factors=False):
 
     from app import secrets_store
     from app.tickflow import client, policy
-    from app.tickflow.capabilities import Cap, CapabilitySet
-    from app.tickflow.rate_limits import resolve_limit
+    from app.data_providers.runtime import Cap, CapabilitySet
+    from app.data_providers.rate_limits import resolve_limit
 
     # Preview reads only the routed mode and cached limits. Never start an API probe.
     caps = policy.cached_tickflow_capabilities()

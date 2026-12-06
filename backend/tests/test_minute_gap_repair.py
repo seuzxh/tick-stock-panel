@@ -17,8 +17,8 @@ from app.services import heavy_job_limiter, pipeline_jobs, preferences
 from app.services.heavy_job_limiter import HeavyJobLimiter
 from app.services.kline_sync import sync_and_persist_minute
 from app.services.pipeline_jobs import JobStore
-from app.tickflow.capabilities import CapabilitySet
-from app.tickflow.repository import DataStore, KlineRepository
+from app.data_providers.runtime import CapabilitySet
+from app.market_repository import DataStore, KlineRepository
 
 
 def wait_for(predicate):

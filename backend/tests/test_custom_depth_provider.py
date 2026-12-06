@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, call
 
 from app.services import depth_service as depth_module
 from app.services.depth_service import DepthService
-from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
+from app.data_providers.runtime import Cap, CapabilityLimits, CapabilitySet
 
 
 def _service(*, batch: int = 2, rpm: int = 30) -> DepthService:

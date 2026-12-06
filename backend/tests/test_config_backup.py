@@ -859,7 +859,7 @@ def test_backup_cannot_change_local_routing_generation(src_env):
     preferences.save({"provider_routes_version": 2, "daily_data_provider": "gxquotes"})
     config_backup.apply_archive(data)
     assert preferences.load()["provider_routes_version"] == 2
-    assert preferences.get_daily_data_provider() == "other"
+    assert preferences.get_daily_data_provider() == "gxquotes"  # pending migration keeps local routes
 
 
 def test_backup_cannot_skip_minute_migration(src_env):

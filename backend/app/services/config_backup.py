@@ -506,10 +506,13 @@ def inspect_archive(data: bytes) -> dict[str, Any]:
     """解析备份并给出预览: 各类别条目数、与本地冲突数。不写任何文件。"""
     parsed = _parse_archive(data)
     cats: dict[str, dict[str, Any]] = {}
+    market_routes = {}
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         for entry in parsed.entries:
             if entry.category == "preferences":
-                _validate_preferences(_read_entry(archive, entry.name))
+                from app.data_providers.capabilities import DEFAULT_ROUTES
+                prefs = _validate_preferences(_read_entry(archive, entry.name))
+                market_routes = {k: prefs[k] for k in DEFAULT_ROUTES if k in prefs}
     for entry in parsed.entries:
         c = cats.setdefault(
             entry.category,
@@ -520,6 +523,7 @@ def inspect_archive(data: bytes) -> dict[str, Any]:
         if entry.category not in ("preferences", "secrets") and entry.target.exists():
             c["conflicts"] += 1
     return {
+        "market_routes": market_routes,
         "created_at": parsed.manifest.get("created_at", ""),
         "app_version": str(parsed.manifest.get("app_version", "")),
         # 以包内是否真的有 secrets 条目为准 (manifest 声明只作参考)。
@@ -563,13 +567,16 @@ def _validate_preferences(payload: bytes) -> dict:
 
     document = _validate_json_object(payload, what="偏好设置 ")
     # A configuration ZIP does not contain the corresponding price partitions.
-    from app.services.legacy_market import is_retired
+    from app.services.legacy_market import plan_routes
+    try:
+        resolved = plan_routes(document, legacy=True, factors_verified=bool(DEFAULT_ROUTES["adj_factor_provider"]))
+    except ValueError as exc:
+        raise ConfigBackupError("备份行情来源版本或配置无效") from exc
     document.pop("provider_routes_version", None)
     document.pop("provider_migration_id", None)
     _filter_retired(document)
-    for field in DEFAULT_ROUTES:
-        if is_retired(document.get(field)):
-            document.pop(field)
+    # A configuration restore is a partial merge. Never synthesize missing choices.
+    document.update({field: value for field, value in resolved.items() if field in document})
     if (any(str(document.get(k, "")).lower() == "gxquotes" for k in DEFAULT_ROUTES)
             and needs_minute_migration(_data_dir())):
         raise ConfigBackupError("恢复 GXQuotes 路由前，请在数据源设置中完成旧分钟库迁移")
@@ -808,7 +815,13 @@ def apply_archive(data: bytes, *, allow_overwrite: bool = False, categories: Ite
         from app.services import preferences
         from app.services.provider_routing import prepare_empty_minutes
 
-        preferences.save(prefs_payload)
+        from app.data_providers.capabilities import DEFAULT_ROUTES
+        from app.services.provider_routing import migration_pending, routing_lock
+        with routing_lock, preferences.mutation():
+            if migration_pending():
+                for field in DEFAULT_ROUTES:
+                    prefs_payload.pop(field, None)
+            preferences.save(prefs_payload)
         if any(k in prefs_payload for k in ("minute_data_provider", "full_minute_data_provider")):
             prepare_empty_minutes(_data_dir())
         _result("preferences")["imported"] += 1

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import json
+import threading
 import logging
 import os
 from pathlib import Path
@@ -62,7 +63,15 @@ def load() -> dict:
     return copy.deepcopy(_cache)
 
 
+_mutation = threading.RLock()
+
+
 def save(updates: dict) -> dict:
+    with _mutation:
+        return _save(updates)
+
+
+def _save(updates: dict) -> dict:
     """合并写入(不会清掉未提及的字段)。返回新内容。"""
     current = load()
     current.update({k: v for k, v in updates.items() if v is not None})
@@ -74,6 +83,11 @@ def save(updates: dict) -> dict:
 
 
 def clear(*keys: str) -> dict:
+    with _mutation:
+        return _clear(*keys)
+
+
+def _clear(*keys: str) -> dict:
     """清掉指定字段(留空清全部)。"""
     p = _path()
     if not p.exists():

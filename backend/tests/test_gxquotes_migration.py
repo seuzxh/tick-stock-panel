@@ -110,7 +110,9 @@ def test_failures_keep_original_prices_and_routes(tmp_path, client, monkeypatch,
     old = preferences.load()
     response = client.post(URL, json=body)
     assert response.status_code in (409, 500), response.text
-    assert preferences.load() == old
+    for _ in range(2):
+        provider_routing.initialize_routes(tmp_path)
+        assert preferences.load() == old
     assert not minute_adjust.minute_basis_is_raw(tmp_path)
     assert original == [p.read_bytes() for p in parts]
 
@@ -235,13 +237,16 @@ def test_changed_gateway_during_staging_aborts_switch(tmp_path, client, monkeypa
 def test_success_is_durable_when_credential_cleanup_interrupted(tmp_path, client, monkeypatch):
     from app import secrets_store
 
+    parts = [_sample(tmp_path), _sample(tmp_path, etf=True)]
     secrets_store.save({"tickflow_api_key": "obsolete", "ai_api_key": "retain-me"})
     (tmp_path / "capabilities.json").write_text("old")
     with monkeypatch.context() as patch:
         patch.setattr(secrets_store, "clear", Mock(side_effect=OSError("busy")))
         assert client.post(URL, json=_body()).status_code == 200
+    published = [p.read_bytes() for p in parts]
     for _ in range(2):
         provider_routing.initialize_routes(tmp_path)
+        assert [p.read_bytes() for p in parts] == published
         assert preferences.load()["provider_routes_version"] == 3
         assert secrets_store.load() == {"ai_api_key": "retain-me"}
         assert not (tmp_path / "capabilities.json").exists()
@@ -259,5 +264,33 @@ def test_second_rename_failure_restores_first_publication(tmp_path, client, monk
 
     monkeypatch.setattr(Path, "rename", interrupt)
     assert client.post(URL, json=_body()).status_code == 500
-    assert [p.read_bytes() for p in paths] == before
+    for _ in range(2):
+        provider_routing.initialize_routes(tmp_path)
+        assert [p.read_bytes() for p in paths] == before
     assert provider_routing.migration_pending()
+
+
+def test_restart_mid_rollback_after_aborted_dir_moved(tmp_path, client):
+    part = _sample(tmp_path)
+    before = part.read_bytes()
+    job = tmp_path / "provider_migrations/gxquotes-v3-test"
+    previous = job / "previous/kline_minute"
+    previous.parent.mkdir(parents=True)
+    (tmp_path / "kline_minute").rename(previous)
+    (job / "aborted-kline_minute").mkdir()
+    (job / "aborted-kline_minute/part.parquet").write_bytes(b"partial")
+    (tmp_path / "kline_minute").mkdir()
+    (job / "publishing").touch()
+    for _ in range(2):
+        provider_routing.initialize_routes(tmp_path)
+        assert part.read_bytes() == before
+
+
+def test_committed_workspace_survives_view_refresh_failure(tmp_path, client):
+    _sample(tmp_path)
+    client.app.state.repo.rebuild_views = Mock(side_effect=OSError("temp failure"))
+    assert client.post(URL, json=_body()).status_code == 200
+    for _ in range(2):
+        provider_routing.initialize_routes(tmp_path)
+        assert minute_adjust.minute_basis_is_raw(tmp_path)
+        assert not provider_routing.migration_pending()

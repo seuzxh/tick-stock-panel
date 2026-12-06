@@ -43,6 +43,7 @@ def data_source_stamp() -> tuple:
 
     data = load()
     data.pop("last_fetch_ms", None)
+    data.pop("financial_sync_times", None)
     data.pop("chart_indicators", None)
     data.pop("stock_preview_daily_bars", None)
     data.pop("stock_info_bar_layout", None)
@@ -100,6 +101,7 @@ def save(updates: dict) -> dict:
         current.update(updates)
         atomic_write_text(
             _path(), json.dumps(current, indent=2, ensure_ascii=False),
+            durable="provider_migration_id" in updates,
         )
         _invalidate_cache()
     return current

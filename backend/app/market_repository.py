@@ -20,6 +20,7 @@ import uuid
 from collections import OrderedDict
 from collections.abc import Callable
 from datetime import date, datetime
+from functools import wraps
 from datetime import time as dt_time
 from pathlib import Path
 
@@ -301,6 +302,19 @@ def _read_concurrency_env() -> int:
     except ValueError:
         return 3
     return min(max(value, 1), 16)
+
+
+def _consistent_prices(read):
+    """A pending workspace can switch stock/ETF price basis only between reads."""
+    @wraps(read)
+    def guarded(*args, **kwargs):
+        from app.services.provider_routing import migration_pending, routing_lock
+
+        if migration_pending():
+            with routing_lock:
+                return read(*args, **kwargs)
+        return read(*args, **kwargs)
+    return guarded
 
 
 class KlineRepository:
@@ -1553,6 +1567,7 @@ class KlineRepository:
     # 热路径: Polars 查询 (Chart / Screener / Signals / Intraday)
     # ================================================================
 
+    @_consistent_prices
     def get_daily(
         self,
         symbol: str,
@@ -1625,6 +1640,7 @@ class KlineRepository:
 
         return df
 
+    @_consistent_prices
     def get_daily_batch(
         self,
         symbols: list[str],
@@ -1671,6 +1687,7 @@ class KlineRepository:
         # 回退 scan_parquet
         return self._scan_daily_batch(symbols, start, end, columns)
 
+    @_consistent_prices
     def get_backtest_raw_daily(self, symbols, start: date, end: date) -> pl.DataFrame:
         """Read original OHLC from the date partitions, never from enriched prices."""
         from tivelo_contracts.errors import TiveloError
@@ -1731,6 +1748,7 @@ class KlineRepository:
             df = df.select(existing)
         return df
 
+    @_consistent_prices
     def get_etf_daily(
         self,
         symbol: str,
@@ -1844,6 +1862,7 @@ class KlineRepository:
         path = self._minute_dir_for(asset_type) / f"date={trade_date.isoformat()}" / "part.parquet"
         return str(path) if path.exists() else None
 
+    @_consistent_prices
     def get_minute(
         self,
         symbol: str,
@@ -1869,6 +1888,7 @@ class KlineRepository:
             logger.warning("分钟K查询失败: %s", e)
             return pl.DataFrame()
 
+    @_consistent_prices
     def get_minute_batch(
         self,
         symbols: list[str],
@@ -1896,6 +1916,7 @@ class KlineRepository:
             logger.warning("批量分钟K查询失败: %s", e)
             return pl.DataFrame()
 
+    @_consistent_prices
     def get_minute_range(
         self,
         symbols: list[str],
@@ -1929,6 +1950,7 @@ class KlineRepository:
             logger.warning("分钟K范围查询失败: %s", e)
             return pl.DataFrame()
 
+    @_consistent_prices
     def get_minute_by_dates(
         self,
         symbols: list[str],
@@ -1947,6 +1969,7 @@ class KlineRepository:
         """
         return self._maybe_adjust_minute(self._read_minute_dates(symbols, dates, asset_type), asset_type)
 
+    @_consistent_prices
     def get_minute_for_backtest(self, symbols, dates, asset_type="stock") -> pl.DataFrame:
         """Return trade-date exchange prices for replay and fills."""
         from app.services.minute_adjust import legacy_minutes_at_trade_price

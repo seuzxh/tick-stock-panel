@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import shutil
 import time
 import uuid
@@ -142,6 +143,30 @@ def prepare_empty_minutes(root: Path) -> None:
         minute_adjust.mark_minute_basis_raw(root)
 
 
+def _sync_directory(path: Path) -> None:
+    if os.name == "nt":
+        return
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _sync_table(table: Path) -> None:
+    for folder, _, names in os.walk(table, topdown=False):
+        for name in names:
+            with (Path(folder) / name).open("rb") as stream:
+                os.fsync(stream.fileno())
+        _sync_directory(Path(folder))
+
+
+def _move(source: Path, target: Path) -> None:
+    source.rename(target)
+    _sync_directory(target.parent)
+    _sync_directory(source.parent)
+
+
 def _finish_publication(root: Path, job: Path) -> None:
     """Preferences are committed. Cleanup is idempotent and retried before startup."""
     from app import secrets_store
@@ -179,8 +204,8 @@ def _recover_interrupted(root: Path) -> None:
             if old.is_dir():
                 live = root / table
                 if live.exists():
-                    live.rename(job / ("aborted-" + table))
-                old.rename(live)
+                    _move(live, job / f"aborted-{table}-{uuid.uuid4().hex}")
+                _move(old, live)
                 if table in _HISTORY:
                     from app.enriched_generation import bump_enriched_generation
                     bump_enriched_generation(root, _HISTORY[table])
@@ -295,6 +320,8 @@ def migrate_routes(state, expected_revision: str) -> dict[str, str]:
             snapshot = {k: prefs[k] for k in keys if k in prefs}
             atomic_write_text(previous / "routes.json", json.dumps(snapshot), durable=True)
             atomic_write_text(job / "publishing", job.name, durable=True)
+            _sync_directory(job.parent)
+            _sync_directory(root)
             tables = []
             if not minute_adjust.minute_basis_is_raw(root):
                 _stage_minutes(root, job)
@@ -315,8 +342,9 @@ def migrate_routes(state, expected_revision: str) -> dict[str, str]:
             if migration_preview(root)["revision"] != expected_revision:
                 raise MigrationBlockedError("行情源设置已变更，请刷新后重新确认")
             for table in tables:
-                (root / table).rename(previous / table)
-                (job / "stage" / table).rename(root / table)
+                _sync_table(job / "stage" / table)
+                _move(root / table, previous / table)
+                _move(job / "stage" / table, root / table)
                 if table in _HISTORY:
                     from app.enriched_generation import bump_enriched_generation
                     bump_enriched_generation(root, _HISTORY[table])
@@ -327,8 +355,12 @@ def migrate_routes(state, expected_revision: str) -> dict[str, str]:
         except Exception:
             _recover_interrupted(root)
             raise
-        _finish_publication(root, job)
-        rebuild = getattr(state.repo, "rebuild_views", None)
-        if rebuild:
-            rebuild()
+        try:
+            rebuild = getattr(state.repo, "rebuild_views", None)
+            if rebuild:
+                rebuild()
+        except Exception:
+            logger.warning("已发布新行情，重启时将重建视图并重试清理")
+        else:
+            _finish_publication(root, job)
     return target

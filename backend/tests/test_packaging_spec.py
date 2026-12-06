@@ -98,3 +98,15 @@ def test_open_data_plugins_in_desktop_and_server_distributions():
     assert '"run", "--no-sync"' in dockerfile
     release = (REPO_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
     assert "--extra desktop --extra open-data --extra legacy-cpu" in release
+
+
+def test_replacement_sources_are_checked_in_distribution():
+    installer = (REPO_ROOT / "packaging/tsp.iss").read_text(encoding="utf-8")
+    cleanup = installer.split("[InstallDelete]", 1)[1].split("[Files]", 1)[0]
+    assert r"{app}\_internal\tickflow-*.dist-info" in cleanup
+    assert r"{app}\_internal\tiers.yaml" in cleanup
+    assert r"{app}\data" not in cleanup
+    release = (REPO_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    assert 'subprocess.run([executable, "--check-market-sources"]' in release
+    docker = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert ".venv/bin/python -m app.market_install_check" in docker

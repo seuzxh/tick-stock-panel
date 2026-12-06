@@ -58,6 +58,13 @@ SKIP_DIRS = {
 FORBIDDEN = re.compile(r"tick[-_ ]?flow|tiers[._-]yaml", re.I)
 # Exact compatibility statements. Additional code even on these lines is rejected.
 ALLOWED = {
+    "packaging/tsp.iss": {
+        r'Type: files; Name: "{app}\_internal\tiers.yaml"',
+        r'Type: filesandordirs; Name: "{app}\_internal\tickflow-*.dist-info"',
+        r'Type: filesandordirs; Name: "{app}\_internal\tickflow"',
+    },
+    "backend/app/market_install_check.py": {'if (resources / "tiers.yaml").exists():'},
+    "backend/app/services/ai_provider.py": {'patterns = ("tsp-codex-run-*", "tickflow-codex-run-*")'},
     "backend/app/plugins/gxquotes/client.py": {
         'return host == "tickflow.org" or host.endswith(".tickflow.org")',
     },

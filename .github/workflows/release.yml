@@ -417,6 +417,7 @@ jobs:
                   install(installer, destination)
               assert installed_version(destination) == desktop_version
 
+          subprocess.run([executable, "--check-market-sources"], check=True, timeout=120)
           subprocess.run([executable, "--engine", "--report", report, "status"], check=True, timeout=120)
           status = json.loads(report.read_text(encoding="utf-8"))
           assert status["compatibility_lock"]["workbench"] == desktop_version

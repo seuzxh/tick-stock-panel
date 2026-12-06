@@ -1236,7 +1236,9 @@ def _sweep_stale_codex_run_dirs(*, max_age_s: float = 3600.0, force: bool = Fals
     _stale_sweep_done = True
     try:
         cutoff = time.time() - max_age_s
-        for path in Path(tempfile.gettempdir()).glob("tsp-codex-run-*"):
+        root = Path(tempfile.gettempdir())
+        patterns = ("tsp-codex-run-*", "tickflow-codex-run-*")
+        for path in (p for pattern in patterns for p in root.glob(pattern)):
             try:
                 if path.is_dir() and path.stat().st_mtime < cutoff:
                     _remove_tree_best_effort(path)

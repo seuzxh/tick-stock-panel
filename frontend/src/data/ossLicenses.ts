@@ -95,9 +95,9 @@ export const BACKEND_DEPENDENCIES: OssLicenseEntry[] = [
   { name: 'pyyaml', version: '6.0.3', license: 'MIT' },
   { name: 'sse-starlette', version: '3.4.4', license: 'BSD-3-Clause' },
   { name: 'tdxaidata', version: '1.2.2', license: 'MIT' },
-  { name: 'akshare', version: '1.20.74', license: 'ISC' },
+  { name: 'akshare', version: '1.20.74', license: 'MIT' },
   { name: 'baostock', version: '0.9.4', license: 'BSD' },
-  { name: 'mini-racer', version: '0.14.1', license: 'MIT' },
+  { name: 'mini-racer', version: '0.14.1', license: 'ISC' },
   { name: 'uvicorn', version: '0.47.0', license: 'BSD-3-Clause' },
   { name: 'winotify', version: '1.1.0', license: 'MIT' },
 ]

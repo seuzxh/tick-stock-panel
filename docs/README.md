@@ -16,21 +16,16 @@
 - [Data Providers](code-guide/data-providers.md) · [Services](code-guide/services.md) · [Tivelo Data](code-guide/tivelo-data.md)
 - [GXQuotes 默认配置、迁移与回退](gxquotes/usage-and-layout.md)
 
-## 行情数据调研
+## 行情接入与运维
 
-- [行情接口清单与新行情源接入对照](./market-data-interface-catalog.md)：需求分类、9 项通用能力、现有来源覆盖、字段口径与验收表。
-- [资料总览与完成状态](./market-data-research/README.md) · [17 项调研清单](./market-data-research-checklist.md)
-- 架构与链路
-    - [总体架构](./market-data-architecture.md) · [模块与字段血缘](./market-data-research/architecture.md)
-    - [实时行情](./market-data-realtime-flow.md) · [日线与分钟](./market-data-kline-flow.md) · [聚合分析](./market-data-analysis-flow.md)
-- 存储与数据结构
-    - 工作台：[物理存储](./market-data-research/storage.md) · [DuckDB 视图](./market-data-research/views.md)
-    - 研究引擎：[SQLite 索引](./market-data-research/research-index.md) · [原生结构与快照](./market-data-research/research-contracts.md)
-- 缓存与接入
-    - [缓存、版本与恢复](./market-data-research/cache-consistency.md)
-    - [Provider 转换契约](./market-data-research/provider-contracts.md) · [GXQuotes 接口与改造文档](./gxquotes/README.md) · [实施计划](./gxquotes/integration-plan.md)
-- 图集与验收
-    - [Archify 流程图](./market-data-research/diagrams/README.md) · [数据样例](./market-data-research/examples.md) · [验收与观测](./market-data-research/validation.md)
+- [行情接口清单](market-data-interface-catalog.md)和[当前架构](market-data-architecture.md)说明九项能力、来源、字段与覆盖边界。
+- [默认路由与升级](gxquotes-routing.md) · [GXQuotes 接口](gxquotes/README.md) · [研究采集与重放](gxquotes-engine-daily.md)
+- [实时行情](market-data-realtime-flow.md) · [日线与分钟](market-data-kline-flow.md) · [聚合分析](market-data-analysis-flow.md)
+- [验证记录](gxquotes/validation.md) · [交易日复验](gxquotes-trading-day.md)
+
+### 历史调研（迁移前）
+
+[原始调研目录](market-data-research/README.md)保留当时的架构、字段血缘、存储、视图、缓存与接口样例。旧模块路径和未完成项只适用于文中标注的版本。
 
 ## 使用工作台
 

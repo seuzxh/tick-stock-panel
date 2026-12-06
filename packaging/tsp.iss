@@ -81,6 +81,12 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
 
+[InstallDelete]
+; 只处理旧版发行包的文件。用户数据、配置与第三方插件目录保持原样。
+Type: files; Name: "{app}\_internal\tiers.yaml"
+Type: filesandordirs; Name: "{app}\_internal\tickflow-*.dist-info"
+Type: filesandordirs; Name: "{app}\_internal\tickflow"
+
 [Files]
 ; 把 PyInstaller 产出的整个文件夹搬进安装目录
 ; Source 路径相对于 .iss 文件所在目录

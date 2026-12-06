@@ -106,6 +106,11 @@ ENV STATIC_DIR=/app/static \
     TSP_DOCKER=1 \
     TSP_ENV_FILE=/app/.env
 
+# 完整镜像在构建时离线检查三种内置来源。保留自选依赖的精简构建。
+RUN case " $BACKEND_EXTRAS " in \
+      *" open-data "*) .venv/bin/python -m app.market_install_check ;; \
+    esac
+
 # Frontend 静态产物
 COPY --from=frontend-builder /build/dist ./static
 

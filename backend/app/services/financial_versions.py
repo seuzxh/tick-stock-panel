@@ -47,6 +47,14 @@ def _time(frame: pl.DataFrame, name: str) -> pl.Expr:
     )
 
 
+def revision_order(frame: pl.DataFrame) -> pl.Expr:
+    """A new observation of an older revision does not make that revision newer."""
+    announced = _time(frame, "announce_date")
+    if "revision_date" in frame.columns:
+        return pl.coalesce(_time(frame, "revision_date"), announced)
+    return announced
+
+
 def _timed(frame: pl.DataFrame) -> pl.DataFrame:
     required = {"symbol", "period_end", "announce_date", "observed_at"}
     if frame.is_empty() or not required.issubset(frame.columns):
@@ -61,8 +69,8 @@ def _timed(frame: pl.DataFrame) -> pl.DataFrame:
         times.append(revision)
     return (
         frame.filter(valid)
-        .with_columns(pl.max_horizontal(times).alias("_known_at"))
-        .sort(["symbol", "_known_at", "period_end", "observed_at"], maintain_order=True)
+        .with_columns(pl.max_horizontal(times).alias("_known_at"), revision_order(frame).alias("_revision"))
+        .sort(["symbol", "_known_at", "period_end", "_revision", "observed_at"], maintain_order=True)
     )
 
 
@@ -73,7 +81,9 @@ def select_known(frame: pl.DataFrame, as_of: datetime) -> pl.DataFrame:
     known = _timed(frame).filter(pl.col("_known_at") <= as_of.astimezone(UTC))
     if known.is_empty():
         return frame.clear()
-    return known.unique(["symbol", "period_end"], keep="last", maintain_order=True).drop("_known_at")
+    return (known.sort(["symbol", "period_end", "_revision", "_known_at"], maintain_order=True)
+            .unique(["symbol", "period_end"], keep="last", maintain_order=True)
+            .drop("_known_at", "_revision"))
 
 
 def daily_versions(frame: pl.DataFrame) -> pl.DataFrame:
@@ -89,8 +99,9 @@ def daily_versions(frame: pl.DataFrame) -> pl.DataFrame:
             _time(timed, "period_end").alias("_period"),
         )
         .filter(pl.col("_period") == pl.col("_period").cum_max().over("symbol"))
+        .filter(pl.col("_revision") == pl.col("_revision").cum_max().over("symbol", "period_end"))
         .unique(["symbol", "_effective"], keep="last", maintain_order=True)
-        .drop("_period", "_known_at")
+        .drop("_period", "_known_at", "_revision")
     )
 
 
@@ -112,15 +123,33 @@ def load_versions(root: Path, table: str) -> pl.DataFrame:
     """Read only committed partitions. Legacy latest rows without evidence stay display-only."""
     view, directory, parts = _paths(root, table)
     if not parts:
-        if view.exists() and "observed_at" in pl.read_parquet_schema(view):
-            return pl.read_parquet(view, glob=False)
+        # Early imports may be standalone evidence files. Pin one generation for
+        # the footer and payload so an atomic first publication cannot slip in.
+        try:
+            with view.open("rb") as handle:
+                if _PARTITIONS in pl.read_parquet_metadata(handle):
+                    return pl.DataFrame()
+                handle.seek(0)
+                if "observed_at" in pl.read_parquet_schema(handle):
+                    handle.seek(0)
+                    return pl.read_parquet(handle)
+        except FileNotFoundError:
+            pass
         return pl.DataFrame()
     frames = [pl.read_parquet(directory / f"{part}.parquet", glob=False) for part in parts]
     return pl.concat(frames, how="diagonal_relaxed")
 
 
+def _ratio_scale(frame: pl.DataFrame, multiplier: float) -> pl.DataFrame:
+    return frame.with_columns(
+        (pl.col(col) * multiplier).alias(col) for col in _PERCENT_FIELDS if col in frame.columns
+    )
+
+
 def legacy_metrics(frame: pl.DataFrame) -> pl.DataFrame:
     """AKShare stores ratios as fractions. Existing UI and factor thresholds use percent points."""
+    if "_ratios_decimal" in frame.columns:
+        return _ratio_scale(frame.drop("_ratios_decimal"), 100)
     if "source" not in frame.columns:
         return frame
     return frame.with_columns(
@@ -169,8 +198,16 @@ def publish_versions(root: Path, table: str, source: str, frame: pl.DataFrame, *
                 .with_columns(pl.coalesce("observed_at_first", "observed_at").alias("observed_at"))
                 .drop("observed_at_first")
             )
-        current = legacy_metrics(batch) if table == "metrics" else batch
-        latest = _merge_report_history(previous, current.drop("content_digest"))
+        current = batch.drop("content_digest")
+        if table == "metrics":
+            # Older latest views and plugin contracts use percentage points.
+            # Normalize before coalescing individual fields across sources.
+            if "_ratios_decimal" not in previous.columns:
+                previous = _ratio_scale(previous, .01)
+            if source != "akshare":
+                current = _ratio_scale(current, .01)
+            current = current.with_columns(pl.lit(True).alias("_ratios_decimal"))
+        latest = _merge_report_history(previous, current)
         partition = None
         if not revisions.is_empty():
             directory.mkdir(parents=True, exist_ok=True)

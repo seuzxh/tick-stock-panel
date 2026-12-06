@@ -145,10 +145,17 @@ def _merge_report_history(*frames: pl.DataFrame) -> pl.DataFrame:
     sort_keys = ["symbol", "period_end"] + (
         ["announce_date"] if "announce_date" in merged.columns else []
     )
+    if "revision_date" in merged.columns and "announce_date" in merged.columns:
+        from app.services.financial_versions import revision_order
+
+        merged = merged.with_columns(revision_order(merged).alias("_revision"))
+        sort_keys = ["symbol", "period_end", "_revision"]
+    if "observed_at" in merged.columns:
+        sort_keys.append("observed_at")
     # 公告日为空排在最前: 排到最后会让"公告日未知"的旧行在逐列 last() 时胜出,
     # 产出 announce_date 是新公告、数值却是旧值的自相矛盾行。symbol/period_end
     # 已在上面过滤掉空值, 不受该参数影响。
-    merged = merged.sort(sort_keys, nulls_last=False, maintain_order=True)
+    merged = merged.sort(sort_keys, nulls_last=False, maintain_order=True).drop("_revision", strict=False)
     value_cols = [c for c in merged.columns if c not in ("symbol", "period_end")]
     return (
         merged.group_by("symbol", "period_end")
@@ -321,7 +328,12 @@ def get_financial_df(data_dir: Path, table: str) -> pl.DataFrame:
     if not path.exists():
         return pl.DataFrame()
     try:
-        return pl.read_parquet(path, glob=False)
+        from app.services.financial_versions import legacy_metrics
+
+        frame = pl.read_parquet(path, glob=False)
+        if table == "metrics" and "_ratios_decimal" in frame.columns:
+            return legacy_metrics(frame)
+        return frame
     except (OSError, pl.exceptions.PolarsError) as e:
         logger.warning("读取 financials/%s 失败: %s", table, e)
         return pl.DataFrame()

@@ -312,3 +312,26 @@ def test_full_sync_publishes_each_table_and_restores_offline_status(tmp_path, mo
     for table in sync.FINANCIAL_TABLES:
         assert sync.get_financial_df(tmp_path, table)["table"].item() == table
         assert sync.table_coverage(tmp_path, table)["state"] == "complete"
+
+
+def test_late_stale_revision_never_supersedes_newer_report(tmp_path):
+    from app.services.financial_versions import daily_versions
+
+    for month, revision, ratio in ((5, "2025-05-01", .15), (6, "2025-04-01", .12)):
+        sample = _sample(ratio, datetime(2025, month, 5, tzinfo=UTC))
+        publish_versions(tmp_path, "metrics", "akshare", sample.with_columns(pl.lit(revision).alias("revision_date")))
+    evidence = load_versions(tmp_path, "metrics")
+    assert select_known(evidence, datetime(2025, 7, 1, tzinfo=UTC))["roe"].item() == .15
+    assert daily_versions(evidence)["roe"].to_list() == [.15]
+    assert pl.read_parquet(tmp_path / "financials/metrics/part.parquet")["roe"].item() == .15
+    assert sync.get_financial_df(tmp_path, "metrics")["roe"].item() == 15.
+
+
+def test_first_publication_race_does_not_read_latest_as_raw(tmp_path, monkeypatch):
+    from app.services import financial_versions as versions
+
+    stale = versions._paths(tmp_path, "metrics")
+    publish_versions(tmp_path, "metrics", "akshare", _sample())
+    monkeypatch.setattr(versions, "_paths", lambda *_: stale)
+    rows = load_versions(tmp_path, "metrics")
+    assert rows.is_empty() or "content_digest" in rows.columns

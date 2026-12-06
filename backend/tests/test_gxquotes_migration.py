@@ -338,6 +338,16 @@ def test_reset_runs_under_publication_barrier_after_writer_locks_release(tmp_pat
     lock = Lock()
     calls = []
 
+    from contextlib import contextmanager
+
+    @contextmanager
+    def paused():
+        calls.append("pause")
+        try:
+            yield
+        finally:
+            calls.append("resume")
+
     def reset():
         assert provider_routing.publishing.is_set()
         assert lock.acquire(blocking=False)
@@ -345,7 +355,7 @@ def test_reset_runs_under_publication_barrier_after_writer_locks_release(tmp_pat
         calls.append(True)
 
     client.app.state.quote_service = SimpleNamespace(
-        _fetch_lock=lock, is_paused=lambda: True, reset_source_cache=reset,
+        _fetch_lock=lock, is_paused=lambda: False, paused=paused, reset_source_cache=reset,
     )
     assert client.post(URL, json=_body()).status_code == 200
-    assert calls == [True]
+    assert calls == ["pause", True, "resume"]

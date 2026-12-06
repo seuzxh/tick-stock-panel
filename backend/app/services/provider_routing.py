@@ -247,8 +247,6 @@ def _pause_writers(state):
     with ExitStack() as guard:
         guard.enter_context(shared_heavy_job_limiter.slot("exclusive", timeout=1))
         quotes = getattr(state, "quote_service", None)
-        if quotes and not quotes.is_paused():
-            guard.enter_context(quotes.paused())
         for service, lock_name in ((quotes, "_fetch_lock"),
                                    (getattr(state, "minute_refresh", None), "_round_lock"),
                                    (state.repo, "_write_lock")):
@@ -314,7 +312,10 @@ def _stage_raw_history(root: Path, job: Path) -> list[str]:
 
 def migrate_routes(state, expected_revision: str) -> dict[str, str]:
     """Publish a confirmed preview with the preferences file as the commit point."""
-    with _publication():
+    with _publication(), ExitStack() as maintenance:
+        quotes = getattr(state, "quote_service", None)
+        if quotes and not quotes.is_paused():
+            maintenance.enter_context(quotes.paused())
         before = preferences.load().get("provider_migration_id")
         try:
             return _publish_routes(state, expected_revision)

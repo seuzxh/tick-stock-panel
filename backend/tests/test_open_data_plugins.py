@@ -3,6 +3,7 @@
 import multiprocessing
 import os
 import socket
+import struct
 import sys
 import threading
 import time
@@ -125,6 +126,26 @@ def test_interrupted_worker_is_reaped(cancelled):
     with pytest.raises(ProviderRequestError, match="取消" if cancelled else "超时"):
         run_isolated(time.sleep, 20, timeout=5 if cancelled else 0.2, cancel=cancel)
     assert set(multiprocessing.active_children()) <= before
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows uses message-oriented named pipes")
+@pytest.mark.parametrize("cancelled", [True, False])
+def test_interrupted_result_transfer_obeys_deadline_and_cancel(monkeypatch, cancelled):
+    from app.plugins.sdk_worker import run_isolated
+
+    context = multiprocessing.get_context("spawn")
+    receiver, sender = context.Pipe(duplex=False)
+    # A partially written Connection frame is readable but recv still needs the body.
+    os.write(sender.fileno(), struct.pack("!i", 1024))
+    monkeypatch.setattr(context, "Pipe", lambda *, duplex: (receiver, sender))
+    cancel = threading.Event()
+    if cancelled:
+        threading.Timer(0.2, cancel.set).start()
+    started = time.monotonic()
+    with pytest.raises(ProviderRequestError, match="取消" if cancelled else "超时"):
+        run_isolated(time.sleep, 2, timeout=5 if cancelled else 0.2, cancel=cancel)
+    assert time.monotonic() - started < 1.5
+    assert receiver.closed and sender.closed
 
 
 def test_baostock_rejects_non_query_methods():

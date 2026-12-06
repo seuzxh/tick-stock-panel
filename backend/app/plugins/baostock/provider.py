@@ -1,5 +1,6 @@
 """Discover BaoStock without opening a session during startup."""
 
+from collections.abc import Callable
 from datetime import date
 from importlib.util import find_spec
 from threading import Event
@@ -18,12 +19,23 @@ def availability() -> tuple[bool, str]:
     return True, ""
 
 
+class _SessionCancellation(Event):
+    """Let the session lock and SDK worker poll the owning job as well as close()."""
+
+    def __init__(self, cancelled: Callable[[], bool]):
+        super().__init__()
+        self._cancelled = cancelled
+
+    def is_set(self) -> bool:
+        return super().is_set() or self._cancelled()
+
+
 class Provider:
     name = "baostock"
 
-    def __init__(self):
+    def __init__(self, *, cancelled: Callable[[], bool] | None = None):
         self.config = SimpleNamespace(datasets={"adj_factor": None})
-        self._closed = Event()
+        self._closed = Event() if cancelled is None else _SessionCancellation(cancelled)
 
     def close(self) -> None:
         self._closed.set()

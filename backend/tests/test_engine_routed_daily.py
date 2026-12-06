@@ -361,15 +361,12 @@ def test_bao_capture_locks_semantics_and_confirms_each_empty_history(feed, monke
 @pytest.mark.parametrize("case, code", [
     ("cancel", ErrorCode.CANCELLED),
     ("failure", ErrorCode.SOURCE_UNAVAILABLE),
-    (403, ErrorCode.AUTHENTICATION_FAILED),
-    (429, ErrorCode.RATE_LIMITED),
     ("changed", ErrorCode.DATA_CONFLICT),
     ("migration", ErrorCode.SOURCE_UNAVAILABLE),
 ])
 def test_bao_discards_interrupted_capture_and_closes_handle(feed, monkeypatch, case, code):
     from app.data_providers.base import ProviderRequestError
     from app.plugins.baostock import session
-    from app.plugins.sdk_worker import SDKRequestError
 
     handles = []
     cancelled = threading.Event()
@@ -380,8 +377,6 @@ def test_bao_discards_interrupted_capture_and_closes_handle(feed, monkeypatch, c
             cancelled.set()
         elif case == "failure":
             raise ProviderRequestError("private")
-        elif isinstance(case, int):
-            raise SDKRequestError(case)
         elif case == "migration":
             preferences.save({"provider_routes_version": 2})
         else:
@@ -398,6 +393,56 @@ def test_bao_discards_interrupted_capture_and_closes_handle(feed, monkeypatch, c
     assert error.value.code == code
     assert "private" not in str(error.value)
     assert len(handles) == 1 and handles[0].is_set()
+
+
+@pytest.mark.parametrize("status, expected", [
+    ("blocked", ErrorCode.CANCELLED),
+    ("10001001", ErrorCode.AUTHENTICATION_FAILED),
+    ("10001006", ErrorCode.AUTHENTICATION_FAILED),
+    ("10001005", ErrorCode.RATE_LIMITED),
+    ("10005001", ErrorCode.SOURCE_UNAVAILABLE),
+])
+def test_bao_isolated_sdk_interruption_and_result_codes(feed, monkeypatch, tmp_path, status, expected):
+    import psutil
+
+    spec = bao_capture(routed())
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setenv("BAO_TEST_RESULT", status)
+    (tmp_path / "baostock.py").write_text(
+        """
+import os
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+status = os.environ["BAO_TEST_RESULT"]
+
+def login():
+    return SimpleNamespace(error_code=status if status == "10001005" else "0")
+
+def query_adjust_factor(**params):
+    if status == "blocked":
+        pid = Path(__file__).with_suffix(".pid")
+        pid.with_suffix(".tmp").write_text(str(os.getpid()))
+        pid.with_suffix(".tmp").replace(pid)
+        time.sleep(3)
+        Path(__file__).with_suffix(".finished").touch()
+    return SimpleNamespace(error_code=status, error_msg="private")
+
+def logout():
+    pass
+""", encoding="utf-8")
+    marker = tmp_path / "baostock.pid"
+    context = SyncContext(local_context().resolve_credentials, marker.exists, lambda *_: None)
+    provider = open_factor_source(feed.store, spec)
+    engine = DataEngine(feed.store.path("data"), FixedSourceResolver(provider, provider.configuration_digest))
+    with pytest.raises(TiveloError) as error:
+        engine.sync(engine.plan_sync(spec.request), context)
+    assert error.value.code == expected
+    assert "private" not in str(error.value)
+    if status == "blocked":
+        assert not (tmp_path / "baostock.finished").exists()
+        assert not psutil.pid_exists(int(marker.read_text()))
 
 
 @pytest.mark.parametrize("case", ["untyped_empty", "null_day", "zero", "outside", "wrong_symbol"])
@@ -1418,9 +1463,12 @@ def test_retry_after_publication_failure_reuses_sealed_facts(feed, monkeypatch, 
     from app.services.engine_jobs.models import stages
 
     fail = True
+    supervised = []
 
     def runner(task, *args, **kwargs):
         nonlocal fail
+        if task["node_id"] == "prices.sync_00":
+            supervised.append(task["native_data"])
         if task["node_id"] == "prices.publish_00" and fail:
             fail = False
             raise BacktestWorkerError("test publication interruption", code="RESOURCE_LIMIT")
@@ -1445,6 +1493,7 @@ def test_retry_after_publication_failure_reuses_sealed_facts(feed, monkeypatch, 
         job_id = manager.submit(request)["job_id"]
         first = drain(manager, job_id)
         assert first["nodes"]["prices.sync_00"]["status"] == "succeeded"
+        assert supervised == [kind == "baostock"]
         assert first["status"] == "failed" and len(feed.calls) == 1
         preferences.save({"daily_data_provider": "tickflow", "adj_factor_provider": "other"})
         manager.retry(job_id)

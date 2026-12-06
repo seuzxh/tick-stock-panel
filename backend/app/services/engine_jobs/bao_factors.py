@@ -60,7 +60,7 @@ class BaoFactorObservation(CNFactorObservation):
     def check_ready(self, context):
         super().check_ready(context)
         # The registry handle is shared with other workbench readers.
-        self.client = Provider()
+        self.client = Provider(cancelled=context.cancelled)
 
     def _read_window(self, symbols, lower, upper, context) -> dict:
         (symbol,) = symbols

@@ -3,7 +3,7 @@
 from threading import Event, Lock
 from time import monotonic
 
-from app.plugins.sdk_worker import REQUEST_TIMEOUT, run_isolated
+from app.plugins.sdk_worker import REQUEST_TIMEOUT, SDKRequestError, run_isolated
 
 _METHODS = {
     "query_trade_dates",
@@ -15,10 +15,24 @@ _METHODS = {
 }
 _session_lock = Lock()
 
+# BaoStock 0.9.4 reports protocol errors on the result object, including login
+# failures. Only the SDK worker's allow-listed statuses may cross the process boundary.
+_ERROR_STATUS = {
+    "10001001": 401,  # no login
+    "10001002": 401,  # invalid credentials
+    "10001005": 429,  # login count limit
+    "10001006": 403,  # insufficient access
+    "10001007": 403,  # activation required
+    "10001008": 401,  # missing username
+    "10001009": 401,  # missing password
+    "10001011": 403,  # blocked account
+    "10001012": 401,  # invalid key
+}
+
 
 def _check(result) -> None:
     if result.error_code != "0":
-        raise RuntimeError("BaoStock 请求失败")
+        raise SDKRequestError(_ERROR_STATUS.get(result.error_code))
 
 
 def _read(method: str, params: dict) -> list[dict]:

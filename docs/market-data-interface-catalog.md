@@ -1,22 +1,123 @@
 # 行情接口清单与新行情源接入对照
 
-本文按项目消费的数据能力整理接口，供评估供应商、编写适配器和验收换源使用。一个供应商端点可以覆盖多项能力，一项能力也可以组合多个端点实现；对接目标是标准输出与业务语义一致。
+评估新行情源时，先[按业务查接口](#market-data-groups)，再按第 2、3 节核对方法和字段。需要补齐 GXQuotes 的历史财务、股本或资讯时，可直接查看[免费开源来源的实测结果](#free-sources)。
 
-核查日期：2026-12-06。源码基线：`36817b5a6f6b20dee84b6180a841dd6b83bec32e`。本文中的实现状态均来自该版本的代码、清单及仓库文档，**本次未请求真实行情服务**。历史实测范围见 [GXQuotes 验证记录](gxquotes/validation.md)；供应商当前权限、延迟、覆盖和限额仍需在目标部署验证。
+> 工作台 0.4.4 开发版已内置 GXQuotes。新库默认使用其声明的七项能力，复权因子和财务留空。旧库升级见[迁移说明](gxquotes/usage-and-layout.md)。
+
+初次清单基于 `36817b5` 的代码和仓库文档。2026-12-06 按开发版更新分类，并补充基本面与免费开源来源的只读样本。其他行情实测范围见 [GXQuotes 验证记录](gxquotes/validation.md)。
 
 ## 1. 接入范围与分类
 
-| 分类 | 包含数据 | 当前接入位置 | 新源接入时需要完成什么 |
-| --- | --- | --- | --- |
-| 基础资料 | 股票、ETF、普通指数目录 | `instruments` 独立路由 | 完整证券名册、明确资产类型和交易所 |
-| 实时行情 | 全市场快照、按码补拉、指数补拉 | `realtime` 路由及其可选方法 | 全量与补拉覆盖、行情时间、量额和涨跌幅 |
-| 历史行情 | 原始日 K、除权事件、历史分钟 K | `daily`、`adj_factor`、`minute` 独立路由 | 时间区间、复权基准、历史深度和分页完整性 |
-| 盘中精细数据 | 全市场当日分钟、五档、L1 聚合明细 | `full_minute`、`depth5`、`trade_detail` 独立路由 | 批量容量、时间与成交量口径、权限边界 |
-| 财务与股本 | 指标、三大报表、历史股本 | `financial` 独立路由 | 子表覆盖、公告日期、报告期及历史可用性 |
-| 板块与市场辅助数据 | 板块目录、成分、反向归属、交易日历 | 扩展表、可选 Provider 方法、专用服务 | 明确实际调用方；不只增加能力声明 |
-| 独立研究数据 | 行情、因子、盘口观察、扩展值的版本化输入 | `tivelo-data` 独立契约 | 覆盖报告、可知时间、单位和快照版本 |
+<a id="market-data-groups"></a>
 
-前五类共 **9 个通用能力 ID**，以 [CAPABILITY_REGISTRY](../backend/app/data_providers/capabilities.py) 为准。能力按数据集选择来源，可以组合多家供应商；单个新插件无需实现全部能力。声明 `minute` 不会自动获得 `full_minute`，声明 `realtime` 也不代表支持五档。
+### 1.1 按业务查接口
+
+先按用途找数据，再看粒度和刷新方式。例如，市盈率和季报都属于基本面，市盈率随价格变化，季报按披露更新。普通指数和 ETF 属于不同资产，复用已有行情接口。下表的频率是采集建议，实际延迟、权限和容量需单独验收。
+
+| 分类 | 数据与工作台入口 | GXQuotes 接口或缺口 | 建议更新 | GXQuotes 接入状态 |
+| --- | --- | --- | --- | --- |
+| 基础资料 | M01 `instruments`，代码、名称、市场、资产类型 | [10006 证券目录](gxquotes/instruments.md) | 每日及上市、退市变更时 | 已接入，上市日需补源 |
+| 基本面 | 最新股本、财务摘要 | `10000` 标量属性，见 §1.2 | 披露或股本变动后核对 | 样本有值，插件尚未映射 |
+| 基本面 | 市值、PE、PB、股息率 | `10000` 估值属性，见 §1.2 | 盘中按需或收盘留存 | 样本有值，插件尚未映射 |
+| 基本面 | M09 `financial`，历史指标、三大报表、历史股本 | 缺完整报告期、公告日和股本变动历史 | 公告后增量，定期核对更正 | 未接入，见[免费补源核对](#free-sources) |
+| 低频行情 | M02 `daily`，原始日 K | [10002](gxquotes/daily-kline.md)，`klinetype=500`、`cqtype=0` | 收盘后同步 | 已接入 |
+| 低频行情 | M03 `adj_factor`，单次除权事件 | 尚未验证独立事件序列，K 线复权选项无法直接代替 | 除权日更新，定期回补 | 未接入 |
+| 低频行情 | X04 交易日历 | 目前由 Fuyao 专用服务提供 | 按年度预取，休市调整时更新 | 未接入 |
+| 分钟行情 | M05 `minute`，历史 1/5/15/30/60 分钟 K | [10002](gxquotes/minute-kline.md)，`klinetype` 依次为 501、502、565、566、567 | 按需回补、盘后校验 | 已接入 |
+| 分钟行情 | M06 `full_minute`，当日全市场 1 分钟 K | [10000，属性 501](gxquotes/full-minute.md)，最新窗口与断档修复 | 每分钟增量，定期修复 | 已接入，自动刷新面向股票 |
+| 高频行情（L1） | M04 `realtime`，全市场快照与按码补拉 | [10000 标量属性](gxquotes/realtime-snapshot.md)，595 为行情时间 | 盘中轮询，按需补拉 | 已接入 |
+| 高频行情（L1） | M07 `depth5`，买卖五档价量 | [10000，属性 24](gxquotes/depth5.md)，`Gear10` 只取前五档 | 盘中按标的刷新 | 已接入 |
+| 高频行情（L1） | M08 `trade_detail`，当日聚合成交明细 | [10003](gxquotes/trade-detail.md)，`detailtypes=504` | 盘中按需取最近 N 条 | 已接入，单次 1–1,500 条 |
+| Level-2（LV2） | 深度盘口、委托队列、逐笔委托和成交 | 独立 Action 见 §1.3 | 按档位或逐事件，需核验序号和补漏 | 无通用路由，未接入 |
+| 指数与 ETF | 普通指数目录、日 K、指数快照补拉 | `10006`（JHSIND）、`10002`、`10000`，快照用 `get_realtime_indices` | 目录和日线低频，快照盘中按需 | 复用 M01、M02、M04 |
+| 指数与 ETF | ETF 目录、日 K、按码快照 | `10006`（HSEFUND）、`10002`、`10000`，快照用 `get_realtime_symbols` | 同上，按 ETF 身份独立存储 | 复用 M01、M02、M04 |
+| 指数与 ETF | 普通指数成分、权重、调样历史 | 需另验指数编制方口径，板块成员无法替代 | 按生效日期留存版本 | 未接入 |
+| 板块与专题 | X01–X03 板块目录、成分、个股归属 | [10007 / 906](gxquotes/board-catalog.md)、[10005](gxquotes/board-members.md)、[10000 / 900、901、923](gxquotes/stock-board-relations.md) | 每日或变更时全量核对 | 已有可选方法，未自动发布 |
+| 板块与专题 | X05–X06 龙虎榜、竞价基准、资金流、排行 | 复盘服务和扩展表分开核验，见 §5 | 按竞价时段、收盘或专题要求 | 龙虎榜、竞价基准当前不可用 |
+| 公告与资讯 | 公司公告、个股新闻、市场快讯、研报索引 | 见[免费补源核对](#free-sources) | 公告按披露时间增量，快讯滚动采集，研报每日 | 未接入，单独保存来源、时间和原文链接 |
+
+M01–M09 是 [工作台注册表](../backend/app/data_providers/capabilities.py) 中的 **9 个通用能力**，X01–X06 是 §5 的扩展需求。按资产或用途重复列出的入口只计一次。独立研究引擎另按 §6 验收版本、可知时间和覆盖范围。
+
+### 1.2 基本面具体能取到哪些字段
+
+【实测确认】2026-12-06 通过授权网关只读查询贵州茅台、平安银行、宁德时代和中国平安。使用 `Action=10000`、`codes=600519|1,000001|0,300750|0,601318|1`、`routemarkets=0,1`、`count=4`、`outtype=1`，分批在 `props` 中指定下表属性。行情时间落在 2026-12-04，财报所属期仍需单独确认。
+
+| 基本面分组 | GXQuotes 属性 ID 与含义 | 原始值处理 | 可用范围 |
+| --- | --- | --- | --- |
+| 股本 | 1001 总股本、1040 流通股 | 股，直读 | 当前股本快照 |
+| 市值 | 550 总市值、552 流通市值 | ÷ 10⁴ 得元 | 四个样本与最新价乘对应股本一致 |
+| 估值 | 548 滚动市盈率、553 市净率、554 动态市盈率、555 静态市盈率 | ÷ 10³ 得倍数 | 各口径分列 |
+| 分红回报 | 556 股息率、1086 滚动股息率 | ÷ 10⁵ 得小数 | 这两个字段只表达比率 |
+| 资产负债 | 1010 总资产、1011 流动资产、1012 固定资产、1015 流动负债、1016 长期负债、1019 股东权益 | ÷ 10⁴ 得元 | 金融企业部分字段为零，需核对适用性 |
+| 盈利 | 1020 主营业务收入、1030 净利润、1037 ROE | 金额 ÷ 10⁴ 得元，ROE ÷ 10⁵ 得小数 | 避免将主营业务收入映射为营业总收入，归母净利润需另取 |
+| 每股指标 | 1033 每股收益、1082 每股现金流量 | ÷ 10⁶ 得元 | 最新值 |
+| 每股指标 | 1098 每股净资产、1100 上年度每股收益、1101 近四季度每股基本盈利 | 浮点元，直读 | 保留各自统计期 |
+
+**尚不能用于历史财务同步。** 四个样本的 `1000 FinanceDate` 均为 1，`1039 QYReport` 为 9，无法还原完整报告期与公告日。`1500 ListDate` 为空，1023 营业利润、1041 近四季度经营现金流、1042 近四季度净资产均为零，1043 上年营业收入均为 `-999999`。这些结果标为待核验，不能据此填入真实零值或历史数据。
+
+【文档确认】字段与缩放依据 TZT《行情3.0股票属性ID_v1.229.md》§1.2、§2，请求规则见《通用业务接口文档_v197.txt》参数格式说明及 10000 章节。[内置插件的快照请求](../backend/app/plugins/gxquotes/provider.py)尚未选择上述财务和估值属性。[财务同步](../backend/app/services/financial_sync.py)还要求按报告期处理五张子表。
+
+### 1.3 Level-2 单独验收
+
+【文档确认】TZT《行情3.0接口总览_v207.txt》§8「超级Level2接口」列出以下功能号。【未验证】本轮没有核验这些接口的网关权限、请求参数、字段结构、回补能力或吞吐量。当前插件均未接入。
+
+| 层次 | Action 与官方功能 | 换源时单独核对 |
+| --- | --- | --- |
+| 深度盘口 | `10080` 千档档位、`10081` 委托队列 | 可见档数、队列范围、快照时间和数量单位 |
+| 逐笔事件 | `10082` 逐笔委托、`10083` 逐笔明细 | 事件类型、撤单表示、成交与委托关联、序号及断线补漏 |
+| 统计与专题 | `10084` 分价统计、`10085` 分量统计、`10086` 拖拉机单、`10087` 超级 LV2 通用 | 统计窗口、算法口径及权限 |
+
+即使 `Gear10` 返回十档数组，项目也只发布五档。`DetailsOp` 一条记录可聚合多笔成交。不能据此判定已获得逐笔委托、逐笔成交或排队明细。
+
+<a id="free-sources"></a>
+
+### 1.4 免费开源补源核对
+
+**优先评估 AKShare 补齐财务五表和资讯，BaoStock 用于交叉核对季度指标、股本与上市日。** 2026-12-06 在隔离环境使用 [AKShare 1.20.74](https://github.com/akfamily/akshare) 和 [BaoStock 0.9.4](https://pypi.org/project/baostock/) 做只读抽样。下列请求均未提供个人密钥、购买套餐或消耗付费积分。AKShare 直接调用，BaoStock 使用默认匿名 `login()`，结束时 `logout()`。两者目前都未接入工作台。
+
+#### 基本面与基础资料
+
+| 要补的信息 | 实测接口与参数示例 | 样本结果与接入条件 |
+| --- | --- | --- |
+| 上市日期、公司简介、主营业务 | AKShare `stock_profile_cninfo("600519")`，BaoStock `query_stock_basic("sh.600519")` | 两个来源的上市日均为 2001-08-27。公司资料取巨潮，上市日写入目录前校验证券身份 |
+| 主营构成 | AKShare `stock_zygc_em("SZ000001")` | 返回报告日期、分类、主营收入及占比等，另核对披露时间 |
+| M09 · `metrics` | AKShare `stock_financial_analysis_indicator_em("600519.SH", indicator="按报告期")` | 104 行，含 `REPORT_DATE`、`NOTICE_DATE`、`UPDATE_DATE`。分别保留报告期、公告日和更新日 |
+| M09 · `income` | AKShare `stock_financial_report_sina("sh600519", indicator="利润表")` | 104 行，含营业收入、营业利润、归母净利润。平安银行的归母净利润列名不同，按报表类型映射 |
+| M09 · `balance_sheet` | 同一接口，`indicator="资产负债表"` | 104 行，银行与非金融企业的资产分类不同，按行业检查缺列 |
+| M09 · `cash_flow` | 同一接口，`indicator="现金流量表"` | 100 行，含经营活动产生的现金流量净额。各表按报告期关联，不能按行号拼接 |
+| M09 · `shares` | AKShare `stock_share_change_cninfo("600519", "20230101", "20251231")` | 8 行，含变动日期、公告日期、总股本和已流通股份。变动日与公告日分存，核验流通 A 股范围 |
+| 股本交叉核对 | AKShare `stock_zh_a_gbjg_em("600519.SH")` | 16 行，含变更日期与已上市流通 A 股，缺独立公告日 |
+| 季度指标与股本交叉核对 | BaoStock `query_profit_data("sh.600519", 2024, 4)`、`query_balance_data`、`query_cash_flow_data` | 可取 `statDate`、`pubDate` 和季度指标。盈利接口还返回总股本与流通股本，后两项接口以比率为主，无法提供完整三表 |
+
+**日期和单位核对。** 贵州茅台三张报表最新样本均为 2026-09-30，公告日为 2026-10-31。平安银行同一报告期公告日为 2026-10-24。两只股票的 2024 年报股本交叉核对如下，巨潮原值乘 10,000 后与 BaoStock 的股数相符。此换算仅限这项接口的样本，不能套用到全部 AKShare 接口。
+
+| 标的 | 变动日 / 报告期 | 两源公告日 | 巨潮总股本 / 已流通股份（原值） | BaoStock 总股本 / 流通股本（股） |
+| --- | --- | --- | --- | --- |
+| 贵州茅台 | 2024-12-31 | 2025-04-03 | 125619.78 / 125619.78 | 1,256,197,800 / 1,256,197,800 |
+| 平安银行 | 2024-12-31 | 2025-03-15 | 1940591.8198 / 1940557.1850 | 19,405,918,198 / 19,405,571,850 |
+
+[AKShare 财务与主营文档](https://akshare.akfamily.xyz/data/stock/stock_finance.html)列出了三表、股本和公告查询参数。[BaoStock 季频盈利文档](https://baostock.com/mainContent?file=seasonProfit.md)说明同一报告期只保留最新披露口径。
+
+**历史回测需核验披露版本。** 以[贵州茅台 2025 年三季报](https://static.cninfo.com.cn/finalpage/2025-10-30/1224764517.PDF)为例，巨潮公告和东方财富指标的 `NOTICE_DATE` 均为 2025-10-30。新浪利润表和现金流量表的同一报告期却返回「公告日期」2026-10-31，与东方财富的 `UPDATE_DATE` 相同。保留原公告、报告期、版本更新时间和首次采集时间。无法还原当时版本时，只用于最新展示，禁止把后续修订值回填到首次公告日。
+
+滚动四季度营业收入、经营现金流可按「本期累计值 + 上年全年值 − 上年同期累计值」计算。本次样本中，2026 年三季报、2025 年年报和 2025 年三季报均有对应字段。计算前逐期核对口径及可知时间，缺失或尚未披露时保留空值。
+
+#### 公告、新闻与研报
+
+| 用途 | AKShare 实测接口 | 当次返回 | 接入边界 |
+| --- | --- | --- | --- |
+| 法定公告 | `stock_zh_a_disclosure_report_cninfo(symbol="600519", start_date="20250401", end_date="20250430")` | 30 条，含公告标题、时间与原文链接 | 公告列表可按日期回补。样本时间为零点时只按日期使用，不推断盘中已知 |
+| 个股新闻 | `stock_news_em("600519")` | 10 条，含标题、内容字段、发布时间、来源和链接 | 近期关键词搜索，需核对标的关联并去重，不能保证全历史或全文 |
+| 市场快讯 | `stock_news_global_cls(symbol="全部")`、`stock_news_global_em()` | 财联社 20 条、东方财富 200 条 | 近期滚动窗口。财联社返回日期和时间，东方财富另含链接，均需自行留存增量 |
+| 券商研报 | `stock_research_report_em("600519")` | 783 条索引，含报告名称、机构、评级、日期和 PDF 链接 | 仅核验索引，未核验 PDF 下载、全文或转载权限 |
+
+公告以披露平台为准，新闻和研报分开存储。可先按来源、原文链接和发布时间去重，缺链接时用标题与时间辅助识别，再关联证券。资讯使用独立扩展表，避免混入 `financial`。接口范围见 [AKShare 研报、预测与资讯文档](https://akshare.akfamily.xyz/data/stock/stock_research.html)。
+
+额外抽查了 BaoStock `query_trade_dates` 和 `query_adjust_factor`，均返回数据。后者的因子口径与项目 M03 单次事件比率尚未对齐，暂不作为可替换项。
+
+**使用限制。** [AKShare 项目声明](https://github.com/akfamily/akshare#声明)将数据用途限定为学术研究。代码的开源许可与上游数据使用权分开核对。商业部署、全文存储或对外分发前需确认相应授权。样本只能证明当次可读取，尚未验证全市场覆盖、限流、长期稳定性和历史更正版本。
+
+### 1.5 接入位置
 
 前端 REST、SSE、Open API 和 MCP 是项目的数据消费出口。行情源适配器接入 Provider 或扩展数据入口，不需要逐个实现这些出口。路由和配置方式见 [Python 插件开发](plugin-development.md)、[HTTP YAML 数据源](custom-data-source.md)。
 
@@ -56,7 +157,7 @@
 | 聚合明细 | `get_trade_details(symbol, count=100)` → `list[dict]` | 当前契约 `count` 限定 1–1500；没有通用历史日期参数 |
 | 财务 | `get_financials(table, symbols, latest_only=...)` → Polars 表 | 调用方显式传 `latest_only`；不同实现的默认值不能作为通用保证 |
 
-实现依据：[插件契约](plugin-development.md#provider-接口契约)、[旧 Protocol](../packages/tivelo-data/src/tivelo_data/legacy/base.py)、[GXQuotes Provider](../examples/gxquotes-data-source/provider.py)、[行情服务](../backend/app/services/quote_service.py)、[分钟刷新](../backend/app/services/minute_refresh.py)。`app.data_providers.base` 是兼容导入；旧 `ProviderCapabilities` 没有列全当前 9 项能力，能力范围仍以注册表和插件声明为准。
+实现依据：[插件契约](plugin-development.md#provider-接口契约)、[旧 Protocol](../packages/tivelo-data/src/tivelo_data/legacy/base.py)、[GXQuotes Provider](../backend/app/plugins/gxquotes/provider.py)、[行情服务](../backend/app/services/quote_service.py)、[分钟刷新](../backend/app/services/minute_refresh.py)。`app.data_providers.base` 是兼容导入；旧 `ProviderCapabilities` 没有列全当前 9 项能力，能力范围仍以注册表和插件声明为准。
 
 ## 3. 标准字段与口径
 
@@ -100,7 +201,7 @@
 
 “已声明”表示仓库中的实现或清单提供了入口，**不表示当前账号有权限、全资产覆盖或已在部署中启用**。“未声明”只描述本项目适配器，不评价供应商所有产品能力。
 
-| 能力 | TickFlow 内置链路 | Fuyao 插件 | TdxQuant 插件 | GXQuotes 外置插件 |
+| 能力 | TickFlow 内置链路 | Fuyao 插件 | TdxQuant 插件 | GXQuotes 内置插件 |
 | --- | --- | --- | --- | --- |
 | `instruments` | 已接入 | 未声明 | 未声明 | 已声明，股票/ETF/普通指数 |
 | `daily` | 已接入 | 已声明，股票日线 | 已声明 | 已声明，原价 |
@@ -112,7 +213,7 @@
 | `trade_detail` | 注册表明确不支持 | 未声明 | 未声明 | 已声明，当日 L1 聚合明细 |
 | `financial` | 已接入；`shares` 还需检查 SDK 方法 | 已声明；`shares` 返回空，`metrics` 仅最新一期 | 未声明 | 未声明 |
 
-证据：[TickFlow Provider](../backend/app/data_providers/tickflow_provider.py)、[能力矩阵](../backend/app/data_providers/capabilities.py)、[Fuyao 清单](../backend/app/plugins/fuyao/plugin.yaml)及 [Provider](../backend/app/plugins/fuyao/provider.py)、[TdxQuant 清单](../backend/app/plugins/tdxquant/plugin.yaml)及 [Provider](../backend/app/plugins/tdxquant/provider.py)、[GXQuotes 清单](../examples/gxquotes-data-source/plugin.yaml)。TickFlow 的财务和全量分钟由专门服务承接，不应仅凭 Provider 类的方法列表判断支持范围。
+证据：[TickFlow Provider](../backend/app/data_providers/tickflow_provider.py)、[能力矩阵](../backend/app/data_providers/capabilities.py)、[Fuyao 清单](../backend/app/plugins/fuyao/plugin.yaml)及 [Provider](../backend/app/plugins/fuyao/provider.py)、[TdxQuant 清单](../backend/app/plugins/tdxquant/plugin.yaml)及 [Provider](../backend/app/plugins/tdxquant/provider.py)、[GXQuotes 清单](../backend/app/plugins/gxquotes/plugin.yaml)。TickFlow 的财务和全量分钟由专门服务承接，不应仅凭 Provider 类的方法列表判断支持范围。
 
 ### 4.1 已有上游接口到项目能力的映射
 
@@ -134,7 +235,7 @@
 | GXQuotes | `Action=10003`，属性 504 | 当日 L1 聚合成交明细 |
 | GXQuotes | `10007/906`、`10005`、`10000/900/901/923` | 板块目录、成分、个股所属板块；均为可选方法 |
 
-来源：[Fuyao Client](../backend/app/plugins/fuyao/client.py)、[TdxQuant Client](../backend/app/plugins/tdxquant/client.py)、[GXQuotes 接口导航](gxquotes/README.md)。GXQuotes 协议映射为【文档确认】，依据仓库各接口页所引 TZT《行情3.0接口总览 v207》《通用业务接口文档 v197》对应 Action 章节及《股票属性 ID v1.229》第 2 章；本次在线行为【未验证】。原始协议值与 SDK 已解码值应分别转换，不得重复缩放。
+来源：[Fuyao Client](../backend/app/plugins/fuyao/client.py)、[TdxQuant Client](../backend/app/plugins/tdxquant/client.py)、[GXQuotes 接口导航](gxquotes/README.md)。GXQuotes 协议映射为【文档确认】，依据仓库各接口页所引 TZT《行情3.0接口总览 v207》《通用业务接口文档 v197》对应 Action 章节及《股票属性 ID v1.229》第 2 章。各接口实测范围以第 1 节及对应验证记录为准。原始协议值与 SDK 已解码值应分别转换，避免重复缩放。
 
 ## 5. 通用路由之外的项目需求
 
@@ -202,6 +303,8 @@ GXQuotes 板块身份使用 `gxquotes:<category>:<code>` 和原生市场信息�
 | 来源身份 | 名称、Provider ID、SDK/API 版本、目标 TSP 版本 |
 | 接入形式 | 工作台 HTTP YAML / Python ZIP / 独立研究 Provider / 双端 |
 | 能力范围 | M01–M09 中本次接管项，X01–X06 是否需要额外接线 |
+| 业务分类 | 按 §1.1 逐项填写用途、数据粒度、建议刷新频率、L1/LV2 权限和历史回补方式 |
+| 成本与使用范围 | 注册、密钥、积分、购买、调用额度、商用及再分发限制分别确认 |
 | 资产范围 | 沪/深/北股票、ETF、普通指数、板块分别覆盖哪些；退市/停牌是否可查 |
 | 请求映射 | 每项能力对应的 URL/SDK 方法、参数、鉴权方式、响应路径 |
 | 字段映射 | 上游字段→标准字段→类型→单位转换→空值规则→证据 |
@@ -209,7 +312,7 @@ GXQuotes 板块身份使用 `gxquotes:<category>:<code>` 和原生市场信息�
 | 复权/因子 | 原始价参数、事件/累计口径、锚点、与所选日线源的配对样本 |
 | 批量容量 | 每页标的数、记录上限、分页方式、并发、限流、超时与重试 |
 | 快照质量 | 请求标的数/返回数、缺标的、行情时间分布、整轮耗时、失败发布规则 |
-| 财务/关系数据 | 子表与报告期覆盖、公告日、板块分类体系、全量替换与历史可知性 |
+| 财务/关系数据 | 子表与报告期覆盖、首次公告日与修订日、板块分类体系、全量替换与历史可知性 |
 | 失败与恢复 | 无数据/无权限/超时/结构变化/部分批次失败的区分与重试路径 |
 | 证据与上线 | 离线用例、真实只读样本及日期、未验证项、路由切换与回退方法 |
 
@@ -224,11 +327,13 @@ GXQuotes 板块身份使用 `gxquotes:<category>:<code>` 和原生市场信息�
 - [ ] 分钟时间、午休、跨日、bar 起止标记和频率正确；历史区间不足明确报告。
 - [ ] 多页/重复页/漏页/中途失败都验证发布结果；合法空与请求失败区分。
 - [ ] 快照主轮与自选、详情、指数补拉去重；旧时间戳不会标记为实时。
-- [ ] 财务分别验证五张子表；板块成分验证新增、删除、空板与部分拉取失败。
+- [ ] 财务逐表核对报告期、原始披露日和版本更新时间。选取有后续修订的报告，验证历史查询不会提前读到更正值。
+- [ ] 股本逐项核对股与万股、流通范围、变动日与公告日。板块成分验证新增、删除、空板与部分拉取失败。
+- [ ] 资讯分别验证来源、时间精度、滚动窗口、去重和原文链接。确认内容的存储、展示和分发权限。
 - [ ] 取消、重载、换源时在途请求和资源释放正确，原来源仍可恢复路由。
 - [ ] 记录只读实测范围与未覆盖项；代码测试通过不等同于线上权限、容量或延迟已达标。
 
-可复用测试入口：[GXQuotes 标准能力](../backend/tests/test_gxquotes_provider.py)、[全量分钟](../backend/tests/test_gxquotes_full_minute.py)、[板块](../backend/tests/test_gxquotes_concept.py)、[实时报价补拉](../backend/tests/test_quote_demand.py)、[新鲜度](../backend/tests/test_quote_freshness.py)。这些是后续适配器的验收参考，本次文档整理不代表重新执行了行情联调。
+可复用测试入口包括 [GXQuotes 标准能力](../backend/tests/test_gxquotes_provider.py)、[全量分钟](../backend/tests/test_gxquotes_full_minute.py)、[板块](../backend/tests/test_gxquotes_concept.py)、[实时报价补拉](../backend/tests/test_quote_demand.py)和[新鲜度](../backend/tests/test_quote_freshness.py)。第 1 节的只读抽样未覆盖全量行情联调。
 
 ## 9. 维护方式
 

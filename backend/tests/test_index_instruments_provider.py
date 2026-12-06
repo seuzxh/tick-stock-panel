@@ -113,7 +113,8 @@ def test_both_disabled_is_noop(context):
 
 
 @pytest.mark.parametrize('endpoint', ['/sync_instruments', '/sync_daily'])
-def test_api_unavailable_returns_identifiable_error(context, endpoint):
+def test_api_unavailable_returns_identifiable_error(context, endpoint, monkeypatch):
+    monkeypatch.setattr("app.services.preferences.get_daily_data_provider", lambda: "tickflow")
     context.provider.complete_instrument_types = ()
     app = FastAPI()
     app.include_router(indices.router)

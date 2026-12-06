@@ -258,7 +258,7 @@ def get_minute_refresh_interval() -> int:
     )
 
 
-# ===== 数据源选择 (默认 TickFlow；第一阶段仅日K切换入口) =====
+# ===== 数据源选择（新工作台使用能力注册表，旧工作台保留原默认值） =====
 
 DATA_SOURCE_JOB_TIMEOUT_MIN_S = 60
 
@@ -372,7 +372,11 @@ def set_backtest_worker_rss_limit_gib(gib: int) -> int:
 
 def _configured_provider(pref_key: str) -> str:
     """保留失效源及旧非法值；仅从未设置的字段沿用默认源。"""
-    return str(load().get(pref_key, "tickflow") or "").lower()
+    from app.data_providers.capabilities import DEFAULT_ROUTES
+
+    data = load()
+    default = "tickflow" if data.get("provider_routes_version") == 1 else DEFAULT_ROUTES[pref_key]
+    return str(data.get(pref_key, default) or "").lower()
 
 
 def configured_daily_data_provider() -> str:

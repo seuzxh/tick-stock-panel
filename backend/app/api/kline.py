@@ -854,7 +854,7 @@ def get_minute_batch(request: Request, body: dict):
 
     - 本地优先: 先从 kline_minute parquet 读, 完整的直接用
     - 缺失补拉: 本地不完整的 symbol 用 sync_minute_batch 批量实时拉 (不落库)
-    - 需 Pro+ 权限 (kline.minute.batch)
+    - 需可用的分钟数据源，或健康的全量分钟服务
     """
     from datetime import datetime
 
@@ -889,13 +889,14 @@ def get_minute_batch(request: Request, body: dict):
     repo = request.app.state.repo
     capset = request.app.state.capabilities
 
-    # 权限守卫: 分钟K批量补拉是 Pro+ 能力; 但本地读不消耗 provider 配额 ——
+    # 权限守卫: 分钟K批量补拉需当前源可用; 但本地读不消耗 provider 配额 ——
     # 全量分钟服务健康 (正持续写本地分区) 时放行, 避免"数据在盘上却 403"。
     # is_healthy() 纯内存 O(1), 不加热路径成本。
-    if not capset.has(Cap.KLINE_MINUTE_BATCH):
+    minute_allowed = _minute_allowed(capset)
+    if not minute_allowed:
         svc = getattr(request.app.state, "minute_refresh", None)
         if svc is None or not svc.is_healthy():
-            raise HTTPException(status_code=403, detail="需要 Pro+ 权限 (kline.minute.batch)")
+            raise HTTPException(status_code=403, detail="当前分钟数据源不可用，请检查数据源配置")
 
     trade_date = date.fromisoformat(trade_date_str) if trade_date_str else cn_today()
 
@@ -1020,7 +1021,7 @@ def get_minute_batch(request: Request, body: dict):
     live_map: dict[str, pl.DataFrame] = {}
 
     def _pull(asset: str, sym_list: list[str], start: datetime) -> None:
-        if not sym_list:
+        if not sym_list or not minute_allowed:
             return
         raw_basis = minute_adjust.minute_basis_is_raw(repo.store.data_dir)
         from app.services.minute_shared_pull import pull
@@ -1183,7 +1184,7 @@ def get_minute(
 
     - 本地有完整数据(240条) → 直接返回
     - 本地无数据或不完整 → 从有效分钟数据源实时拉取返回(不写入)
-    - 自定义源失败时, 仅具备 TickFlow 单股分钟能力才回退 TickFlow
+    - 只访问当前分钟数据源，失败时保留可用的本地数据
     - live=true 且当日连续竞价时段 → 跳过本地优先直接实时拉取:
       盘中分钟增量落盘的本地分区按 ≥60s 轮次更新, 90% 完整度启发式会让
       详情分时图停在上一增量轮, 与行情列表的节奏脱节
@@ -1529,9 +1530,7 @@ async def trigger_minute_sync(
     targeted = repair_symbols is not None or reload_target is not None
     explicit_request = targeted or date_range is not None
     if not _minute_allowed(capset):
-        if explicit_request:
-            raise HTTPException(status_code=403, detail="当前分钟数据源不可用, 请先在设置中配置可用数据源")
-        raise HTTPException(status_code=403, detail="需要 Pro+ 权限")
+        raise HTTPException(status_code=403, detail="当前分钟数据源不可用, 请先在设置中配置可用数据源")
     # 分钟K全市场同步是长任务(数据量是日K的 ~240 倍),用更宽松的卡死阈值
     job_id, is_new = job_store.create(long_running=True)
     if not is_new:
@@ -1703,7 +1702,7 @@ async def sync_minute_single(request: Request, body: dict):
         raise HTTPException(status_code=400, detail="指数分钟K不支持落库同步 (指数分钟数据走 /api/index/minute 实时读取)")
 
     if not _minute_allowed(capset):
-        raise HTTPException(status_code=403, detail="需要 Pro+ 权限")
+        raise HTTPException(status_code=403, detail="当前分钟数据源不可用, 请先在设置中配置可用数据源")
 
     days = requested_days if requested_days is not None else get_minute_sync_days()
     from app.services.minute_shared_pull import sync_history
@@ -1835,9 +1834,8 @@ async def extend_history(request: Request):
         repo = request.app.state.repo
         capset = request.app.state.capabilities
 
-        from app.tickflow.capabilities import Cap
-        if not capset.has(Cap.KLINE_DAILY_BATCH):
-            raise HTTPException(status_code=403, detail="需要 Pro+ 权限 (batch K-line)")
+        if not kline_sync.daily_available(capset):
+            raise HTTPException(status_code=403, detail="当前日K数据源不可用，请检查数据源配置")
 
         from app.api.data import invalidate_storage_cache
         from app.services.extend_history import run_extend_history
@@ -1922,9 +1920,8 @@ async def repair_daily(request: Request):
         repo = request.app.state.repo
         capset = request.app.state.capabilities
 
-        from app.tickflow.capabilities import Cap
-        if not capset.has(Cap.KLINE_DAILY_BATCH):
-            raise HTTPException(status_code=403, detail="需要 Pro+ 权限 (batch K-line)")
+        if not kline_sync.daily_available(capset):
+            raise HTTPException(status_code=403, detail="当前日K数据源不可用，请检查数据源配置")
 
         from app.api.data import invalidate_storage_cache
         from app.services.pipeline_jobs import (

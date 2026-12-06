@@ -443,7 +443,9 @@ def fetch_quotes(symbols: list[str], capset: CapabilitySet, timeout_s: float = 8
     优先用 quote.batch;否则降级为 quote.by_symbol 单股请求。
     timeout_s: 单批次请求超时(秒)，防止 API 卡死阻塞整个请求。
     """
-    if not symbols:
+    from app.services import preferences
+
+    if not symbols or preferences.get_realtime_data_provider() != "tickflow":
         return []
 
     tf = get_client()

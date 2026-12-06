@@ -31,7 +31,7 @@ def main(argv=None):
         return 2
     root = Path(__file__).resolve().parents[1]
     package = types.ModuleType("_gxquotes_probe")
-    package.__path__ = [str(root / "examples" / "gxquotes-data-source")]
+    package.__path__ = [str(root / "backend/app/plugins/gxquotes")]
     sys.modules[package.__name__] = package
     provider = None
     try:

@@ -77,3 +77,9 @@ def test_installer_deploys_dotnet_config_beside_executable():
     setting = config.find("./runtime/loadFromRemoteSources")
     assert setting is not None
     assert setting.get("enabled") == "true"
+
+
+def test_spec_declares_builtin_gxquotes():
+    assert "app/plugins/gxquotes" in SPEC_CODE
+    for module in ("gateway", "client", "provider", "boards", "normalize", "universe"):
+        assert f"app.plugins.gxquotes.{module}" in SPEC_CODE

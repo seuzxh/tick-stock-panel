@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CapabilityRoute, ProviderField } from '@/lib/api'
-import { DEFAULT_ROUTING, buildProviderRouting } from '@/lib/provider-routing'
+import { matrixRoutes, buildProviderRouting } from '@/lib/provider-routing'
 
 /** 与后端能力注册表同形的路由能力 (id = 数据集名, field = 偏好字段)。 */
 const CAPS: Pick<CapabilityRoute, 'id' | 'field'>[] = [
@@ -92,8 +92,22 @@ describe('buildProviderRouting', () => {
     expect(routing).toEqual({ daily_data_provider: DEMO })
   })
 
-  it('默认路由覆盖全部字段且均为 tickflow', () => {
-    expect(Object.keys(DEFAULT_ROUTING).sort()).toEqual([...ALL_FIELDS].sort())
-    expect(new Set(Object.values(DEFAULT_ROUTING))).toEqual(new Set(['tickflow']))
+  const rows = CAPS.map(cap => ({
+    ...cap, current: cap.id === 'daily' ? 'custom' : 'tickflow',
+    default: ['adj_factor', 'financial'].includes(cap.id) ? '' : 'gxquotes',
+  }))
+  it('恢复矩阵默认值，包括待配置项', () => {
+    const result = matrixRoutes(rows, 'default')
+    expect(Object.keys(result).sort()).toEqual([...ALL_FIELDS].sort())
+    expect(Object.values(result).filter(v => v === 'gxquotes')).toHaveLength(7)
+    expect(result).toMatchObject({ financial_data_provider: '', adj_factor_provider: '' })
+  })
+  it('迁移保留第三方，可选择保留附加能力', () => {
+    expect(matrixRoutes(rows, 'migrate')).toMatchObject({ daily_data_provider: 'custom', financial_data_provider: '', minute_data_provider: 'gxquotes' })
+    expect(matrixRoutes(rows, 'migrate', true).adj_factor_provider).toBe('tickflow')
+    expect(matrixRoutes(rows, 'current').minute_data_provider).toBe('tickflow')
+  })
+  it('TickFlow 不接管逐笔成交', () => {
+    expect(buildProviderRouting('tickflow', ['daily', 'trade_detail'], CAPS)).toEqual({ daily_data_provider: 'tickflow' })
   })
 })

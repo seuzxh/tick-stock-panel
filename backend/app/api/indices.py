@@ -11,9 +11,8 @@ import polars as pl
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from app.indicators.pipeline import compute_enriched
-from app.market_time import cn_today
+from app.market_time import CN_TZ, cn_today
 from app.services import index_sync, kline_sync, preferences, trading_day  # noqa: F401
-from app.tickflow.capabilities import Cap
 
 logger = logging.getLogger(__name__)
 
@@ -60,13 +59,18 @@ def get_index_daily(
         return {"symbol": symbol, "name": info.get("name"), "index_info": info, "rows": rows, "source": "index_enriched"}
 
     capset = request.app.state.capabilities
-    if not capset.has(Cap.KLINE_DAILY_BATCH):
+    if not kline_sync.daily_available(capset):
         return {"symbol": symbol, "name": info.get("name"), "index_info": info, "rows": [], "source": "none"}
 
     try:
-        raw = kline_sync.sync_daily_batch([symbol], count=days + 150)
-    except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=502, detail=f"TickFlow fetch failed: {e}") from e
+        frames = list(kline_sync.iter_daily_frames(
+            [symbol], capset, asset_type="index",
+            start_time=datetime.combine(start - timedelta(days=250), datetime.min.time(), CN_TZ),
+            end_time=datetime.combine(end, datetime.max.time(), CN_TZ),
+        ))
+        raw = pl.concat(frames, how="diagonal_relaxed").filter(pl.col("symbol") == symbol) if frames else pl.DataFrame()
+    except Exception as e:
+        raise HTTPException(status_code=502, detail="指数日K获取失败，请检查数据源配置") from e
     if raw.is_empty():
         return {"symbol": symbol, "name": info.get("name"), "index_info": info, "rows": [], "source": "none"}
 
@@ -147,8 +151,8 @@ def sync_index_daily(
     """同步指数日K到独立 parquet。"""
     repo = request.app.state.repo
     capset = request.app.state.capabilities
-    if not capset.has(Cap.KLINE_DAILY_BATCH):
-        raise HTTPException(status_code=403, detail="需要 Pro+ 权限 (batch K-line)")
+    if not kline_sync.daily_available(capset):
+        raise HTTPException(status_code=403, detail="当前日K数据源不可用，请检查数据源配置")
     end = datetime.now()
     start = end - timedelta(days=days)
     try:

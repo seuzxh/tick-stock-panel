@@ -266,6 +266,7 @@ def test_routed_factor_permission_and_source_change(feed):
     from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
 
     spec = factor_input(routed())
+    preferences.save({"adj_factor_provider": "tickflow"})
     policy._persist(CapabilitySet({Cap.KLINE_DAILY_BATCH: CapabilityLimits(batch=10)}), "Free")
     with pytest.raises(TiveloError) as denied:
         source_provider(feed.store, spec)
@@ -591,7 +592,7 @@ def test_daily_requires_explicit_source_before_default_adapter(feed, monkeypatch
     assert not calls and not feed.calls
 
 
-@pytest.mark.parametrize("mode", ["missing_selection", "external", "missing_plugin", "changed"])
+@pytest.mark.parametrize("mode", ["missing_selection", "external", "gxquotes", "missing_plugin", "changed"])
 def test_daily_gate_api_explains_failure_without_fetch_or_cache(feed, monkeypatch, mode):
     from app.services.engine_jobs import routed_daily
 
@@ -607,6 +608,13 @@ def test_daily_gate_api_explains_failure_without_fetch_or_cache(feed, monkeypatc
         preferences._invalidate_cache()
         spec = spec.model_copy(update={"expected_provider": "tickflow"})
         message = "请先在数据源设置中明确选择日 K 来源"
+    elif mode == "gxquotes":
+        monkeypatch.setenv("KLINE_API_BASE_URL", "https://sample.invalid")
+        loader.load_bundled_manifest("gxquotes")
+        preferences.save({"daily_data_provider": "gxquotes"})
+        spec = spec.model_copy(update={"expected_provider": "gxquotes"})
+        expected_code = "UNSUPPORTED_CAPABILITY"
+        message = "GXQuotes 目前仅支持工作台行情"
     elif mode == "external":
         # Python providers use the managed handle's builtin flag, including external packages.
         monkeypatch.setattr(loader._PROVIDERS["desk"], "builtin", True)

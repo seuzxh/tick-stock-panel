@@ -848,3 +848,26 @@ def test_sensitive_categories_require_explicit_selection(src_env):
         zf.writestr("paper/accounts/acc1/evil.sh", "x")
     summary = config_backup.inspect_archive(out2.getvalue())
     assert summary["out_of_scope_files"] == 1
+
+
+def test_backup_cannot_change_local_routing_generation(src_env):
+    from app.services import preferences
+
+    preferences.save({"provider_routes_version": 1, "daily_data_provider": "other"})
+    data, _ = config_backup.build_backup(categories=["preferences"])
+    preferences.save({"provider_routes_version": 2, "daily_data_provider": "gxquotes"})
+    config_backup.apply_archive(data)
+    assert preferences.load()["provider_routes_version"] == 2
+    assert preferences.get_daily_data_provider() == "other"
+
+
+def test_backup_cannot_skip_minute_migration(src_env):
+    from app.services import preferences
+
+    preferences.save({"provider_routes_version": 2, "minute_data_provider": "gxquotes"})
+    data, _ = config_backup.build_backup(categories=["preferences"])
+    preferences.save({"provider_routes_version": 1, "minute_data_provider": "tickflow"})
+    _write(config_backup._data_dir() / "kline_minute/date=2026-12-04/part.parquet", b"old")
+    with pytest.raises(config_backup.ConfigBackupError, match="迁移"):
+        config_backup.apply_archive(data)
+    assert preferences.get_minute_data_provider() == "tickflow"

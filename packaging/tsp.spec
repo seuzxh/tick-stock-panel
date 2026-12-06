@@ -85,10 +85,17 @@ hiddenimports += collect_submodules("polars")
 # hiddenimports 把 provider/client 塞进 PYZ。
 # 注: 其他内置插件如需进桌面包, 仿照 fuyao 双声明添加。
 datas += [
+    (str(ROOT / "backend" / "app" / "plugins" / "gxquotes" / "plugin.yaml"), "app/plugins/gxquotes"),
     (str(ROOT / "backend" / "app" / "plugins" / "fuyao" / "plugin.yaml"), "app/plugins/fuyao"),
     (str(ROOT / "backend" / "app" / "plugins" / "tdxquant" / "plugin.yaml"), "app/plugins/tdxquant"),
 ]
 hiddenimports += [
+    "app.plugins.gxquotes.gateway",
+    "app.plugins.gxquotes.provider",
+    "app.plugins.gxquotes.client",
+    "app.plugins.gxquotes.boards",
+    "app.plugins.gxquotes.normalize",
+    "app.plugins.gxquotes.universe",
     "app.plugins.fuyao.provider",
     "app.plugins.fuyao.client",
     "app.plugins.tdxquant.auth_breaker",

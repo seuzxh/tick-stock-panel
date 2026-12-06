@@ -125,7 +125,7 @@ def plugin_manifest(name: str) -> dict | None:
     if not _NAME_RE.fullmatch(name or ""):
         return None
     from . import packages
-    external = packages.manifest(name)
+    external = None if (plugins_dir() / name / "plugin.yaml").is_file() else packages.manifest(name)
     if external is not None:
         return external
     plugin_dir = plugins_dir() / name
@@ -342,6 +342,9 @@ def minute_config_fingerprint(name: str) -> bytes:
     if status is not None:
         env = status.get("api_key_env", "")
         key = secrets_store.get_env_backed_secret(f"{name}_api_key", env) if env else ""
+        if name == "gxquotes" and status.get("origin") == "builtin":
+            from app.plugins.gxquotes.gateway import configured_gateway
+            key = configured_gateway()
         config = ("plugin", status.get("version"), status.get("available"), "minute" in status["datasets"], key)
     else:
         source = provider.config
@@ -370,7 +373,7 @@ def is_custom_provider(name: str) -> bool:
 def provider_has_dataset(name: str, dataset: str) -> bool:
     """判断某个 custom 源是否配置了指定数据集。
 
-    用于主流程分流: 总开关选了 custom, 但某个数据集未启用时, 该数据集回退 TickFlow。
+    当前源未启用该数据集时，调用方应报告不可用并保留原路由。
     """
     provider = _PROVIDERS.get((name or "").lower())
     if provider is None:
@@ -671,7 +674,15 @@ def _register_one_plugin(manifest: dict) -> None:
         return
     runtime = str(manifest.get("runtime", "none")).lower()
     # 委托检测: 调用插件自己的 check 函数 (node 型/python 型各自实现)
-    available, reason = _call_check(manifest.get("check"))
+    blocked = ""
+    if name == "gxquotes":
+        from . import packages
+        blocked = packages.gxquotes_block_reason()
+        if (name in _PROVIDERS and not _PROVIDERS[name].builtin) or any(
+            (data_sources_dir() / f"{name}{suffix}").exists() for suffix in (".yaml", ".yml")
+        ):
+            blocked = "同名 GXQuotes HTTP 数据源冲突，请备份并移出旧配置"
+    available, reason = (False, blocked) if blocked else _call_check(manifest.get("check"))
     _PLUGIN_STATUS[name] = _manifest_status(manifest, available, reason)
     if not available:
         old = _PROVIDERS.pop(name, None)
@@ -692,6 +703,12 @@ def _register_one_plugin(manifest: dict) -> None:
     except Exception as e:  # noqa: BLE001
         # 声称可用但 import 失败 → 标记不可用, 避免启动崩溃
         _PLUGIN_STATUS[name]["available"] = False
+        if name == "gxquotes":
+            _PLUGIN_STATUS[name]["status"] = "GXQuotes 加载失败，请检查网关配置"
+            old = _PROVIDERS.pop(name, None)
+            if old is not None:
+                old.close()
+            return
         _PLUGIN_STATUS[name]["status"] = f"加载失败: {e}"
         logger.warning("插件 %s provider 加载失败: %s", name, e)
 
@@ -791,6 +808,9 @@ def refresh_external_metadata(name):
 def refresh_plugin(name, *, manifest_doc=None, strict=False):
     """Refresh one plugin without closing other providers or in-flight requests."""
     from . import packages
+    if _NAME_RE.fullmatch(name or "") and (plugins_dir() / name / "plugin.yaml").is_file():
+        load_bundled_manifest(name)
+        return
     doc = manifest_doc or plugin_manifest(name)
     if doc is None:
         raise ValueError("插件不存在")

@@ -11,7 +11,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2] / "examples" / "gxquotes-data-source"
+REPO = Path(__file__).resolve().parents[2]
+ROOT = REPO / "backend/app/plugins/gxquotes"
 
 
 @pytest.fixture
@@ -1144,8 +1145,7 @@ def test_batch_minutes_reject_missing_symbol_before_returning_partial(gx):
 
 
 def test_package_installs_and_serves_all_declared_datasets_from_zip(gx, tmp_path, monkeypatch):
-    import io
-    import zipfile
+    import subprocess
 
     from app import secrets_store
     from app.data_providers.custom import loader, packages
@@ -1160,14 +1160,12 @@ def test_package_installs_and_serves_all_declared_datasets_from_zip(gx, tmp_path
         monkeypatch.setattr(module, "_cache", None)
         monkeypatch.setattr(module, "_cache_sig", None)
     monkeypatch.setenv("KLINE_API_BASE_URL", "http://gateway.invalid")
-    out = io.BytesIO()
-    with zipfile.ZipFile(out, "w") as archive:
-        for file in ROOT.iterdir():
-            if file.suffix in {".py", ".yaml", ".md"}:
-                archive.writestr(file.name, file.read_bytes())
-    preview, _ = packages.inspect_archive(out.getvalue())
+    out = tmp_path / "gxquotes.zip"
+    subprocess.run([sys.executable, str(REPO / "scripts/build_gxquotes_plugin.py"),
+                    "--output", str(out)], check=True)
+    preview, _ = packages.inspect_archive(out.read_bytes())
     assert not preview["errors"]
-    packages.install(out.getvalue(), preview["digest"])
+    packages.install(out.read_bytes(), preview["digest"])
     provider = loader.get_provider("gxquotes")
     assert provider is not None
     assert all(
@@ -1264,7 +1262,7 @@ def test_probe_missing_gateway_reports_only_sanitized_error(monkeypatch, capsys)
     import runpy
 
     monkeypatch.delenv("KLINE_API_BASE_URL", raising=False)
-    probe = runpy.run_path(str(ROOT.parents[1] / "scripts" / "probe_gxquotes.py"))
+    probe = runpy.run_path(str(REPO / "scripts" / "probe_gxquotes.py"))
     assert probe["main"]([]) == 2
     output = capsys.readouterr().out
     assert "KLINE_API_BASE_URL" in output and "Traceback" not in output
@@ -1467,7 +1465,7 @@ def test_probe_honors_every_requested_sample(monkeypatch, capsys, gx):
     thread.start()
     monkeypatch.setenv("KLINE_API_BASE_URL", f"http://127.0.0.1:{server.server_port}")
     try:
-        probe = runpy.run_path(str(ROOT.parents[1] / "scripts" / "probe_gxquotes.py"))
+        probe = runpy.run_path(str(REPO / "scripts" / "probe_gxquotes.py"))
         assert probe["main"]([]) == 0
         assert {("510300", 1), ("920001", 103)} <= seen
     finally:

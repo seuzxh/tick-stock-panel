@@ -93,7 +93,7 @@ def test_custom_financial_provider_receives_shares_contract(monkeypatch):
     from app.data_providers import custom as custom_sources
     from app.services import preferences
 
-    monkeypatch.setattr(financial_sync, "_financial_is_custom", lambda: True)
+    monkeypatch.setattr(custom_sources, "provider_has_dataset", lambda name, ds: ds == "financial")
     monkeypatch.setattr(preferences, "get_financial_provider", lambda: "custom-test")
     monkeypatch.setattr(custom_sources, "get_provider", lambda _name: Provider())
 

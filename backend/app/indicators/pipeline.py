@@ -1605,12 +1605,24 @@ def run_pipeline(data_dir: Path | None = None,
         raise
 
 
+def stage_raw_daily_history(source: Path, output: Path, asset: str) -> None:
+    """Rebuild offline into a new private tree, leaving the active generation intact."""
+    output.mkdir(parents=True, exist_ok=False)
+    publication = EnrichedPublication(output, "stock")
+    try:
+        _run_pipeline_impl(data_dir=output, publication=publication, raw_history=(source, asset))
+    except BaseException:
+        publication.abandon()
+        raise
+
+
 def _run_pipeline_impl(data_dir: Path | None = None,
                        symbols: list[str] | None = None,
                        new_dates_only: bool = False,
                        on_batch_done: Callable[[int, int], None] | None = None,
                        *,
-                       publication: EnrichedPublication) -> int:
+                       publication: EnrichedPublication,
+                       raw_history: tuple[Path, str] | None = None) -> int:
     """运行盘后管道:读 kline_daily + adj_factor → 前复权 + 计算存储列 → 写 enriched。
 
     enriched 表仅存储 14 列基础行情窄表 (OHLCV + raw_close/high/low + turnover_rate + 连板数)。
@@ -1637,10 +1649,13 @@ def _run_pipeline_impl(data_dir: Path | None = None,
         logger.warning("检测到未完成的 enriched 发布,改为全量重建")
         symbols = None
         new_dates_only = False
-    daily_dir = d / "kline_daily"
+    # During a basis migration d is a private output tree without factor files.
+    # Read the original daily history in bounded batches, never mutate its source.
+    source, asset = raw_history or (d, "stock")
+    daily_dir = source / ("kline_etf_daily" if asset == "etf" else "kline_daily")
     enriched_base = d / "kline_daily_enriched"
     factor_path = d / "adj_factor" / "all.parquet"
-    inst_glob = parquet_glob(d / "instruments")
+    inst_glob = parquet_glob(source / "instruments")
 
     if not daily_dir.exists() or not any(daily_dir.rglob("*.parquet")):
         logger.info("无日K数据, 跳过管道")
@@ -1652,11 +1667,12 @@ def _run_pipeline_impl(data_dir: Path | None = None,
 
     # 加载 instruments (涨跌停+换手率需要)
     instruments = pl.DataFrame()
-    try:
-        instruments = scan_parquet_compat(inst_glob, cast_options=_cast).collect()
-    except Exception as e:  # noqa: BLE001
-        logger.warning("instruments 读取失败: %s", e)
-    historical_shares = load_share_history(d)
+    if asset == "stock":
+        try:
+            instruments = scan_parquet_compat(inst_glob, cast_options=_cast).collect()
+        except Exception as e:  # noqa: BLE001
+            logger.warning("instruments 读取失败: %s", e)
+    historical_shares = load_share_history(source) if asset == "stock" else pl.DataFrame()
 
     if new_dates_only:
         # ── 向后增量模式 ──
@@ -1971,8 +1987,10 @@ def _run_pipeline_impl(data_dir: Path | None = None,
 
 
 def _load_factors(factor_path: Path) -> pl.DataFrame:
-    """加载复权因子文件。"""
-    if not factor_path.exists():
+    """未配置复权源时保留旧文件，重算只使用原价。"""
+    from app.services import preferences
+
+    if not preferences.get_adj_factor_provider() or not factor_path.exists():
         return pl.DataFrame()
     try:
         return pl.read_parquet(factor_path, glob=False)
@@ -2005,6 +2023,16 @@ def _load_recent_history(enriched_base: Path, symbols: list[str], days: int) -> 
         hist_cols = [c for c in ["symbol", "date", "open", "high", "low", "close",
                                  "volume", "amount", "raw_close", "raw_high", "raw_low"]
                     if c in lf.schema]
+        from app.services import preferences
+
+        if not preferences.get_adj_factor_provider() and {"raw_close", "raw_high", "raw_low"} <= set(hist_cols):
+            # 切换到原价后，旧 enriched 前缀仍可能有复权价。开盘价与收盘价用同一日系数。
+            lf = lf.with_columns(
+                pl.when((pl.col("close") > 0) & (pl.col("raw_close") > 0))
+                .then(pl.col("open") * (pl.col("raw_close") / pl.col("close")))
+                .otherwise(pl.col("open")).alias("open"),
+                *(pl.coalesce("raw_" + col, col).alias(col) for col in ("high", "low", "close")),
+            )
         return lf.select(hist_cols).collect()
     except Exception as e:  # noqa: BLE001
         logger.warning("历史数据加载失败: %s", e)

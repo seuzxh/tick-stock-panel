@@ -162,7 +162,7 @@ def open_factor_source(store, source):
 
 def open_daily_source(store, source):
     check_workspace(store)
-    # The legacy getter defaults missing/empty settings to TickFlow.
+    # Research requires an explicit source even when the workbench has a default.
     selected = preferences.load().get("daily_data_provider")
     if not isinstance(selected, str) or not selected.strip():
         raise DailySourceError(
@@ -174,6 +174,11 @@ def open_daily_source(store, source):
     if daily["source"] != source.expected_provider or not daily["usable"]:
         raise DailySourceError(
             ErrorCode.SOURCE_UNAVAILABLE, "所选日 K 来源不可用，请检查数据源配置与日 K 能力"
+        )
+    if source.expected_provider == "gxquotes":
+        raise DailySourceError(
+            ErrorCode.UNSUPPORTED_CAPABILITY,
+            "GXQuotes 目前仅支持工作台行情，独立研究引擎暂不支持在线采集该源的日 K。请重新选择研究输入。",
         )
     if source.expected_provider == "tickflow":
         return _tickflow_source(source)

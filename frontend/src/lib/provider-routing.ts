@@ -1,16 +1,18 @@
 import type { CapabilityRoute, ProviderField } from '@/lib/api'
 
-/** 全部可路由偏好字段的默认生效源。 */
-export const DEFAULT_ROUTING: Record<ProviderField, string> = {
-  instruments_data_provider: 'tickflow',
-  daily_data_provider: 'tickflow',
-  adj_factor_provider: 'tickflow',
-  minute_data_provider: 'tickflow',
-  full_minute_data_provider: 'tickflow',
-  depth5_data_provider: 'tickflow',
-  realtime_data_provider: 'tickflow',
-  financial_data_provider: 'tickflow',
-  trade_detail_data_provider: 'tickflow',
+export function matrixRoutes(
+  caps: readonly Pick<CapabilityRoute, 'field' | 'default' | 'current'>[],
+  mode: 'default' | 'current' | 'migrate',
+  keepExtras = false,
+) {
+  const routes: Partial<Record<ProviderField, string>> = {}
+  for (const cap of caps) {
+    if (!cap.field) continue
+    const replace = mode === 'migrate' && (!cap.current || cap.current === 'tickflow')
+      && !(keepExtras && !cap.default)
+    routes[cap.field] = mode === 'default' || replace ? cap.default : cap.current
+  }
+  return routes
 }
 
 /**
@@ -32,6 +34,7 @@ export function buildProviderRouting(
     throw new Error('能力矩阵未加载, 无法套用数据源, 请稍后重试')
   }
   const supported = new Set(datasets)
+  if (provider === 'tickflow') supported.delete('trade_detail')
   const routing: Partial<Record<ProviderField, string>> = {}
   for (const cap of capabilities) {
     if (!cap.field) continue // 不可路由能力 (仅 TickFlow 提供) 没有偏好字段

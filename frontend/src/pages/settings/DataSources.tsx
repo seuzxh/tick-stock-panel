@@ -41,11 +41,12 @@ import { QK } from '@/lib/queryKeys'
 import { useCapabilities, usePreferences } from '@/lib/useSharedQueries'
 import { AnchorWrap } from '@/lib/useCardFlash'
 import { CAP_LABELS, TIER_RANK, tierRank, tierStyle, TierTag } from '@/lib/capability-labels'
-import { DEFAULT_ROUTING, buildProviderRouting } from '@/lib/provider-routing'
+import { matrixRoutes, buildProviderRouting } from '@/lib/provider-routing'
 import { toast } from '@/components/Toast'
 import { Modal } from '@/components/Modal'
 import { PluginMetadata } from '@/components/data/PluginMetadata'
 import { DataSourceEditor } from './DataSourceEditor'
+import { GXGatewaySection } from './GXGateway'
 import { TickFlowKeySection, TierHelpPopover, useInvalidateTierRelated } from './Keys'
 
 const DATASET_LABEL: Record<string, string> = {
@@ -124,6 +125,7 @@ function tagCls(active: boolean, disabled = false, interactive = true) {
 
 /** 源名 → 展示名 (特殊值 + 候选/待就绪表查找, 找不到回退原始名) */
 function displayOfName(matrix: CapabilityMatrix | undefined, name: string): string {
+  if (!name) return '待配置'
   if (name === 'tickflow') return 'TickFlow'
   if (name === 'same_as_daily') return '跟随日K'
   for (const cap of matrix?.capabilities ?? []) {
@@ -142,6 +144,7 @@ function patchMatrix(
   for (const cap of caps) {
     const value = cap.field != null ? changes[cap.field] : undefined
     if (value !== undefined) {
+      cap.usable = !!value && cap.candidates.some(c => c.name === value && c.available)
       cap.current = value
       cap.current_display = displayOfName({ capabilities: caps }, value)
       cap.effective = value
@@ -183,7 +186,7 @@ function CapabilityCard({ cap, pendingKey, onSelect }: {
             title={`「${cap.label}」当前路由的源无法提供该能力 — 可切换下方可用源, 或在数据源区接入其他源`}
           >
             <AlertTriangle className="h-3 w-3 shrink-0" />
-            {cap.effective_display || '未选择来源'} · 能力不可用
+            {cap.effective_display || '待配置'} · 能力不可用
           </span>
         ) : (
           <>
@@ -297,12 +300,29 @@ function CapabilityRoutingSection() {
     },
   })
 
+  const list = matrix.data?.capabilities ?? []
+  const defaults = matrixRoutes(list, 'default')
+  const [preview, setPreview] = useState<CapabilityRoute[] | null>(null)
+  const [keep, setKeep] = useState(false)
+  const target = matrixRoutes(preview ?? [], 'migrate', keep)
+  const migrate = useMutation({
+    mutationFn: () => api.migrateGX(matrixRoutes(preview!, 'current'), keep),
+    onSuccess: () => {
+      setPreview(null)
+      toast('已迁移至 GXQuotes', 'success')
+    },
+    onSettled: () => {
+      invalidateRouting()
+      void qc.invalidateQueries({ queryKey: QK.dataStatus })
+    },
+  })
+
   const resetMut = useMutation({
-    mutationFn: () => api.updateDataProviders(DEFAULT_ROUTING),
+    mutationFn: () => api.updateDataProviders(defaults),
     onMutate: async () => {
       await qc.cancelQueries({ queryKey: QK.capabilityMatrix })
       await qc.cancelQueries({ queryKey: QK.preferences })
-      return applyOptimistic(DEFAULT_ROUTING)
+      return applyOptimistic(defaults)
     },
     onSuccess: () => toast('能力路由已恢复默认', 'success'),
     onError: (e: Error, _v, ctx) => {
@@ -312,7 +332,6 @@ function CapabilityRoutingSection() {
     onSettled: invalidateRouting,
   })
 
-  const list = matrix.data?.capabilities ?? []
   const anyCustom = list.some(c => c.current !== c.default)
 
   return (
@@ -323,7 +342,7 @@ function CapabilityRoutingSection() {
           <h2 className="text-sm font-medium text-foreground">能力路由</h2>
           <span className="text-[10px] text-muted/60 shrink-0">{list.length} 个能力</span>
         </div>
-        {anyCustom && (
+        {anyCustom && !matrix.data?.legacy_routes && (
           <button
             onClick={() => resetMut.mutate()}
             disabled={resetMut.isPending}
@@ -339,6 +358,33 @@ function CapabilityRoutingSection() {
         (各源按自身可用性过滤, 详见下方数据源介绍); 未就绪的源置灰提示。
       </p>
 
+      {matrix.data?.legacy_routes && list.length > 0 && (
+        <div className="mb-4 rounded-btn bg-elevated p-3 text-xs space-y-2">
+          <p>已保留旧配置。确认后将验证网关、转换旧分钟数据，保留第三方来源。</p>
+          {!preview ? (
+            <button className="text-accent" disabled={!!pendingKey} onClick={() => {
+              migrate.reset()
+              setKeep(false)
+              setPreview(list)
+            }}>预览迁移至 GXQuotes</button>
+          ) : (
+            <fieldset disabled={migrate.isPending} className="space-y-2">
+              <label><input type="checkbox" checked={keep} onChange={e => setKeep(e.target.checked)} /> 保留原有 TickFlow 复权因子和财务来源</label>
+              {preview.some(cap => cap.id === 'adj_factor' && cap.current && !target[cap.field!]) && (
+                <p>停用复权因子会用本地原始日线重算股票和 ETF 历史指标。请先备份数据目录，预留分钟库与指标库副本所需的空间，迁移期间暂停行情写入。</p>
+              )}
+              <ul>{preview.map(cap => cap.field && (
+                <li key={cap.field}>{cap.label}：{displayOfName(matrix.data, cap.current)} → {displayOfName(matrix.data, target[cap.field]!)}</li>
+              ))}</ul>
+              {migrate.isError && <p className="text-danger" role="alert">{migrate.error.message}</p>}
+              <button className="mr-4" onClick={() => setPreview(null)}>取消</button>
+              <button className="text-accent" onClick={() => migrate.mutate()}>
+                {migrate.isPending ? '正在迁移，请耐心等待…' : '确认迁移'}
+              </button>
+            </fieldset>
+          )}
+        </div>
+      )}
       {matrix.isError ? (
         <div className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg border border-danger/20 bg-danger/5">
           <div className="flex items-center gap-2 text-xs text-danger min-w-0">
@@ -364,7 +410,7 @@ function CapabilityRoutingSection() {
             <CapabilityCard
               key={cap.id}
               cap={cap}
-              pendingKey={pendingKey}
+              pendingKey={preview || resetMut.isPending ? 'busy' : pendingKey}
               onSelect={(field, provider) => routeMut.mutate({ field, provider })}
             />
           ))}
@@ -579,7 +625,7 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
   const prefs = usePreferences()
   const sources = useQuery({ queryKey: QK.dataSources, queryFn: api.dataSources })
   const matrix = useQuery({ queryKey: QK.capabilityMatrix, queryFn: api.capabilityMatrix })
-  const [selected, setSelected] = useState<string>('tickflow') // 当前在下方配置的源 name
+  const [selection, setSelected] = useState<string | null>(null) // 当前在下方配置的源 name
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   const [confirmApply, setConfirmApply] = useState<string | null>(null)
 
@@ -587,7 +633,9 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
   const pluginList: PluginDataSourceItem[] = sources.data?.plugins ?? []
   const customList: DataSourceItem[] = sources.data?.custom ?? []
   const errors = sources.data?.errors ?? []
-  const activeName = prefs.data?.daily_data_provider ?? 'tickflow'
+  const daily = matrix.data?.capabilities.find(c => c.id === 'daily')
+  const activeName = daily?.current ?? prefs.data?.daily_data_provider ?? daily?.default ?? ''
+  const selected = selection ?? daily?.default ?? activeName
 
   const pluginItems: DataSourceItem[] = pluginList.map(p => ({
     name: p.name, display_name: p.display_name, datasets: p.datasets,
@@ -603,7 +651,7 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
 
   // 以能力矩阵为准；失效源不在展示层伪装成默认源或跟随日K。
   const effProvider = Object.fromEntries(
-    (matrix.data?.capabilities ?? []).map(cap => [cap.id, cap.effective]),
+    (matrix.data?.capabilities ?? []).filter(cap => cap.usable).map(cap => [cap.id, cap.effective]),
   )
   const servingDatasets = (name: string) =>
     Object.entries(effProvider).filter(([, v]) => v === name).map(([k]) => k)
@@ -632,7 +680,7 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
     mutationFn: (name: string) => api.deleteDataSource(name),
     onSuccess: () => {
       invalidateSources()
-      setSelected('tickflow')
+      setSelected(null)
       setConfirmDelete(null)
       toast('数据源已删除', 'success')
     },
@@ -642,9 +690,6 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
   const switchProvider = useMutation({
     mutationFn: async (name: string) => {
       // 只提交已声明能力，未声明能力由后端保留。
-      if (name === 'tickflow') {
-        return api.updateDataProviders(DEFAULT_ROUTING)
-      }
       return api.updateDataProviders(
         buildProviderRouting(
           name,
@@ -699,6 +744,7 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
   return (
     <div className="space-y-5 max-w-5xl">
       {/* ===== 上区: 能力路由 (能力为主视图, 点标签切换提供方) ===== */}
+      <GXGatewaySection />
       <CapabilityRoutingSection />
 
       {/* ===== 下区: 数据源 (源为主视图, 配置/接入) ===== */}
@@ -747,12 +793,6 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
           {allItems.map(item => {
             const servingSet = servingSetOf(item.name)
             const isTf = item.name === 'tickflow'
-            if (isTf) {
-              // 名义路由到 tickflow 但当前档位提供不了的能力 → 按锁定态展示, 不算服务中
-              for (const c of matrixCaps) {
-                if (!c.tf_available) servingSet.delete(c.id)
-              }
-            }
             const servingCount = servingSet.size
             const isSelected = selected === item.name
             const plugin = pluginMap.get(item.name)
@@ -760,16 +800,13 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
             const installing = installMut.isPending && installMut.variables === item.name
             const uninstalling = uninstallMut.isPending && uninstallMut.variables === item.name
             const declared = new Set(item.datasets)
-            // TickFlow 展示注册表全量能力 (含档位锁定态); 其余源按声明过滤
-            const chipCaps = isTf
-              ? matrixCaps
-              : matrixCaps.filter(c => declared.has(c.id))
+            const chipCaps = matrixCaps.filter(c => declared.has(c.id) && !(isTf && c.id === 'trade_detail'))
             return (
               <div
                 key={item.name}
                 onClick={() => {
                   // 外部插件始终可打开管理详情；内置插件沿用 Key 配置入口。
-                  if (pluginUnavailable && !plugin?.api_key_env && plugin?.origin !== 'external') return
+                  if (pluginUnavailable && item.name !== 'gxquotes' && !plugin?.api_key_env && plugin?.origin !== 'external') return
                   setSelected(item.name)
                   // 只有用户自定义源 (YAML) 才进编辑器; tickflow 和插件不可编辑
                   if (customNames.has(item.name)) {
@@ -777,7 +814,7 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
                   }
                 }}
                 className={`relative text-left rounded-lg border px-3.5 py-3 transition-all ${
-                  pluginUnavailable && !plugin?.api_key_env && plugin?.origin !== 'external'
+                  pluginUnavailable && item.name !== 'gxquotes' && !plugin?.api_key_env && plugin?.origin !== 'external'
                     ? 'border-border/40 bg-elevated/10 opacity-70'
                     : isSelected
                       ? 'border-accent/50 bg-accent/5 ring-1 ring-accent/20 cursor-pointer'
@@ -921,10 +958,10 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
                 key={selected}
                 initial={null}
                 existingName={undefined}
-                onCancel={() => setSelected('tickflow')}
+                onCancel={() => setSelected(null)}
                 onSaved={() => {
                   invalidateSources()
-                  setSelected('tickflow')
+                  setSelected(null)
                 }}
                 activeName={activeName}
                 onActivate={(name) => { switchProvider.reset(); setConfirmApply(name) }}
@@ -934,7 +971,7 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
                 key={selected}
                 initial={null}
                 existingName={selected}
-                onCancel={() => setSelected('tickflow')}
+                onCancel={() => setSelected(null)}
                 onSaved={() => {
                   invalidateSources()
                   // 强制清除该源的详情缓存, 下次编辑重新拉取最新配置
@@ -967,12 +1004,12 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
           <p className="text-xs text-secondary mb-3">只切换已声明能力；其余能力保留当前来源。</p>
           <ul className="text-xs space-y-2 mb-5">
             {matrixCaps.filter(cap => cap.field).map(cap => {
-              const changes = confirmApply === 'tickflow'
-                || allItems.find(item => item.name === confirmApply)?.datasets.includes(cap.id)
+              const changes = !(confirmApply === 'tickflow' && cap.id === 'trade_detail')
+                && allItems.find(item => item.name === confirmApply)?.datasets.includes(cap.id)
               return <li key={cap.id}>
                 {cap.label}：{changes
                   ? `切换为 ${allItems.find(item => item.name === confirmApply)?.display_name || confirmApply}`
-                  : `保留 ${cap.effective_display || '未选择来源'}${cap.usable ? '' : '（不可用）'}`}
+                  : `保留 ${cap.effective_display || '待配置'}${cap.usable ? '' : '（不可用）'}`}
               </li>
             })}
           </ul>
@@ -1120,7 +1157,7 @@ function PluginDetail({ plugin, isActive, matrixCaps, servingSet, refresh }: {
 /** TickFlow 详情: 介绍 + 能力档位表 + Key/可用功能左右两栏。
  *  检测档位集群 (档位徽章 + ? 说明 + 重新检测 + 可用功能悬停) 挂在 API Key 标题行右侧。 */
 function TickFlowDetail({ active, matrix }: { active: boolean; matrix?: CapabilityMatrix }) {
-  const caps = matrix?.capabilities ?? []
+  const caps = matrix?.capabilities.filter(c => c.id !== 'trade_detail') ?? []
   const tier = matrix?.tickflow_tier
   const { data: tfCaps } = useCapabilities()
   const capEntries = tfCaps ? Object.entries(tfCaps.capabilities) : []
@@ -1203,8 +1240,8 @@ function TickFlowDetail({ active, matrix }: { active: boolean; matrix?: Capabili
             )}
           </div>
           <p className="text-xs text-secondary mt-1.5 leading-relaxed">
-            默认数据源,每个能力所需订阅档位见下表 — 当前档位未解锁的能力不会出现在上方「能力路由」的选项里。
-            未单独设置的能力默认由 TickFlow 提供;也可在数据源区接入插件替换任意能力。
+            各项能力所需订阅档位见下表 — 当前档位未解锁的能力不会出现在上方「能力路由」的选项里。
+            可在能力路由中按需选择 TickFlow。
           </p>
         </div>
       </div>

@@ -189,6 +189,7 @@ def test_nontrading_cleanup_waits_for_all_required_source_rows(env, monkeypatch)
 
 
 def test_repair_requests_full_beijing_day_through_tickflow_adapter(env, monkeypatch):
+    monkeypatch.setattr("app.services.preferences.get_daily_data_provider", lambda: "tickflow")
     from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
 
     requested = []

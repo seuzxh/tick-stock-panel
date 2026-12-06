@@ -51,7 +51,7 @@ def api_payload(path: str) -> dict:
         return {
             "capabilities": [
                 {"id": name, "effective": "gxquotes", "usable": True}
-                for name in ("daily", "minute", "realtime", "full_minute", "depth5", "trade_detail")
+                for name in ("daily", "minute", "realtime", "full_minute", "depth5", "trade_detail", "instruments")
             ]
         }
     if path == "/api/data/status":
@@ -144,6 +144,30 @@ def test_api_checks_accept_healthy_runtime_and_redact_config_path(checker):
     serialized = json.dumps([row.as_dict() for row in checks], ensure_ascii=False)
     assert "service.invalid" not in serialized
     assert "/must/not/appear" not in serialized
+
+
+@pytest.mark.parametrize("change", ["ok", "missing_catalog", "unexpected_factor", "wrong_default", "legacy"])
+def test_default_profile_audit(checker, change):
+    def handler(request):
+        payload = api_payload(request.url.path)
+        if request.url.path.endswith("capability-matrix"):
+            payload["legacy_routes"] = change == "legacy"
+            rows = payload["capabilities"]
+            if change == "missing_catalog":
+                rows.pop()
+            for row in rows:
+                row.update(default="gxquotes", current="gxquotes")
+            if change == "wrong_default":
+                rows[0]["default"] = "tickflow"
+            for name in ("financial", "adj_factor"):
+                value = "tickflow" if change == "unexpected_factor" and name == "adj_factor" else ""
+                rows.append(dict(id=name, default="", current=value, effective=value, usable=bool(value)))
+        return httpx.Response(200, json=payload)
+
+    with client_for(handler) as client:
+        checks = checker.run_api_checks(client, [], "gxquotes", expect_defaults=True)
+    route = next(r for r in checks if r.id == "api.routes")
+    assert route.status == ("pass" if change == "ok" else "fail")
 
 
 def test_api_checks_fail_when_expected_provider_is_not_effective(checker):

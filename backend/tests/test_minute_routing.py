@@ -288,6 +288,7 @@ def test_get_minute_batch_splits_stock_and_etf(monkeypatch):
     覆盖 kline.py get_minute_batch 的双调用拼接逻辑 (本次提交改动量最大的部分)。
     契约: 本端点只接受 stock/ETF, 故两分支覆盖全部 incomplete。
     """
+    monkeypatch.setattr("app.services.preferences.get_minute_data_provider", lambda: "tickflow")
     from app.api import kline as kline_api
 
     # mock sync_minute_batch: stock 返回 df_s, etf 返回 df_e (不同 symbol 便于 concat 后 filter 验证)
@@ -342,6 +343,7 @@ def _bars(symbol: str, dts: list) -> pl.DataFrame:
 
 def _endpoint_mocks(monkeypatch, local_df: pl.DataFrame, sync_ret: pl.DataFrame | None):
     """get_minute_batch 的最小 mock: repo/capset + sync/落盘 spy。返回 (捕获, 落盘, request)。"""
+    monkeypatch.setattr("app.services.preferences.get_minute_data_provider", lambda: "tickflow")
     from app.api import kline as kline_api
 
     captured: list[dict] = []
@@ -960,6 +962,7 @@ def _mock_minute_rows(symbol: str, n: int) -> pl.DataFrame:
 
 def _healthy_svc(monkeypatch, healthy: bool):
     """mock app.state.minute_refresh (is_healthy 可控)。"""
+    monkeypatch.setattr("app.services.preferences.get_minute_data_provider", lambda: "tickflow")
     svc = MagicMock()
     svc.is_healthy.return_value = healthy
     return svc
@@ -1182,6 +1185,7 @@ def test_minute_refresh_is_healthy_requires_recent_round(monkeypatch):
     from app.services import minute_refresh as mr
 
     svc = mr.MinuteRefreshService(MagicMock())  # is_healthy 不触达 repo
+    monkeypatch.setattr("app.services.preferences.get_full_minute_data_provider", lambda: "tickflow")
 
     monkeypatch.setattr(mr.preferences, "get_minute_refresh_enabled", lambda: True)
     monkeypatch.setattr(mr.preferences, "get_minute_refresh_interval", lambda: 6)

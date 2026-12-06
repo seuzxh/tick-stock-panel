@@ -295,6 +295,29 @@ def cached_tickflow_capabilities() -> CapabilitySet | None:
     return _load_cached_capset(settings.data_dir / _CAPSET_CACHE_FILE)
 
 
+_TICKFLOW_ROUTES = {
+    "daily": (Cap.KLINE_DAILY_BY_SYMBOL, Cap.KLINE_DAILY_BATCH),
+    "realtime": (Cap.QUOTE_BY_SYMBOL, Cap.QUOTE_BATCH, Cap.QUOTE_POOL, Cap.WEBSOCKET),
+    "minute": (Cap.KLINE_MINUTE_BY_SYMBOL, Cap.KLINE_MINUTE_BATCH, Cap.INTRADAY),
+    "full_minute": (Cap.INTRADAY_BATCH, Cap.INTRADAY_UNIVERSE),
+    "depth5": (Cap.DEPTH5, Cap.DEPTH5_BATCH),
+    "financial": (Cap.FINANCIAL,),
+    "adj_factor": (Cap.ADJ_FACTOR,),
+}
+
+
+def _tickflow_datasets() -> set[str]:
+    from app.data_providers.capabilities import CAPABILITY_REGISTRY, current_routing
+
+    selected = current_routing()
+    return {row["id"] for row in CAPABILITY_REGISTRY
+            if row.get("tf_supported", True) and selected.get(row["field"]) == "tickflow"}
+
+
+def tickflow_selected() -> bool:
+    return bool(_tickflow_datasets())
+
+
 def detect_capabilities(force: bool = False) -> CapabilitySet:
     """探测当前可用的能力集 (TickFlow API Key 档位 + 自定义/插件数据源)。
 
@@ -303,7 +326,12 @@ def detect_capabilities(force: bool = False) -> CapabilitySet:
     取数函数内部会按 preferences.get_*_data_provider() 分流到对应数据源,
     不会错误调用 TickFlow。
     """
-    capset = _detect_tickflow_caps(force)
+    # 仅显式探测或在用路由可访问 TickFlow。档位缓存仍保留所有候选能力，
+    # 运行时仅授予被选中的数据集，避免另一项路由继承 TickFlow 的权限与限流。
+    selected = _tickflow_datasets()
+    vendor = _detect_tickflow_caps(force) if selected or force else CapabilitySet()
+    allowed = {cap for dataset in selected for cap in _TICKFLOW_ROUTES.get(dataset, ())}
+    capset = CapabilitySet({cap: limit for cap, limit in vendor.all().items() if cap in allowed})
     _augment_custom_sources(capset)
     return capset
 
@@ -339,7 +367,7 @@ def _augment_custom_sources(capset: CapabilitySet) -> None:
         }
         for dataset, cap in _DATASET_CAP_MAP:
             provider = active_providers[dataset]
-            if provider != "tickflow" and custom_sources.provider_has_dataset(provider, dataset):
+            if provider and provider != "tickflow" and custom_sources.provider_has_dataset(provider, dataset):
                 capset.grant(cap)
                 logger.info(
                     "custom source '%s' provides dataset '%s': granted %s",

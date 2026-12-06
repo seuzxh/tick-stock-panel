@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { RefreshCw, Download, Lock, Loader2, X, Search, FileText, Database, Clock, CheckCircle2, Hourglass, Lightbulb, ExternalLink, ChartPie } from 'lucide-react'
 import { PageHeader } from '@/components/PageHeader'
 import { EmptyState } from '@/components/EmptyState'
-import { useCapabilities, useCapabilityMatrix } from '@/lib/useSharedQueries'
+import { useCapabilityMatrix } from '@/lib/useSharedQueries'
 import { routeCapUsable } from '@/lib/capability-labels'
 import { useFinancialStatus, useFinancialSync } from '@/lib/useFinancials'
 import { StockFinancialSearch } from '@/components/financials/StockFinancialSearch'
@@ -31,13 +31,10 @@ const TABLE_ICON: Record<string, typeof FileText> = {
 }
 
 export function Financials() {
-  const { data: caps } = useCapabilities()
   const { data: matrix } = useCapabilityMatrix()
   const { data: status, isLoading } = useFinancialStatus()
   // 路由感知门控: 生效源当前能否提供财务数据 (含插件/自定义源);
-  // 矩阵未加载时回退 TickFlow 套餐视角 + 后端可用状态
-  const hasFinancial = routeCapUsable(matrix, 'financial')
-    ?? (caps?.capabilities?.['financial'] != null || status?.available === true)
+  const hasFinancial = routeCapUsable(matrix, 'financial') === true
   const syncMut = useFinancialSync()
   // 同步进行中 = 服务端真值(status.syncing)或本地乐观态(请求已发出待确认)。
   // 乐观窗口:点击后到 invalidate 触发的 refetch 返回之间,status.syncing 暂为 false,

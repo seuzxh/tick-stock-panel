@@ -109,6 +109,11 @@ class MinuteRefreshService:
     # 生命周期
     # ------------------------------------------------------------------
 
+    def reset_source_cache(self) -> None:
+        """旧来源的成功轮次不能为新来源的本地覆盖背书。"""
+        self._state = _RefreshState()
+        self._empty_rounds = 0
+
     def set_repo(self, repo) -> None:
         self._repo = repo
 
@@ -292,13 +297,22 @@ class MinuteRefreshService:
 
     def _run_round(self) -> None:
         from app.services import kline_sync
+        from app.services.shared_work import WorkBusyError
 
         t0 = time.perf_counter()
+        state = self._state
+        source = preferences.data_source_stamp()
         custom, provider_name = self._resolve_custom()
+        root = self._repo.store.data_dir
+        try:
+            kline_sync.check_minute_write_basis(root, provider_name)
+        except WorkBusyError as exc:
+            state.last_error = str(exc)
+            return
         if provider_name.startswith("unavailable:"):
-            self._state.last_error = f"full_minute provider unavailable: {provider_name.removeprefix('unavailable:')}"
-            self._state.last_requests = 0
-            self._state.last_symbols = 0
+            state.last_error = f"full_minute provider unavailable: {provider_name.removeprefix('unavailable:')}"
+            state.last_requests = 0
+            state.last_symbols = 0
             return
         mode = self._select_mode()
         if mode == "increment" and custom is not None and not self._custom_supports_increment(custom):
@@ -314,14 +328,14 @@ class MinuteRefreshService:
                     df, requests = latest if latest is not None else (pl.DataFrame(), 0)
                 else:
                     df, requests = kline_sync.fetch_intraday_universe_increment()
-                self._state.last_symbols = (
+                state.last_symbols = (
                     df["symbol"].n_unique() if not df.is_empty() else 0
                 )
             else:
                 symbols = self._universe()
-                self._state.last_symbols = len(symbols)
+                state.last_symbols = len(symbols)
                 if not symbols:
-                    self._state.last_error = "empty universe (instruments 未加载)"
+                    state.last_error = "empty universe (instruments 未加载)"
                     logger.warning("全量分钟[%s] 本轮中止: 标的池为空 (instruments 未加载)", mode_label)
                     return
                 fetch_started = time.perf_counter()
@@ -333,10 +347,10 @@ class MinuteRefreshService:
                     capset = getattr(self._app_state, "capabilities", None) if self._app_state else None
                     df, requests = kline_sync.fetch_intraday_full_market_burst(symbols, capset)
             fetch_ms = (time.perf_counter() - fetch_started) * 1000
-            self._state.last_requests = requests
+            state.last_requests = requests
             if df.is_empty():
                 self._empty_rounds += 1
-                self._state.last_error = f"intraday {mode} returned no data"
+                state.last_error = f"intraday {mode} returned no data"
                 logger.warning(
                     "全量分钟[%s] 本轮返回空数据: %d 请求, 取数 %.0fms",
                     mode_label, requests, fetch_ms,
@@ -347,34 +361,44 @@ class MinuteRefreshService:
             # 本地库未迁移 raw (.raw_basis 缺失) 时服务写入与端点补拉 (forward)
             # 可能混基准 —— 只暴露状态与一次性警告, 不阻断 (阻断属功能变更, 另行决策)。
             basis_raw = minute_adjust.minute_basis_is_raw(self._repo.store.data_dir)
-            if not basis_raw and not self._state.basis_warned:
+            if not basis_raw and not state.basis_warned:
                 logger.warning(
                     "全量分钟: 本地分钟库未迁移 raw 基准 (.raw_basis 缺失), intraday "
                     "价格基准未签约, 服务写入可能与端点补拉混基准; 建议先运行分钟基准迁移"
                 )
-                self._state.basis_warned = True
-            self._state.minute_basis_raw = basis_raw
+                state.basis_warned = True
+            state.minute_basis_raw = basis_raw
             write_started = time.perf_counter()
             # 读-改-写必须持仓库写锁 (与 minute-batch 补拉 / 盘后同步同一纪律):
             # 无互斥的两个写者并发替换同一分区时, 后写者以过期基底覆盖丢整批行,
             # 且会共用同一 tmp 文件交错损坏。实测增量轮落盘 ~10ms, 锁占用可忽略。
             with self._repo._write_lock:
+                current, name = self._resolve_custom()
+                if (state is not self._state or current is not custom or name != provider_name
+                        or source != preferences.data_source_stamp()):
+                    state.last_error = "全量分钟数据源已变化，已跳过旧轮次"
+                    return
+                try:
+                    kline_sync.check_minute_write_basis(root, provider_name)
+                except WorkBusyError as exc:
+                    state.last_error = str(exc)
+                    return
                 written = kline_sync._write_minute_partition(
                     df, self._repo.store.data_dir / "kline_minute",
                 )
             write_ms = (time.perf_counter() - write_started) * 1000
 
-        self._state.rounds += 1
-        self._state.last_round_at = time.time()
-        self._state.last_round_ms = (time.perf_counter() - t0) * 1000
-        self._state.last_rows = written
-        self._state.last_mode = mode
-        self._state.last_error = None
+        state.rounds += 1
+        state.last_round_at = time.time()
+        state.last_round_ms = (time.perf_counter() - t0) * 1000
+        state.last_rows = written
+        state.last_mode = mode
+        state.last_error = None
         logger.info(
             "全量分钟[%s] 第 %d 轮: 取数 %.0fms (%d 请求, %d 标的), "
             "落盘 %.0fms (%d 行), 总计 %.0fms",
-            mode_label, self._state.rounds, fetch_ms, self._state.last_requests,
-            self._state.last_symbols, write_ms, written, self._state.last_round_ms,
+            mode_label, state.rounds, fetch_ms, state.last_requests,
+            state.last_symbols, write_ms, written, state.last_round_ms,
         )
 
     def _universe(self) -> list[str]:

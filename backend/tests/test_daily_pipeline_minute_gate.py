@@ -49,7 +49,7 @@ def _run_pipeline(tmp_path: Path, monkeypatch, minute_provider: str) -> tuple[di
             custom_sources, "provider_has_dataset",
             lambda name, ds: name == minute_provider and ds == "minute",
         )
-        monkeypatch.setattr(custom_sources, "get_provider", lambda name: object())
+        monkeypatch.setattr(custom_sources, "get_provider", lambda name: SimpleNamespace(config=SimpleNamespace(datasets={"minute": {}})))
 
     calls: list[dict] = []
 

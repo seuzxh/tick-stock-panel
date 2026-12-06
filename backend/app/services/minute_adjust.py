@@ -122,8 +122,14 @@ def compute_ratio_pairs(
     """
     if asset_type == "index" or df.is_empty() or "datetime" not in df.columns:
         return pl.DataFrame(schema={"symbol": pl.String, "_d": pl.Date, "_ratio": pl.Float64})
-    fs, total = _load_factor_frames(Path(data_dir), asset_type)
+    from app.services import preferences
+
     pairs = df.select(pl.col("symbol"), pl.col("datetime").dt.date().alias("_d")).unique()
+    # Provider selection controls the workbench projection. Offline replay of a
+    # verified archive must still read the archive's own corporate actions.
+    if not preferences.get_adj_factor_provider():
+        return pairs.with_columns(pl.lit(1.0).alias("_ratio"))
+    fs, total = _load_factor_frames(Path(data_dir), asset_type)
     if fs.is_empty():
         return pairs.with_columns(pl.lit(1.0).alias("_ratio"))
     pairs = (
@@ -214,6 +220,9 @@ def migrate_minute_to_raw(
     data_dir: Path | str,
     write_lock: threading.Lock | None = None,
     progress_cb=None,
+    *,
+    daily_data_dir: Path | None = None,
+    strict_anchors: bool = False,
 ) -> dict:
     """把 kline_minute / kline_etf_minute 全部分区换算为原始口径, 成功后创建基准标记。
 
@@ -229,9 +238,11 @@ def migrate_minute_to_raw(
         stats["marked"] = True
         return stats
 
+    # GXQuotes stages copies of the minute tables, and reads the original daily tables.
+    daily_root = daily_data_dir or data_dir
     jobs: list[tuple[Path, Path]] = [
-        (data_dir / "kline_minute", data_dir / "kline_daily"),
-        (data_dir / "kline_etf_minute", data_dir / "kline_etf_daily"),
+        (data_dir / "kline_minute", daily_root / "kline_daily"),
+        (data_dir / "kline_etf_minute", daily_root / "kline_etf_daily"),
     ]
     for minute_root, daily_root in jobs:
         if not minute_root.exists():
@@ -248,9 +259,22 @@ def migrate_minute_to_raw(
                     continue
                 part = part_dir / "part.parquet"
                 df = pl.read_parquet(part, glob=False)
-                if df.is_empty() or "close" not in df.columns:
+                if df.is_empty():
+                    continue
+                if not strict_anchors and "close" not in df.columns:
                     continue
                 anchors = _partition_anchor_ratio(df, daily_close)
+                if strict_anchors:
+                    # Never infer an adjustment ratio from a partial intraday session.
+                    closes = df.group_by("symbol").agg(pl.col("datetime").max())
+                    if (
+                        anchors.height != closes.height
+                        or df["datetime"].null_count()
+                        or df["datetime"].dt.date().ne(trade_day).any()
+                        or closes["datetime"].dt.time().ne(wall_time(15)).any()
+                        or any(df[c].null_count() or not df[c].is_finite().all() for c in PRICE_COLS)
+                    ):
+                        raise ValueError("分钟收盘或日线锚点不完整")
                 conv = anchors.filter((pl.col("_k") - 1.0).abs() > 1e-9)
                 if not conv.is_empty():
                     fixed = (
@@ -261,6 +285,10 @@ def migrate_minute_to_raw(
                         .drop("_k")
                         .sort(["symbol", "datetime"])
                     )
+                    if strict_anchors:
+                        checked = _partition_anchor_ratio(fixed, daily_close)
+                        if checked.height != anchors.height or (checked["_k"] - 1.0).abs().max() > 1e-7:
+                            raise ValueError("分钟原价与日线收盘不一致")
                     tmp = part.with_suffix(".parquet.tmp")
                     fixed.write_parquet(tmp)
                     if write_lock is not None:

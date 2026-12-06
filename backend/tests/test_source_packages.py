@@ -353,7 +353,7 @@ def test_management_api_accepts_confirmed_route_reset_and_refreshes_capabilities
         assert refused.status_code == 400
         result = client.post("/api/custom/source-packages/demo_source/manage", json={"action": "remove", "reset_routes": True})
         assert result.status_code == 200
-        assert preferences.get_realtime_data_provider() == "tickflow"
+        assert preferences.get_realtime_data_provider() == "gxquotes"
         assert app.state.capabilities is sentinel
 
 
@@ -397,7 +397,7 @@ def test_uninstall_serializes_with_a_concurrent_routing_request(isolated, monkey
         removal.result(timeout=3)
         with pytest.raises(HTTPException, match="等待卸载"):
             routing.result(timeout=3)
-    assert preferences.get_realtime_data_provider() == "tickflow"
+    assert preferences.get_realtime_data_provider() == "gxquotes"
 
 
 def test_handle_delays_close_until_stream_consumed():
@@ -532,3 +532,10 @@ def test_reload_picks_up_manually_changed_credentials(isolated):
     assert not loader.list_plugins()[0]["available"]
     with pytest.raises(ProviderRequestError):
         handle.get_realtime()
+
+
+def test_legacy_uninstall_preserves_implicit_minute_basis(isolated):
+    install(bundle())
+    preferences.save({"provider_routes_version": 1, "minute_data_provider": "demo_source"})
+    packages.manage("demo_source", "remove", reset_routes=True)
+    assert preferences.get_minute_data_provider() == "tickflow"

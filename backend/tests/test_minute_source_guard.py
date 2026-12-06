@@ -20,6 +20,7 @@ from app.tickflow.repository import DataStore, KlineRepository
 def isolated_settings(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     preferences._invalidate_cache()
+    preferences.save({"minute_data_provider": "tickflow"})
     monkeypatch.setattr(secrets_store, "_cache", None)
     monkeypatch.setattr(secrets_store, "_cache_sig", None)
     yield

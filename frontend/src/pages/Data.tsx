@@ -199,7 +199,7 @@ export function Data() {
     queryFn: api.dataSources,
     staleTime: 60_000,
   })
-  const activeProvider = prefs.data?.daily_data_provider || 'tickflow'
+  const activeProvider = prefs.data?.daily_data_provider || ''
   const activeDataSourceName = activeProvider === 'tickflow'
     ? 'TickFlow'
     : (findDataSource(dataSources.data, activeProvider)?.display_name || activeProvider)
@@ -214,10 +214,10 @@ export function Data() {
   const mergedCaps = useMemo(() => {
     const m: Record<string, CapLimitValue> = { ...(tfCaps ?? {}) }
     const merge = (tfKey: string, usable: boolean) => { m[tfKey] = usable ? (m[tfKey] ?? true) : false }
-    merge('adj_factor', usableOr('adj_factor', !!tfCaps?.['adj_factor']))
+    merge('adj_factor', routeCapUsable(matrix.data, 'adj_factor') === true)
     merge('kline.daily.batch', usableOr('daily', !!tfCaps?.['kline.daily.batch']))
     merge('kline.minute.batch', usableOr('minute', !!tfCaps?.['kline.minute.batch']))
-    merge('financial', usableOr('financial', !!tfCaps?.['financial']))
+    merge('financial', routeCapUsable(matrix.data, 'financial') === true)
     return m
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tfCaps, matrix.data])
@@ -264,7 +264,8 @@ export function Data() {
   const toggleQuote = useToggleRealtimeQuotes()
 
   // 路由感知能力门控: 矩阵判定生效源可用性, 未加载回退套餐视角
-  const hasAdjCap = usableOr('adj_factor', !!tfCaps?.['adj_factor'])
+  const hasAdjCap = routeCapUsable(matrix.data, 'adj_factor') === true
+  const hasFinancial = routeCapUsable(matrix.data, 'financial') === true
   const hasDailyBatchCap = usableOr('daily', !!tfCaps?.['kline.daily.batch'])
   const hasMinuteCap = usableOr('minute', !!tfCaps?.['kline.minute.batch'])
   const indexAuto = prefs.data?.pipeline_pull_index ?? true
@@ -459,7 +460,7 @@ export function Data() {
         return (
           <StatCard
             title="除权因子"
-            hint="增量同步 · 全市场"
+            hint={hasAdjCap ? '增量同步 · 全市场' : '因子不可用，仅同步不复权价格'}
             stats={s?.adj_factor}
             loading={isLoading}
             active={activeCard === 'adj_factor'}
@@ -479,7 +480,7 @@ export function Data() {
         return (
           <StatCard
             title="Enriched"
-            hint="复权 OHLCV + 技术指标"
+            hint={hasAdjCap ? '复权 OHLCV + 技术指标' : 'OHLCV + 技术指标'}
             stats={s?.enriched}
             loading={isLoading}
             active={activeCard === 'enriched'}
@@ -566,7 +567,7 @@ export function Data() {
         return (
           <StatCard
             title="财务数据"
-            hint="财报 / 指标 / 历史股本"
+            hint={hasFinancial ? '财报 / 指标 / 历史股本' : '财务同步已停用，请配置数据源'}
             stats={s?.financials ? { rows: s.financials.rows } : null}
             loading={isLoading}
             tierKey="financials"
@@ -574,7 +575,7 @@ export function Data() {
             customProvider={routeProviderDisplay(matrix.data, 'financial')}
             subLabel={`历史股本 · ${historicalShareRows.toLocaleString()} 条`}
             // 财务不在盘后管道内, 顶部「立即同步」不含它 —— 给出独立的拉取入口
-            onPull={() => setOpenSettings(v => v === 'financial-sync' ? null : 'financial-sync')}
+            onPull={hasFinancial ? () => setOpenSettings(v => v === 'financial-sync' ? null : 'financial-sync') : undefined}
             pullTitle="手动拉取财务数据"
             onSettings={hasData ? () => setOpenSettings(v => v === 'financials' ? null : 'financials') : undefined}
             settingsOpen={openSettings === 'financials' || openSettings === 'financial-sync'}
@@ -1093,7 +1094,7 @@ export function Data() {
             />
           </SettingsModal>
         )}
-        {openSettings === 'financial-sync' && (
+        {hasFinancial && openSettings === 'financial-sync' && (
           <SettingsModal title="财务数据 · 手动拉取" onClose={() => setOpenSettings(null)} width="max-w-lg">
             <FinancialSyncPanel />
           </SettingsModal>

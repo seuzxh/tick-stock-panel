@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta
 from app.parquet import parquet_glob
 from app.services import kline_sync
 from app.services.pipeline_jobs import job_store
-from app.tickflow.capabilities import Cap, CapabilitySet
+from app.tickflow.capabilities import CapabilitySet
 from app.tickflow.repository import KlineRepository
 
 logger = logging.getLogger(__name__)
@@ -158,9 +158,7 @@ def run_extend_history(
     adj_start_str = new_start.strftime("%Y-%m-%d")
     adj_end_str = today.strftime("%Y-%m-%d")
 
-    from app.services import preferences as _prefs
-    adj_provider = _prefs.get_adj_factor_provider()
-    can_sync_adj = capset.has(Cap.ADJ_FACTOR) or adj_provider != "tickflow"
+    can_sync_adj = kline_sync.adj_factor_available(capset)
     if can_sync_adj:
         emit("extend_history", 48, f"获取除权因子 [{adj_start_str} ~ {adj_end_str}]…")
         logger.info("extend_history: adj_factor [%s ~ %s]", adj_start_str, adj_end_str)

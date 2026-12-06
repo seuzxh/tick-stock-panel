@@ -217,6 +217,8 @@ def sync_daily_batch(symbols: list[str],
     failed_out: 可选出参。拉取失败的分块标的会追加进该 list, 供上层判定「部分失败」
                 而非静默当成功(某分块断网 → 这些标的本轮未更新, 保持旧数据)。
     """
+    if preferences.get_daily_data_provider() != "tickflow":
+        raise DailySourceUnavailableError("日K数据源已变化，请重试")
     tf = get_client()
     out: list[pl.DataFrame] = []
     chunks = chunked(symbols, batch_size)
@@ -292,6 +294,24 @@ class DailySourceUnavailableError(RuntimeError):
     """有效日K路由没有可用数据能力。"""
 
 
+def daily_available(capset: CapabilitySet) -> bool:
+    from app.data_providers import custom
+
+    name = preferences.get_daily_data_provider()
+    if name == "tickflow":
+        return capset.has(Cap.KLINE_DAILY_BATCH)
+    return bool(name) and custom.provider_has_dataset(name, "daily")
+
+
+def adj_factor_available(capset: CapabilitySet) -> bool:
+    from app.data_providers import custom
+
+    name = preferences.get_adj_factor_provider()
+    if name == "tickflow":
+        return capset.has(Cap.ADJ_FACTOR)
+    return bool(name) and custom.provider_has_dataset(name, "adj_factor")
+
+
 def iter_daily_frames(
     symbols: list[str], capset: CapabilitySet, *,
     start_time: datetime, end_time: datetime, asset_type: str = "stock", on_chunk_done=None,
@@ -304,21 +324,16 @@ def iter_daily_frames(
     provider_name = preferences.get_daily_data_provider()
     logger.info("日K修补取数: provider=%s asset=%s symbols=%d start=%s end=%s",
                 provider_name, asset_type, len(symbols), start_time.isoformat(), end_time.isoformat())
-    if provider_name != "tickflow" and custom.provider_has_dataset(provider_name, "daily"):
-        found = False
+    if provider_name != "tickflow":
+        if not provider_name or not custom.provider_has_dataset(provider_name, "daily"):
+            raise DailySourceUnavailableError("当前日K数据源不可用, 请检查数据源配置")
         for frame in iter_custom_daily_frames(
             custom.get_provider(provider_name), symbols, asset_type=asset_type,
             start_time=start_time, end_time=end_time, on_chunk_done=on_chunk_done,
         ):
             if not frame.is_empty():
-                found = True
                 yield frame
-        # 非股票源沿用指数/ETF 原有的「明确不支持时回退」契约。
-        if found or asset_type == "stock":
-            return
-        logger.warning("日K源 %s 未返回 %s 数据, 修补回退 TickFlow", provider_name, asset_type)
-    elif provider_name != "tickflow":
-        logger.warning("数据源 %s 未提供 daily 能力, 修补回退 TickFlow", provider_name)
+        return
     if not capset.has(Cap.KLINE_DAILY_BATCH):
         raise DailySourceUnavailableError("当前日K数据源不可用, 请检查数据源配置")
     limit = resolve_limit(capset, Cap.KLINE_DAILY_BATCH, default_batch=100)
@@ -423,7 +438,8 @@ def sync_and_persist_daily_batch(
             d = repo.store.data_dir
             repo.refresh_view("kline_daily", parquet_glob(d / "kline_daily"))
             return _finalize(df.height)
-        # 自定义源未配置 daily → 回退 TickFlow
+        _log_cap_unavailable("daily", "日K同步")
+        return _finalize(0)
 
     if not capset.has(Cap.KLINE_DAILY_BATCH):
         _log_cap_unavailable("daily", "日K同步")
@@ -528,6 +544,8 @@ def sync_daily_by_quotes(repo: KlineRepository) -> int:
 
     from app.tickflow.client import get_client
 
+    if preferences.get_daily_data_provider() != "tickflow":
+        return 0
     tf = get_client()
     try:
         resp = tf.quotes.get_by_universes(universes=["CN_Equity_A"])
@@ -701,32 +719,18 @@ def sync_adj_factor(symbols: list[str], repo: KlineRepository,
     provider_name = preferences.get_adj_factor_provider()
     if provider_name != "tickflow":
         from app.data_providers import custom as custom_sources
-        if custom_sources.provider_has_dataset(provider_name, "adj_factor"):
-            provider = custom_sources.get_provider(provider_name)
-            new_data = provider.get_adj_factors(
-                symbols,
-                start_time=start_time,
-                end_time=end_time,
-                asset_type=asset_type,
-                on_chunk_done=on_chunk_done,
-            )
-            if new_data.is_empty():
-                # 扶摇等自定义源对 ETF 直接空返回, 与「该 ETF 无除权」无法区分;
-                # 有 TickFlow 除权能力时回退, 否则 ETF 日K永远不复权。
-                if asset_type == "etf":
-                    logger.info(
-                        "custom adj_factor provider %s returned no ETF rows, falling back to TickFlow",
-                        provider_name,
-                    )
-                else:
-                    return 0, []
-            else:
-                factor_dir = "adj_factor_etf" if asset_type == "etf" else "adj_factor"
-                added, affected = _merge_adj_factor_store(
-                    repo.store.data_dir / factor_dir / "all.parquet", new_data
-                )
-                return added, affected
-        # 自定义源未配置 adj_factor → 回退 TickFlow
+        if not provider_name or not custom_sources.provider_has_dataset(provider_name, "adj_factor"):
+            _log_cap_unavailable("adj_factor", "除权因子同步")
+            return 0, []
+        provider = custom_sources.get_provider(provider_name)
+        new_data = provider.get_adj_factors(
+            symbols, start_time=start_time, end_time=end_time,
+            asset_type=asset_type, on_chunk_done=on_chunk_done,
+        )
+        if new_data.is_empty():
+            return 0, []
+        factor_dir = "adj_factor_etf" if asset_type == "etf" else "adj_factor"
+        return _merge_adj_factor_store(repo.store.data_dir / factor_dir / "all.parquet", new_data)
 
     if not capset.has(Cap.ADJ_FACTOR):
         _log_cap_unavailable("adj_factor", "除权因子同步")
@@ -837,6 +841,15 @@ def _selected_minute_provider_name() -> str:
     if saved != "tickflow" and selected == "tickflow":
         return f"unavailable:{saved}"
     return selected
+
+
+def check_minute_write_basis(root: Path, provider: str) -> None:
+    """GXQuotes 返回原始价，旧库迁移前不得混入原价分钟。"""
+    if provider == "gxquotes":
+        from app.services.provider_routing import needs_minute_migration
+
+        if needs_minute_migration(root):
+            raise WorkBusyError("请先迁移存量分钟数据至原始价格基准")
 
 
 class MinuteSourceStamp(NamedTuple):
@@ -1184,7 +1197,7 @@ def fetch_intraday_full_market_burst(
     不与 kline.minute.batch (盘后分钟同步) 共享配额。
     返回 (当日全市场分钟K, 请求数)。
     """
-    if not symbols:
+    if not symbols or preferences.get_full_minute_data_provider() != "tickflow":
         return (pl.DataFrame(), 0)
     limits = capset.limits(Cap.INTRADAY_BATCH) if capset and capset.has(Cap.INTRADAY_BATCH) else None
     batch_size = max(1, int(limits.batch) if limits and limits.batch else 200)
@@ -1261,6 +1274,8 @@ def fetch_intraday_universe_increment(
     名称解析, 全市场单轮本地转换 ~1.1s → ~0.1s。时区/dtype/列序契约
     复用 _normalize_minute (timestamp→北京墙钟 datetime, 输出 canonical 8 列)。
     """
+    if preferences.get_full_minute_data_provider() != "tickflow":
+        return (pl.DataFrame(), 0)
     tf = get_client()
     try:
         raw = tf.klines.intraday_universe(universe, count=count, as_dataframe=False)
@@ -1442,12 +1457,11 @@ def fetch_adj_factor_single(
     if provider_name != "tickflow":
         from app.data_providers import custom
 
-        if custom.provider_has_dataset(provider_name, "adj_factor"):
-            frame = custom.get_provider(provider_name).get_adj_factors(
+        if provider_name and custom.provider_has_dataset(provider_name, "adj_factor"):
+            return custom.get_provider(provider_name).get_adj_factors(
                 [symbol], start_time=None, end_time=None, asset_type=asset_type,
             )
-            if not frame.is_empty() or asset_type != "etf":
-                return frame
+        return pl.DataFrame()
     if capset is not None and not capset.has(Cap.ADJ_FACTOR):
         return pl.DataFrame()
     tf = get_client()
@@ -1604,6 +1618,7 @@ def sync_and_persist_minute(
 
     minute_table = "kline_etf_minute" if asset_type == "etf" else "kline_minute"
     minute_provider = source_stamp.provider
+    check_minute_write_basis(repo.store.data_dir, minute_provider)
     # 自定义源的能力和请求失败时都 fail-closed；共享能力集可能包含第三方源增补。
     _, fallback, resolve_err = _resolve_minute_provider(minute_provider)
     if resolve_err is not None:
@@ -1664,6 +1679,7 @@ def sync_and_persist_minute(
     range_write_started = False
 
     def check_write_context() -> None:
+        check_minute_write_basis(repo.store.data_dir, minute_provider)
         if raw_basis != minute_adjust.minute_basis_is_raw(repo.store.data_dir):
             raise WorkBusyError("分钟价格基准已变化，请重新补齐")
         if source_stamp != minute_source_stamp():
@@ -1796,6 +1812,7 @@ def reload_minute_day(
     from app.services.minute_gaps import estimate_missing_bars
 
     source = minute_source_stamp()
+    check_minute_write_basis(repo.store.data_dir, source.provider)
     _, tickflow, error = _resolve_minute_provider(source.provider)
     if error is not None or (tickflow and not capset.has(Cap.KLINE_MINUTE_BATCH)):
         raise ProviderRequestError("当前分钟数据源不可用，请检查数据源配置")
@@ -1832,6 +1849,7 @@ def reload_minute_day(
     touched_tables: set[str] = set()
 
     def check_context() -> None:
+        check_minute_write_basis(data_dir, source.provider)
         if source != minute_source_stamp() or raw_basis != minute_adjust.minute_basis_is_raw(data_dir):
             raise WorkBusyError("分钟数据源或价格基准已变化，请重新拉取")
 

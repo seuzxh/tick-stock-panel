@@ -4,9 +4,11 @@
 
 每个接口页都按“官方依据 → 请求格式 → 响应示例 → TSP 标准输出 → 校验与失败语义”组织。示例中的网关地址统一使用环境变量占位符，数字样本只用于说明结构和单位，不代表实时行情或长期固定数量。
 
-先安装或定位源码，请读 [插件使用与目录结构](usage-and-layout.md)；理解宿主分层，请读 [源码导读](../code-guide/README.md)。
+工作台已内置 GXQuotes。新库在下表前七项使用该源，财务和复权因子等待单独配置。旧库保留原路由。请先阅读[网关配置、迁移与回退](usage-and-layout.md)，再按需查看[源码导读](../code-guide/README.md)。
 
 ## 能力导航
+
+换源时可先[按基本面、低频、分钟、盘中 L1、Level-2、指数等分类查找接口](../market-data-interface-catalog.md#market-data-groups)。历史财务、股本及资讯另见 [AKShare 与 BaoStock 免费接口实测](../market-data-interface-catalog.md#free-sources)。
 
 | TSP 能力或扩展方法 | TZT Action / 属性 | 文档 | 当前状态 |
 | --- | --- | --- | --- |
@@ -30,7 +32,7 @@
 | 标签 | 含义 |
 | --- | --- |
 | 【文档确认】 | TZT 行情 3.0 官方文档明确记载，本轮不一定真实请求 |
-| 【实测确认】 | 2026-11-30 或 2026-12-01 已通过授权网关执行只读请求 |
+| 【实测确认】 | 已通过授权网关执行只读请求，日期和样本范围见各项验证记录 |
 | 【文档存疑】 | 官方允许的请求在当前网关出现不同表现，文档与实测证据并列保留 |
 | 【未验证】 | 尚未取得足以声明能力的官方或在线证据 |
 
@@ -75,5 +77,5 @@ GET {KLINE_API_BASE_URL}/reqxml?Action=<功能号>&outtype=1&...
 - [实施与验证报告](validation.md)
 - [行情架构与缓存设计](../market-data-architecture.md)
 - [Provider 开发契约](../plugin-development.md)
-- [插件源码与安装说明](../../examples/gxquotes-data-source/README.md)
+- [内置实现](../../backend/app/plugins/gxquotes/provider.py) · [旧宿主 ZIP](../../examples/gxquotes-data-source/README.md)
 - [文档整理设计](../superpowers/specs/2026-12-01-gxquotes-interface-docs-design.md)

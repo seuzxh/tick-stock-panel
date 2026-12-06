@@ -733,8 +733,10 @@ def get_preferences() -> dict:
 def list_data_sources() -> dict:
     """列出已加载的数据源 (内置 / 插件 / 用户自定义)。"""
     from app.data_providers import custom as custom_sources
+    from app.data_providers.capabilities import CAPABILITY_REGISTRY
     return {
-        "builtin": [{"name": "tickflow", "display_name": "TickFlow", "datasets": ["instruments", "daily", "adj_factor", "realtime", "minute"]}],
+        "builtin": [{"name": "tickflow", "display_name": "TickFlow",
+                     "datasets": [cap["id"] for cap in CAPABILITY_REGISTRY if cap.get("tf_supported", True)]}],
         "plugins": custom_sources.list_plugins(),
         "custom": custom_sources.list_sources(),
         "errors": custom_sources.errors(),
@@ -750,24 +752,14 @@ def get_capability_matrix() -> dict:
     TickFlow 当前档位由 tickflow policy 注入 (候选按档位过滤),
     组装逻辑在 data_providers.capabilities, 本层保持薄。
     """
-    from app.data_providers.capabilities import build_capability_matrix
+    from app.data_providers.capabilities import build_capability_matrix, current_routing
     from app.services import preferences
     from app.tickflow import policy
 
-    return build_capability_matrix(
-        {
-            "instruments_data_provider": preferences.get_instruments_data_provider(),
-            "realtime_data_provider": preferences.get_realtime_data_provider(),
-            "daily_data_provider": preferences.get_daily_data_provider(),
-            "minute_data_provider": preferences.get_minute_data_provider(),
-            "full_minute_data_provider": preferences.get_full_minute_data_provider(),
-            "depth5_data_provider": preferences.get_depth5_data_provider(),
-            "adj_factor_provider": preferences.get_adj_factor_provider(),
-            "financial_data_provider": preferences.get_financial_provider(),
-            "trade_detail_data_provider": preferences.get_trade_detail_provider(),
-        },
-        tickflow_tier=policy.base_tier_name(),
-    )
+    return {
+        **build_capability_matrix(current_routing(), tickflow_tier=policy.base_tier_name()),
+        "legacy_routes": preferences.load().get("provider_routes_version") == 1,
+    }
 
 
 @router.post("/plugin-key")
@@ -962,31 +954,66 @@ def test_data_source(req: CustomSourceTestIn) -> dict:
             provider.close()
 
 
+class GXQuotesMigrationIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    expected_routes: dict[str, str]
+    keep_tickflow_extras: bool = False
+
+
+def _refresh_routing(state) -> None:
+    from app.services.provider_routing import invalidate_market_caches, routing_lock
+
+    with routing_lock:
+        state.capabilities = detect_capabilities()
+        _sync_financial_scheduler_caps(state, state.capabilities)
+        invalidate_market_caches(state)
+
+
+@router.post("/gxquotes/migrate", dependencies=_MANAGE)
+def migrate_gxquotes(req: GXQuotesMigrationIn, request: Request) -> dict:
+    from app.services.heavy_job_limiter import HeavyJobLimitTimeoutError
+    from app.services.provider_routing import MigrationBlockedError, migrate_routes
+
+    try:
+        routes = migrate_routes(request.app.state, req.expected_routes, req.keep_tickflow_extras)
+    except MigrationBlockedError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except HeavyJobLimitTimeoutError as exc:
+        raise HTTPException(409, "有其他任务正在写入，请等待完成后重试") from exc
+    except OSError as exc:
+        logger.exception("GXQuotes workspace migration failed")
+        raise HTTPException(500, "行情迁移写入失败，请检查磁盘空间及写入权限") from exc
+    _refresh_routing(request.app.state)
+    return routes
+
+
 @router.put("/preferences/data-providers")
 def update_data_providers(req: DataProvidersIn, request: Request) -> dict:
-    """保存数据源选择。"""
-    from app.services import preferences
+    """部分合并用户明确选择的来源，旧分钟库不能绕过迁移。"""
+    from app.config import settings
+    from app.data_providers import custom as custom_sources
+    from app.data_providers.capabilities import current_routing
+    from app.services import preferences, provider_routing
+
     updates = req.model_dump(exclude_none=True)
-    with preferences.mutation():
-        from app.data_providers import custom as custom_sources
+    with provider_routing.routing_lock, preferences.mutation():
         removing = {p["name"] for p in custom_sources.list_plugins() if p.get("pending_remove")}
         if any(provider.lower() in removing for provider in updates.values()):
             raise HTTPException(400, "该插件正在等待卸载，请选择其他数据源")
+        current = current_routing()
+        changing_to_gx = any(v.lower() == "gxquotes" and current[k] != "gxquotes" for k, v in updates.items())
+        if changing_to_gx and provider_routing.needs_minute_migration(settings.data_dir):
+            raise HTTPException(409, "请先使用 GXQuotes 迁移向导完成旧分钟库原价校验")
         if updates:
-            preferences.save(updates)
-        # 与插件卸载共用写锁，避免并发请求重新引用已移除的数据源。
-        request.app.state.capabilities = detect_capabilities()
-    return {
-        "instruments_data_provider": preferences.get_instruments_data_provider(),
-        "daily_data_provider": preferences.get_daily_data_provider(),
-        "adj_factor_provider": preferences.get_adj_factor_provider(),
-        "minute_data_provider": preferences.get_minute_data_provider(),
-        "full_minute_data_provider": preferences.get_full_minute_data_provider(),
-        "depth5_data_provider": preferences.get_depth5_data_provider(),
-        "realtime_data_provider": preferences.get_realtime_data_provider(),
-        "financial_data_provider": preferences.get_financial_provider(),
-        "trade_detail_data_provider": preferences.get_trade_detail_provider(),
-    }
+            if any(updates.get(k, "").lower() == "gxquotes" for k in ("minute_data_provider", "full_minute_data_provider")):
+                from app.services import minute_adjust
+                if not minute_adjust.minute_basis_is_raw(settings.data_dir):
+                    if provider_routing.needs_minute_migration(settings.data_dir):
+                        raise HTTPException(409, "旧分钟库需要先完成原价迁移")
+                    minute_adjust.mark_minute_basis_raw(settings.data_dir)
+            preferences.save({**updates, "last_fetch_ms": 0})
+    _refresh_routing(request.app.state)
+    return current_routing()
 
 
 @router.put("/preferences/data-source-job-timeouts")

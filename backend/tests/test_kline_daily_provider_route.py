@@ -78,6 +78,7 @@ def route(monkeypatch, tmp_path):
             return frame
 
     monkeypatch.setattr(kline_sync.preferences, "get_daily_data_provider", lambda: "test")
+    monkeypatch.setattr(kline_sync.preferences, "get_adj_factor_provider", lambda: "")
     monkeypatch.setattr(custom, "provider_has_dataset", lambda name, dataset: dataset == "daily")
     monkeypatch.setattr(custom, "get_provider", lambda _: Provider())
     tickflow = Mock(side_effect=AssertionError("must not bypass the selected provider"))

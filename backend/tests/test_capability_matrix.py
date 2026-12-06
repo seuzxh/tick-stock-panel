@@ -75,7 +75,7 @@ def test_registry_covers_all_routing_fields():
     assert full_minute["field"] == "full_minute_data_provider"
     assert full_minute["tf_tier"] == "expert"
     for cap in CAPABILITY_REGISTRY:
-        assert cap["default"] == "tickflow"
+        assert cap["default"] == ("" if cap["id"] in {"financial", "adj_factor"} else "gxquotes")
         assert cap["tf_tier"] in ("none", "starter", "pro", "expert")
         assert "follow" not in cap
 

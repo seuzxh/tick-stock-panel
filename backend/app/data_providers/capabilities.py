@@ -31,7 +31,7 @@ CAPABILITY_REGISTRY: list[dict] = [
         "label": "标的目录",
         "desc": "股票、ETF 与指数代码名称清单",
         "field": "instruments_data_provider",
-        "default": "tickflow",
+        "default": "gxquotes",
         "tf_tier": "none",
     },
     {
@@ -39,7 +39,7 @@ CAPABILITY_REGISTRY: list[dict] = [
         "label": "日K",
         "desc": "历史K线与实时覆写",
         "field": "daily_data_provider",
-        "default": "tickflow",
+        "default": "gxquotes",
         "tf_tier": "none",
     },
     {
@@ -47,7 +47,7 @@ CAPABILITY_REGISTRY: list[dict] = [
         "label": "除权因子",
         "desc": "前复权计算基准",
         "field": "adj_factor_provider",
-        "default": "tickflow",
+        "default": "",
         "tf_tier": "starter",
         # 独立路由 (曾经的「跟随日K」特殊值已下线: 每个能力单独配置,
         # 复权口径一致性改由未来的一致性警示保障, 不做路由耦合)
@@ -57,7 +57,7 @@ CAPABILITY_REGISTRY: list[dict] = [
         "label": "实时行情",
         "desc": "全市场实时快照",
         "field": "realtime_data_provider",
-        "default": "tickflow",
+        "default": "gxquotes",
         "tf_tier": "starter",
     },
     {
@@ -65,7 +65,7 @@ CAPABILITY_REGISTRY: list[dict] = [
         "label": "分钟K",
         "desc": "分时图与分钟回测",
         "field": "minute_data_provider",
-        "default": "tickflow",
+        "default": "gxquotes",
         "tf_tier": "pro",
     },
     {
@@ -73,7 +73,7 @@ CAPABILITY_REGISTRY: list[dict] = [
         "label": "五档盘口",
         "desc": "连板梯队封单与盘口深度",
         "field": "depth5_data_provider",
-        "default": "tickflow",
+        "default": "gxquotes",
         "tf_tier": "pro",
     },
     {
@@ -81,7 +81,7 @@ CAPABILITY_REGISTRY: list[dict] = [
         "label": "L1 聚合成交明细",
         "desc": "单证券当前交易日聚合成交记录（非 Level-2 逐笔）",
         "field": "trade_detail_data_provider",
-        "default": "tickflow",
+        "default": "gxquotes",
         "tf_tier": "none",
         "tf_supported": False,
     },
@@ -90,7 +90,7 @@ CAPABILITY_REGISTRY: list[dict] = [
         "label": "财务数据",
         "desc": "财务指标与三大报表",
         "field": "financial_data_provider",
-        "default": "tickflow",
+        "default": "",
         "tf_tier": "expert",
     },
     {
@@ -98,12 +98,14 @@ CAPABILITY_REGISTRY: list[dict] = [
         "label": "全量分钟",
         "desc": "盘中全市场当日分钟落盘 (冷启动全天 + 标的池增量)",
         "field": "full_minute_data_provider",
-        "default": "tickflow",
+        "default": "gxquotes",
         "tf_tier": "expert",
         # TickFlow 侧需 Expert 档; 插件/自定义源声明 full_minute 数据集即可提供
         # (插件实现 get_intraday_batch / 可选 get_intraday_latest, YAML 仅修复轮)
     },
 ]
+
+DEFAULT_ROUTES = {cap["field"]: cap["default"] for cap in CAPABILITY_REGISTRY if cap["field"]}
 
 _TICKFLOW_CANDIDATE = {
     "name": "tickflow",
@@ -152,6 +154,8 @@ def _declared_sources() -> list[dict]:
 
 
 def _display_of(sources: list[dict], name: str) -> str:
+    if not name:
+        return "待配置"
     if name == "tickflow":
         return "TickFlow"
     for s in sources:
@@ -225,7 +229,7 @@ def _cap_specs_by_id() -> dict[str, dict]:
     return {c["id"]: c for c in CAPABILITY_REGISTRY}
 
 
-def _current_routing() -> dict[str, str]:
+def current_routing() -> dict[str, str]:
     """偏好字段 → 当前生效源 (经 preferences getters, 失效源原样保留)。
 
     与 api/settings.py 的 capability-matrix 端点同一组 getter; 显式列全,
@@ -258,7 +262,7 @@ def resolve_capability_sources(tickflow_tier: str = "none") -> list[dict]:
     """
     tier_rank = _TIER_RANK.get(_tier_base(tickflow_tier), -1)
     sources = _declared_sources()
-    current = _current_routing()
+    current = current_routing()
 
     rows: list[dict] = []
     for cap in CAPABILITY_REGISTRY:

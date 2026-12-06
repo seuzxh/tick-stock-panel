@@ -81,6 +81,7 @@ def test_etf_incremental_daily_reapplies_adj_to_history(tmp_path, monkeypatch):
     )
     # 钉死日K路由为 tickflow: 本测试专测 TickFlow 分支, 不得被本机 preferences.json
     # 里配置的自定义日K源影响 (#502 后指数/ETF 同步路由跟随该偏好)。
+    monkeypatch.setattr(index_sync.preferences, "get_adj_factor_provider", lambda: "tickflow")
     monkeypatch.setattr(index_sync.preferences, "get_daily_data_provider", lambda: "tickflow")
     monkeypatch.setattr(index_sync.preferences, "get_index_daily_batch_size", lambda: 50)
 
@@ -121,8 +122,8 @@ def test_etf_adj_window_with_file_continues_from_last_event(tmp_path):
     assert got == datetime(2026, 1, 15, 0, 0)
 
 
-def test_sync_adj_factor_etf_custom_empty_falls_back_to_tickflow(tmp_path, monkeypatch):
-    """扶摇等自定义源对 ETF 空返回时, 有 TickFlow 除权能力则回退, 不能当成无事件。"""
+def test_sync_adj_factor_etf_custom_empty_does_not_fall_back(tmp_path, monkeypatch):
+    """扶摇等自定义源对 ETF 空返回时, 即使有 TickFlow 除权能力也不能跨源。"""
     repo = KlineRepository(DataStore(tmp_path))
     empty = pl.DataFrame(
         schema={
@@ -148,6 +149,16 @@ def test_sync_adj_factor_etf_custom_empty_falls_back_to_tickflow(tmp_path, monke
         lambda name, dataset: name == "fuyao" and dataset == "adj_factor",
     )
     monkeypatch.setattr(custom_sources, "get_provider", lambda name: _EmptyETF())
+
+    monkeypatch.setattr(kline_sync, "get_client", lambda: pytest.fail("unexpected TickFlow call"))
+    assert kline_sync.sync_adj_factor([ETF], repo, _capset(), asset_type="etf") == (0, [])
+    assert kline_sync.fetch_adj_factor_single(ETF, asset_type="etf", capset=_capset()).is_empty()
+    assert not (tmp_path / "adj_factor_etf" / "all.parquet").exists()
+
+
+def test_etf_adj_factor_explicit_tickflow(tmp_path, monkeypatch):
+    repo = KlineRepository(DataStore(tmp_path))
+    monkeypatch.setattr(kline_sync.preferences, "get_adj_factor_provider", lambda: "tickflow")
 
     class _Klines:
         def ex_factors(self, symbols, **kwargs):

@@ -358,6 +358,23 @@ class QuoteService:
     # 生命周期
     # ================================================================
 
+    def reset_source_cache(self) -> None:
+        """切源后清除上一来源的快照状态和差量基线。"""
+        with self._fetch_lock, self._lock:
+            self._index_quotes_cache = None
+            self._etf_history_cache = None
+            self._symbol_count = self._index_symbol_count = self._etf_symbol_count = 0
+            self._fetch_time = self._fetch_ms = self._fetched_at = 0.0
+            self._last_quote_key = None
+            self._last_quote_completed = 0.0
+            self._prev_stock_volume = self._prev_volume_fetched_at = self._prev_volume_date = None
+            self._volume_delta = {}
+            self._volume_delta_span_s = 0.0
+            self._final_sync_done.clear()
+            self._final_sync_failed.clear()
+            self._last_final_confirmed = None
+            self._quote_revision += 1
+
     def start(self, interval: float = 0.0) -> None:
         """启动后台行情轮询线程。"""
         if interval <= 0:
@@ -397,7 +414,7 @@ class QuoteService:
         free 档开启自选实时,starter+ 开启全市场实时。返回值表示是否真正开启。
         """
         if not self.is_realtime_allowed():
-            logger.warning("实时行情开启被拒:当前档位(none)无实时行情权限")
+            logger.warning("实时行情开启被拒，当前行情源不可用或没有实时权限")
             return False
         self._enabled = True
         self._save_enabled(True)
@@ -618,8 +635,11 @@ class QuoteService:
         (如 fuyao)或升级 TickFlow 后恢复全市场模式。
         """
         from app.services import preferences
-        if preferences.get_realtime_data_provider() != "tickflow":
-            return "full_market"
+        provider = preferences.get_realtime_data_provider()
+        if provider != "tickflow":
+            from app.data_providers import custom
+
+            return "full_market" if provider and custom.provider_has_dataset(provider, "realtime") else "none"
         tier = cls._current_tier()
         if tier in ("none", "free"):
             return "none"
@@ -2119,6 +2139,9 @@ class QuoteService:
             today = cn_today()
             t0 = time.perf_counter()
 
+            from app.services import preferences
+
+            use_factors = bool(preferences.get_adj_factor_provider())
             # ---- 尝试增量路径 ----
             live_agg = self._repo.get_live_agg() if asset_type == "stock" else pl.DataFrame()
             prev_enriched, prev_date = (
@@ -2135,6 +2158,9 @@ class QuoteService:
             )
 
             if use_incremental:
+                # 聚合缓存可能从切源前的历史复权价推导出非 1 的系数。
+                if not use_factors and "_adj_factor" in live_agg.columns:
+                    live_agg = live_agg.with_columns(pl.lit(1.0).alias("_adj_factor"))
                 from app.indicators.pipeline import compute_enriched_today
                 from app.market_time import trading_minutes_elapsed, trading_minutes_elapsed_from_ts
                 instruments = self._repo.get_instruments()
@@ -2200,7 +2226,7 @@ class QuoteService:
                 factor_dir = {"stock": "adj_factor", "etf": "adj_factor_etf"}.get(asset_type)
                 factor_path = self._repo.store.data_dir / factor_dir / "all.parquet" if factor_dir else None
                 factors = pl.DataFrame()
-                if factor_path and factor_path.exists():
+                if use_factors and factor_path and factor_path.exists():
                     try:
                         factors = pl.read_parquet(factor_path, glob=False)
                     except Exception as e:  # noqa: BLE001

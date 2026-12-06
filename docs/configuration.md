@@ -8,13 +8,23 @@
 
 ---
 
-## 数据源:TickFlow
+## 默认行情源 GXQuotes
+
+新工作台的七项行情能力默认使用内置 GXQuotes。先在「设置 → 数据源」验证并保存网关，或在后端配置下列变量。地址只填根路径，不带 `/reqxml`。本地配置优先，清除后恢复环境变量。内网网关由部署者通过环境变量配置。
+
+```ini
+KLINE_API_BASE_URL=
+```
+
+未配置时相应能力显示待配置。复权因子、财务默认留空。老工作台沿用原路由，可在设置中预览和确认迁移。详见[七项能力、价格口径与回退](gxquotes/usage-and-layout.md)。
+
+## 可选行情源 TickFlow
 
 ```ini
 TICKFLOW_API_KEY=              # 留空 = None 模式(历史日K免费);填 Key = 按订阅档位解锁
 ```
 
-TickFlow 是内置默认数据源;同时支持插件化接入第三方数据源(YAML 声明自有接口见 [custom-data-source.md](./custom-data-source.md),插件开发见 [plugin-development.md](./plugin-development.md)),在面板 **设置 → 数据源** 切换。
+可在能力路由中显式选择 TickFlow。系统也支持插件化接入第三方数据源(YAML 声明自有接口见 [custom-data-source.md](./custom-data-source.md),插件开发见 [plugin-development.md](./plugin-development.md)),在面板 **设置 → 数据源** 切换。
 
 - **留空(None 模式)**:通过 free-api 使用历史日 K(当日数据盘后 1-2 小时可用),**无需付费**即可体验核心策略/回测功能
 - **填入 API Key**:按你的订阅档位解锁更多能力
@@ -23,7 +33,7 @@ TickFlow 是内置默认数据源;同时支持插件化接入第三方数据源(
 
 | 档位     | 实时能力                                 |
 | :------- | :--------------------------------------- |
-| Free     | 自选页前 5 个标的实时监控(最低 6 秒刷新) |
+| Free     | 不提供实时行情，需另选具备实时能力的来源 |
 | Starter+ | 全市场实时行情                           |
 | Pro      | 分钟 K + 盘口                            |
 | Expert   | WebSocket + 财务数据 + 全量分钟          |
@@ -37,12 +47,12 @@ TickFlow 是内置默认数据源;同时支持插件化接入第三方数据源(
 
 「全量分钟」是一项**独立能力**(能力键 `full_minute`,探测名 `intraday.universe`),与其他能力同样**可路由**:盘中把全市场当日 1 分钟 K 持续增量落盘到本地 `data/kline_minute/` 当日分区,分钟策略(`minute_filter`)与分时视图即可读到新鲜数据。接入方式二选一:
 
-- **TickFlow Expert**:配置 Expert 档 Key,零配置即用(修复轮 `intraday.batch` + 稳态 `intraday.universe` 单请求增量)
+- **TickFlow Expert**:配置 Expert 档 Key 并将全量分钟路由到 TickFlow(修复轮 `intraday.batch` + 稳态 `intraday.universe` 单请求增量)
 - **插件/自定义源**:声明 `full_minute` 数据集并在 **设置 → 数据源 → 全量分钟** 路由到该源 — Python 插件实现 `get_intraday_batch`(必需)/`get_intraday_latest`(可选,未实现自动降级仅修复轮、节奏下限 60s);YAML 声明式源数据集配置与 `minute` 同形(仅修复轮语义)。契约细节见 [plugin-development.md](./plugin-development.md) 与 [custom-data-source.md](./custom-data-source.md)
 
 接入步骤:
 
-1. **设置 → 数据源 → TickFlow**(TickFlow 路径)配置 API Key(Expert 档),或在 **设置 → 数据源** 声明/安装提供 `full_minute` 的源并路由;点「重新检测」后能力列表出现「全量分钟」
+1. 在「设置 → 数据源」配置 GXQuotes 网关，或显式选择其他支持 `full_minute` 的来源，确认「全量分钟」可用。
 2. **开启实时行情**后落盘服务自动启动;仅连续竞价时段(9:30–11:30 / 13:00–15:00)运行,午休/收盘自动暂停与恢复
 3. 冷启动(如 10 点才开服务)自动触发**全天修复轮**,一次批量补齐 9:30 起的全部缺口;稳态走**增量轮**(默认 6 秒一轮,可配 3–120 秒),幂等合并滚出全天
 4. 与盘后分钟同步写同一分区(`unique(symbol, datetime)` 幂等合并),互不冲突

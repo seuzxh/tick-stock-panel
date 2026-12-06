@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
@@ -26,8 +26,8 @@ import {
   ExternalLink,
   ChevronDown,
 } from 'lucide-react'
-import { api, type ProviderField } from '@/lib/api'
-import { usePreferences, useSettings } from '@/lib/useSharedQueries'
+import { api } from '@/lib/api'
+import { GXGatewaySection } from './settings/GXGateway'
 import { QK } from '@/lib/queryKeys'
 import { Logo } from '@/components/Logo'
 import { TiveloLicenseNotice } from '@/components/OssLicenseDialog'
@@ -356,7 +356,7 @@ type SourceRow = {
 
 function DataSourceStep({ onNext, onBack }: { onNext: () => void; onBack: () => void }) {
   const qc = useQueryClient()
-  const settings = useSettings()
+
   const sources = useQuery({
     queryKey: QK.dataSources,
     queryFn: api.dataSources,
@@ -370,22 +370,20 @@ function DataSourceStep({ onNext, onBack }: { onNext: () => void; onBack: () => 
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
 
   const plugins = sources.data?.plugins ?? []
-  const builtin = sources.data?.builtin ?? []
+
   const customCount = (sources.data?.custom ?? []).length
-  const tfItem = builtin.find(b => b.name === 'tickflow')
+
   const fyPlugin = plugins.find(p => p.name === 'fuyao')
   const tdxPlugin = plugins.find(p => p.name === 'tdxquant')
 
   // 内联 Key 配置 (先探后存): 验证通过才落盘
   const saveKey = useMutation<any, Error, { name: string; key: string }>({
-    mutationFn: ({ name, key }) => (name === 'tickflow'
-      ? api.saveTickflowKey(key)
-      : api.savePluginKey(name, key)),
+    mutationFn: ({ name, key }) => api.savePluginKey(name, key),
     onSuccess: (data: any, vars) => {
       qc.invalidateQueries({ queryKey: QK.dataSources })
       qc.invalidateQueries({ queryKey: QK.capabilities })
       qc.invalidateQueries({ queryKey: QK.capabilityMatrix })
-      qc.invalidateQueries({ queryKey: QK.settings })   // TickFlow 脱敏串/档位随 settings 刷新
+
       const setError = (msg: string | null) => setErrors(s => ({ ...s, [vars.name]: msg }))
       const setSaved = (msg: string | null) => {
         setSavedMsg(s => ({ ...s, [vars.name]: msg }))
@@ -395,13 +393,7 @@ function DataSourceStep({ onNext, onBack }: { onNext: () => void; onBack: () => 
         setInputs(s => ({ ...s, [vars.name]: '' }))
         setExpanded(s => ({ ...s, [vars.name]: false }))
         setError(null)
-        if (vars.name === 'tickflow') {
-          setSaved(`TickFlow Key 已保存${data.tier_label ? `,当前档位:${data.tier_label}` : ''}`)
-        } else if (vars.name === 'fuyao' && data.plugin_available) {
-          // fuyao 定位为增强源: 仅实时行情 + 除权因子路由过去, 其余数据集保持 TickFlow
-          routeFuyaoEnhanced.mutate()
-          setSaved('fuyao Key 已保存:实时行情与除权因子已切换到 fuyao,其余数据集保持 TickFlow')
-        } else if (vars.name === 'tdxquant' && data.plugin_available) {
+        if (vars.name === 'tdxquant' && data.plugin_available) {
           // 积分计费源不自动切路由: 消耗积分的选择权留给用户
           setSaved('TdxQuant Key 已保存。该源按积分计费,请在「设置 → 数据源」按需启用')
         } else if (data.plugin_available) {
@@ -414,31 +406,9 @@ function DataSourceStep({ onNext, onBack }: { onNext: () => void; onBack: () => 
     onError: (e: Error, vars) => setErrors(s => ({ ...s, [vars.name]: `保存失败: ${e.message}` })),
   })
 
-  // fuyao 增强路由: 只切实时行情 + 除权因子两个字段 (updateDataProviders 部分更新, 其余不动)
-  const routeFuyaoEnhanced = useMutation({
-    mutationFn: () => api.updateDataProviders({
-      realtime_data_provider: 'fuyao',
-      adj_factor_provider: 'fuyao',
-    }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: QK.preferences })
-      qc.invalidateQueries({ queryKey: QK.quoteStatus })
-    },
-  })
 
   const rows: SourceRow[] = [
-    {
-      name: 'tickflow',
-      display: tfItem?.display_name || 'TickFlow',
-      env: 'TICKFLOW_API_KEY',
-      datasets: tfItem?.datasets ?? [],
-      icon: { Comp: LineChart, cls: 'bg-accent/12 text-accent' },
-      configured: !!settings.data?.has_tickflow_key,
-      masked: settings.data?.tickflow_api_key_masked ?? '',
-      desc: '不填 Key 即免费档(历史日K可用);填写后按订阅档位解锁实时、分钟、盘口、财务等能力。',
-      link: { label: '注册获取 Key', url: 'https://tickflow.org/auth/register?ref=V3KDKGXPEA' },
-      autoFocus: !settings.data?.has_tickflow_key,
-    },
+
     {
       name: 'fuyao',
       display: fyPlugin?.display_name || 'fuyao',
@@ -447,7 +417,7 @@ function DataSourceStep({ onNext, onBack }: { onNext: () => void; onBack: () => 
       icon: { Comp: Landmark, cls: 'bg-bear/10 text-bear' },
       configured: !!fyPlugin?.api_key_masked,
       masked: fyPlugin?.api_key_masked ?? '',
-      desc: '同花顺金融数据 API。保存后实时行情与除权因子自动切换到 fuyao,其余能力保持 TickFlow。',
+      desc: '同花顺金融数据 API。保存后可在设置中按需选择。',
       link: { label: '前往官网申请 Key', url: 'https://fuyao.aicubes.cn' },
     },
     {
@@ -479,8 +449,10 @@ function DataSourceStep({ onNext, onBack }: { onNext: () => void; onBack: () => 
         <h2 className="text-xl font-bold text-foreground">配置数据源</h2>
       </div>
       <p className="mt-2.5 text-sm text-secondary leading-relaxed">
-        下方数据服务均由第三方提供。TickFlow 不填 Key 即可用,填写后按档位解锁更多能力;
-        其余服务填写 Key 后启用。所有 Key 仅存本地,保存前会先验证。
+        新装默认使用 GXQuotes。保存网关或其他数据源的 Key 不会更改已有路由。
+      </p>
+      <GXGatewaySection />
+      <p className="mt-4 text-xs text-muted">其他可选数据源
       </p>
 
       {/* 数据源面板: 每行一个源, 行内完成「看懂 → 配 Key」的闭环 */}
@@ -521,8 +493,7 @@ function DataSourceStep({ onNext, onBack }: { onNext: () => void; onBack: () => 
                               <CheckCircle2 className="h-2.5 w-2.5" />
                               已配置
                             </span>
-                          ) : row.name === 'tickflow' ? (
-                            <span className="rounded-full bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-accent">免 Key 可用</span>
+
                           ) : (
                             <span className="rounded-full bg-elevated/60 px-1.5 py-0.5 text-[10px] leading-none text-muted/70">未配置</span>
                           )}
@@ -675,65 +646,18 @@ function DataSourceStep({ onNext, onBack }: { onNext: () => void; onBack: () => 
 }
 
 // ===== Step 3: 能力路由检测结果 =====
-// 以能力路由矩阵呈现: 每个标准化数据集一行, 展示当前生效源与可用性,
-// 不再以 TickFlow 档位为中心 —— 多源下各数据集独立路由, 矩阵即真相。
-// 进入本步时按默认优先级自动设置路由: 前者可用的能力归前者, 没有则顺延下一个可用源。
-
-// 自动路由的默认优先级 (前者可用的能力优先归前者)
-const ROUTE_PRIORITY = [
-  { name: 'tickflow', display: 'TickFlow' },
-  { name: 'fuyao', display: 'fuyao' },
-]
 
 function ResultStep({ onNext, onBack }: { onNext: () => void; onBack: () => void }) {
-  const qc = useQueryClient()
-  const settings = useSettings()
-  const prefs = usePreferences()
+
   const matrix = useQuery({
     queryKey: QK.capabilityMatrix,
     queryFn: api.capabilityMatrix,
     staleTime: 30_000,
   })
 
-  // 自动路由结果: null=尚未执行/执行中; []=已符合优先级无需调整; 有值=本次改写的路由
-  const appliedRef = useRef(false)
-  const [appliedChanges, setAppliedChanges] = useState<{ label: string; to: string }[] | null>(null)
-  const [applyError, setApplyError] = useState<string | null>(null)
 
-  useEffect(() => {
-    if (!matrix.data || appliedRef.current) return
-    appliedRef.current = true
-    const desired: Partial<Record<ProviderField, string>> = {}
-    const changes: { label: string; to: string }[] = []
-    for (const cap of matrix.data.capabilities) {
-      if (!cap.field) continue   // 不可路由能力 (仅 TickFlow 提供) 跳过
-      const pick = ROUTE_PRIORITY.find(p => (
-        p.name === 'tickflow'
-          ? cap.tf_available
-          : cap.candidates.some(c => c.name === p.name && c.available)
-      ))
-      if (!pick || pick.name === cap.current) continue   // 全都不可用或无需变化: 保持现状
-      desired[cap.field] = pick.name
-      changes.push({ label: cap.label, to: pick.display })
-    }
-    if (changes.length === 0) {
-      setAppliedChanges([])
-      return
-    }
-    api.updateDataProviders(desired)
-      .then(() => {
-        setAppliedChanges(changes)
-        return qc.invalidateQueries({ queryKey: QK.preferences })
-      })
-      .then(() => qc.invalidateQueries({ queryKey: QK.capabilityMatrix }))
-      .catch(e => setApplyError(`自动设置能力路由失败: ${(e as Error).message}`))
-  }, [matrix.data])   // eslint-disable-line react-hooks/exhaustive-deps
-
-  const activeName = prefs.data?.daily_data_provider || 'tickflow'
-  const isTickflow = activeName === 'tickflow'
   const routes = matrix.data?.capabilities ?? []
-  // 是否配置成功 —— 免费档(free)或付费档(api_key)都算;None 档算未配置
-  const hasKey = settings.data?.mode === 'free' || settings.data?.mode === 'api_key'
+
   const usableCount = routes.filter(r => r.usable).length
 
   return (
@@ -745,32 +669,8 @@ function ResultStep({ onNext, onBack }: { onNext: () => void; onBack: () => void
         <h2 className="text-xl font-bold text-foreground">能力路由检测</h2>
       </div>
       <p className="mt-2.5 text-sm text-secondary leading-relaxed">
-        进入本步时已按默认优先级
-        <span className="text-foreground font-medium"> TickFlow → fuyao </span>
-        自动设置各数据集的路由:前者可用的能力归前者,没有则顺延下一个可用源。后续可随时在
-        <span className="text-foreground font-medium"> 设置 → 数据源 </span>按数据集改选。
+        这里显示当前配置，进入此步骤不会调整路由。可在「设置 → 数据源」改选或迁移旧配置。
       </p>
-
-      {/* 自动路由执行结果 */}
-      {applyError && (
-        <div className="mt-2.5 flex items-start gap-1.5 rounded-btn border border-danger/30 bg-danger/10 px-3 py-2 text-[11px] leading-snug text-danger">
-          <AlertCircle className="h-3.5 w-3.5 mt-px shrink-0" />
-          <span>{applyError}</span>
-        </div>
-      )}
-      {!applyError && appliedChanges !== null && (
-        <div className="mt-2.5 flex items-start gap-1.5 rounded-btn border border-bull/25 bg-bull/[0.06] px-3 py-2 text-[11px] leading-snug text-secondary">
-          <CheckCircle2 className="h-3.5 w-3.5 mt-px shrink-0 text-bull" />
-          {appliedChanges.length > 0 ? (
-            <span>
-              已按优先级自动路由:{appliedChanges.map(c => `${c.label} → ${c.to}`).join('、')}
-            </span>
-          ) : (
-            <span>当前能力路由已符合默认优先级,无需调整。</span>
-          )}
-        </div>
-      )}
-
       {matrix.isLoading ? (
         <div className="mt-5 flex items-center gap-2 text-xs text-muted">
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -815,7 +715,7 @@ function ResultStep({ onNext, onBack }: { onNext: () => void; onBack: () => void
                   </span>
                 </div>
                 <div className="mt-1 flex items-center gap-1.5 pl-5 text-[10px] text-muted">
-                  <span className="truncate">生效源:{r.effective_display}</span>
+                  <span className="truncate">生效源:{r.effective_display || '待配置'}</span>
                   <span className="shrink-0 text-muted/50">·</span>
                   <span className="shrink-0">{r.desc}</span>
                 </div>
@@ -823,9 +723,7 @@ function ResultStep({ onNext, onBack }: { onNext: () => void; onBack: () => void
                   <div className="mt-1 pl-5 text-[10px] text-warning/80 leading-relaxed">
     {r.candidates.length > 0
       ? `可切换候选:${r.candidates.map(c => c.display).join(' / ')}`
-      : isTickflow && !hasKey
-        ? '该能力目前不可用'
-        : '暂无可用候选,可在设置中排查该源'}
+      : '暂无可用候选，可在设置中排查该源'}
                   </div>
                 )}
               </div>
@@ -835,7 +733,6 @@ function ResultStep({ onNext, onBack }: { onNext: () => void; onBack: () => void
           <div className="mt-3 flex items-center justify-between rounded-btn bg-elevated/50 px-3.5 py-2 text-[11px] text-muted">
             <span>
               {usableCount}/{routes.length} 个数据集可用
-              {isTickflow && !hasKey && ' · 未配置 TickFlow Key,按 None 档运行,历史日K不受影响'}
             </span>
             <LinkMark />
           </div>
@@ -871,11 +768,7 @@ function LinkMark() {
 // ===== Step 4: 完成 =====
 
 function FinishStep({ onNext, onBack, pending }: { onNext: () => void; onBack: () => void; pending: boolean }) {
-  const settings = useSettings()
-  // 是否已配置 Key(free 或 api_key 都算,None 档算未配置)
-  const hasKey = settings.data?.mode === 'free' || settings.data?.mode === 'api_key'
 
-  // 首要行动:获取数据(不管配没配 Key, 新用户都需要先拉数据)
   // 快速上手入口(精简为核心功能)
   const tips = [
     { icon: TrendingUp, text: '「个股分析」:输入代码,AI 四维分析 + 关键价位' },
@@ -905,11 +798,9 @@ function FinishStep({ onNext, onBack, pending }: { onNext: () => void; onBack: (
         </div>
       </motion.div>
 
-      <h1 className="mt-6 text-2xl font-bold text-foreground">一切就绪!</h1>
+      <h1 className="mt-6 text-2xl font-bold text-foreground">引导已完成</h1>
       <p className="mt-2.5 text-sm text-secondary leading-relaxed max-w-md mx-auto">
-        {hasKey
-          ? 'Key 已生效,进入面板后系统会自动引导你获取行情数据,完成后即可使用全部功能。'
-          : '当前为 None 档,进入面板后系统会自动引导你获取历史日K数据(无需 Key),即可开始体验。'}
+        可在「设置 → 数据源」随时配置网关或调整各项能力。
       </p>
 
       {/* 首要行动:获取数据 */}
@@ -925,7 +816,7 @@ function FinishStep({ onNext, onBack, pending }: { onNext: () => void; onBack: (
         <div className="min-w-0">
           <div className="text-sm font-medium text-foreground">下一步:获取行情数据</div>
           <p className="mt-1 text-xs text-secondary leading-relaxed">
-            进入面板后,看板会自动引导你拉取近 1 年全 A 股日K(约 5500 只,预计 1-3 分钟)。同步期间可浏览其他页面。
+            确认日K来源可用后，在看板按提示获取数据。同步期间可浏览其他页面。
           </p>
         </div>
       </motion.div>

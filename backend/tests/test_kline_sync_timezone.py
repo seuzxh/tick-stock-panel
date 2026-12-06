@@ -121,6 +121,7 @@ def _capture_tickflow_minute_batch(monkeypatch) -> tuple[list[tuple[datetime, da
     同时记录交给 _datetime_to_ms 的 datetime 是否带时区: naive 值经 .timestamp()
     按服务器本地时区解释, 只有带北京时区才与主机时区无关。
     """
+    monkeypatch.setattr("app.services.preferences.get_minute_data_provider", lambda: "tickflow")
     windows: list[tuple[datetime, datetime]] = []
     offsets: list = []
 

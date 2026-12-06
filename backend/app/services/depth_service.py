@@ -88,6 +88,14 @@ class DepthService:
     # 注入
     # ================================================================
 
+    def reset_source_cache(self) -> None:
+        """旧来源封单保留在磁盘，不再作为实时状态。"""
+        with self._fetch_lock, self._lock:
+            self._sealed_cache = {}
+            self._sealed_ready = False
+            self._sealed_date = self._persisted_date = None
+            self._sealed_fetched_ts = self._sealed_fetched_at = 0.0
+
     def set_repo(self, repo) -> None:
         self._repo = repo
 
@@ -214,11 +222,16 @@ class DepthService:
         run_once/轮询/finalize 互相阻塞); 锁内只做 sealed 计算与缓存替换/落盘,
         parquet 写串行化语义不变。
         """
+        from app.services import preferences
+
+        source = preferences.data_source_stamp()
         prepared = self._fetch_depth_snapshot()
         if prepared is None:
             return
         depth_data, syms_up, syms_down, enriched_date = prepared
         with self._fetch_lock:
+            if source != preferences.data_source_stamp():
+                return
             self._seal_locked(depth_data, syms_up, syms_down, enriched_date, persist)
 
     def _fetch_depth_snapshot(self):

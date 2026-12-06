@@ -9,8 +9,11 @@ from app.services.quote_service import QuoteService
 
 def test_custom_realtime_source_is_full_market(monkeypatch):
     """自定义实时源(如 fuyao)无视 TickFlow 档位, 恒为全市场。"""
+    from app.data_providers import custom
     from app.services import preferences
+
     monkeypatch.setattr(preferences, "get_realtime_data_provider", lambda: "fuyao")
+    monkeypatch.setattr(custom, "provider_has_dataset", lambda name, cap: (name, cap) == ("fuyao", "realtime"))
     monkeypatch.setattr(QuoteService, "_current_tier", lambda: "free")
     assert QuoteService.realtime_mode() == "full_market"
 
@@ -29,3 +32,16 @@ def test_tickflow_paid_is_full_market(monkeypatch):
     monkeypatch.setattr(preferences, "get_realtime_data_provider", lambda: "tickflow")
     monkeypatch.setattr(QuoteService, "_current_tier", lambda: "pro")
     assert QuoteService.realtime_mode() == "full_market"
+
+
+def test_pending_gateway_disables_realtime_until_ready(monkeypatch):
+    from app.data_providers import custom
+    from app.services import preferences
+
+    monkeypatch.setattr(preferences, "get_realtime_data_provider", lambda: "gxquotes")
+    monkeypatch.setattr(QuoteService, "_current_tier", lambda: "expert")
+    monkeypatch.setattr(custom, "provider_has_dataset", lambda *_: False)
+    assert QuoteService.realtime_mode() == "none"
+    assert not QuoteService.is_realtime_allowed()
+    monkeypatch.setattr(custom, "provider_has_dataset", lambda name, cap: (name, cap) == ("gxquotes", "realtime"))
+    assert QuoteService.is_realtime_allowed()

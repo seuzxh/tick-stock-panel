@@ -1,5 +1,7 @@
 # GXQuotes 实施与验证记录
 
+> 以下为外部插件阶段的验证记录。当前工作台已内置 GXQuotes，配置与迁移见[使用说明](usage-and-layout.md)。
+
 日期：2026-11-30，接口补充验证更新于 2026-12-02。目标宿主为 TSP 0.4.3；源码基线 `4ad94c75`，实现分支 `feat/gxquotes-provider`，并已同步 `main@62ed118a`。GXQuotes 协议参考 `b3a6a896`；本轮使用 [quotes-agent](https://github.com/seuzxh/tztapi-agent) 的官方文档和验证规范（安装基线 `84896946`）。网关由用户授权提供，地址不进入代码、文档和 ZIP。
 
 ## 交付范围

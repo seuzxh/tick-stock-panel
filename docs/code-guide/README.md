@@ -10,7 +10,7 @@
 | [Data Providers](data-providers.md) | 行情契约、插件加载、逐能力选源、标准化边界 |
 | [Services](services.md) | 实时、日线、分钟和聚合分析由谁调度，缓存如何更新 |
 | [Tivelo Data](tivelo-data.md) | 独立引擎、兼容层、版本发布和研究快照如何工作 |
-| [GXQuotes 使用与目录](../gxquotes/usage-and-layout.md) | 构建、安装、选源、试拉、排障及插件内部职责 |
+| [GXQuotes 使用与目录](../gxquotes/usage-and-layout.md) | 配置、迁移、选源、试拉、排障及插件内部职责 |
 
 目录名需先对齐：用户所说的 `data_provider`、`service` 对应实际的 `backend/app/data_providers/`、`backend/app/services/`；`tivelo_data` 实现在 `packages/tivelo-data/src/tivelo_data/`，不在 `backend/app/` 下。`gxquoes` 在源码中拼写为 `gxquotes`。
 
@@ -38,7 +38,7 @@
 │   ├── tivelo-market-cn/     A 股市场规则
 │   └── tivelo-extensions/    扩展运行与接口
 ├── examples/                 行情插件、Open API 等接入示例
-│   └── gxquotes-data-source/ GXQuotes 可打包插件源码
+│   └── gxquotes-data-source/ 旧宿主 ZIP 的清单与说明
 ├── extensions/
 │   └── gxquotes-concept/     GXQuotes 概念数据相关扩展，区别于行情 Provider
 ├── mcp-server/               外部 AI 的 MCP 接入
@@ -62,7 +62,7 @@ flowchart TB
   API --> S["services 业务编排"]
   J["jobs 后台调度"] --> S
   S --> P["data_providers 能力与标准契约"]
-  P --> PL["plugins 或外部插件 GXQuotes"]
+  P --> PL["内置 GXQuotes 或其他插件"]
   PL --> GW["供应商网关"]
   S --> R["tickflow/repository 工作台数据仓库"]
   S --> I["indicators 指标计算"]
@@ -94,6 +94,6 @@ flowchart TB
 - 查实时值为何没更新：从 [Services 实时流程](services.md) 查路由、交易阶段、拉取结果、缓存发布及 SSE。
 - 查 K 线缺口：查 `kline_sync.py`、`minute_refresh.py`、仓库分区与完整性状态。
 - 复用历史数据做可复现研究：读 [Tivelo Data](tivelo-data.md)，明确快照、来源、复权和可知时间。
-- 安装 GXQuotes：按 [使用说明](../gxquotes/usage-and-layout.md) 操作；安装和路由切换是两个步骤。
+- 内置 GXQuotes 位于 `backend/app/plugins/gxquotes/`，按[使用说明](../gxquotes/usage-and-layout.md)配置网关，升级时预览迁移。
 
 更细的字段、分区和视图见 [存储字典](../market-data-research/storage.md)、[查询视图](../market-data-research/views.md)。二次开发遵循 [贡献指南](../../CONTRIBUTING.md) 与 [扩展开发指南](../secondary-development.md)。

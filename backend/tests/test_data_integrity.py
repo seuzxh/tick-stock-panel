@@ -654,6 +654,7 @@ def test_quotes_flush_partition_keeps_quote_ts_for_integrity_scan(tmp_path, monk
     启动自检把这份半日数据当成 batch 权威历史, 停机时刻的 close/volume 永久
     留存并污染 lookback 指标 —— 正是本模块要拦的场景。
     """
+    monkeypatch.setattr("app.services.preferences.get_daily_data_provider", lambda: "tickflow")
     from app.services import kline_sync
     from app.tickflow import client as tf_client
     from app.tickflow.repository import DataStore, KlineRepository

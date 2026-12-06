@@ -8,6 +8,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 import polars as pl
+import pytest
 
 from app.services import minute_adjust
 from app.tickflow.repository import DataStore, KlineRepository
@@ -18,6 +19,11 @@ AA, BB = "600001.SH", "600002.SH"
 EX_DATE = date(2026, 7, 1)
 EX_FACTOR = 1.25
 RATIO_BEFORE = 1.0 / EX_FACTOR  # 前复权: 除权日前一日价格 * 1/1.25
+
+
+@pytest.fixture(autouse=True)
+def configured_factors(monkeypatch):
+    monkeypatch.setattr("app.services.preferences.get_adj_factor_provider", lambda: "tickflow")
 
 
 def _minute_frame(symbol: str, day: date, price: float, rows: int = 3) -> pl.DataFrame:

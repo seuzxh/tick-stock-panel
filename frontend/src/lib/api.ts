@@ -2314,7 +2314,16 @@ export interface CapabilityRoute {
   pending: CapabilityCandidate[]                   // 声明了该能力但未就绪的源 (置灰提示)
 }
 
+export interface GXGateway {
+  configured: boolean
+  source: 'local' | 'env' | 'none'
+  masked_url: string
+  available: boolean
+  status: string
+}
+
 export interface CapabilityMatrix {
+  legacy_routes?: boolean
   tickflow_tier?: string                           // TickFlow 当前档位基础名 (none/free/...)
   capabilities: CapabilityRoute[]
 }
@@ -2539,7 +2548,7 @@ export interface Preferences {
   daily_data_provider?: string
   adj_factor_provider?: string
   minute_data_provider?: string
-  /** 全量分钟 (盘中全市场分钟落盘) 生效源; 默认 tickflow (需 Expert 档) */
+  /** 全量分钟 (盘中全市场分钟落盘) 生效源，由能力矩阵决定 */
   full_minute_data_provider?: string
   /** 分钟源 1 分钟历史深度(交易日); null/缺省 = 深历史 (如 tickflow)。分时档位据此收窄 */
   minute_history_days?: number | null
@@ -3132,6 +3141,18 @@ export const api = {
       method: 'POST', body: JSON.stringify({ action, reset_routes: resetRoutes }), quiet: true,
     }),
   dataSources: () => request<DataSourcesResponse>('/api/settings/data-sources'),
+  gxGateway: () => request<GXGateway>('/api/settings/gxquotes/gateway', { quiet: true }),
+  testGXGateway: (url?: string) => request<{ ok: true; message: string }>('/api/settings/gxquotes/gateway/test', {
+    method: 'POST', body: JSON.stringify({ url }), quiet: true,
+  }),
+  saveGXGateway: (url: string) => request<GXGateway>('/api/settings/gxquotes/gateway', {
+    method: 'PUT', body: JSON.stringify({ url }), quiet: true,
+  }),
+  clearGXGateway: () => request<GXGateway>('/api/settings/gxquotes/gateway', { method: 'DELETE', quiet: true }),
+  migrateGX: (expected_routes: Partial<Record<ProviderField, string>>, keep_tickflow_extras: boolean) =>
+    request<Partial<Record<ProviderField, string>>>('/api/settings/gxquotes/migrate', {
+      method: 'POST', body: JSON.stringify({ expected_routes, keep_tickflow_extras }), timeoutMs: null, quiet: true,
+    }),
   capabilityMatrix: () => request<CapabilityMatrix>('/api/settings/capability-matrix'),
   dataSource: (name: string) => request<CustomSourceConfig>(`/api/settings/data-sources/${encodeURIComponent(name)}`),
   saveDataSource: (config: CustomSourceConfig) =>

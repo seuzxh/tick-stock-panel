@@ -192,6 +192,7 @@ def test_gate_rejects_when_service_absent_or_unhealthy(monkeypatch):
 
 def test_pull_uses_resolve_limit_safety_rpm(monkeypatch):
     """④ 补拉 rpm 必须经 resolve_limit (60 → 48), 与盘后同步落同一共享桶。"""
+    monkeypatch.setattr("app.services.preferences.get_minute_data_provider", lambda: "tickflow")
     from app.api import kline as kline_api
 
     monkeypatch.setattr(kline_api, "cn_today", lambda: _BJ)

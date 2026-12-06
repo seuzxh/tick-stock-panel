@@ -43,14 +43,15 @@ def _get_symbols(data_dir: Path) -> list[str]:
         return []
 
 
-def _financial_is_custom() -> bool:
-    """当前财务数据源是否走 custom (用于绕过 TickFlow Expert 套餐门槛)。"""
+def financial_available(capset: CapabilitySet, name: str | None = None) -> bool:
+    from app.data_providers import custom
     from app.services import preferences
-    provider = preferences.get_financial_provider()
-    if provider == "tickflow":
-        return False
-    from app.data_providers import custom as custom_sources
-    return custom_sources.provider_has_dataset(provider, "financial")
+
+    if name is None:
+        name = preferences.get_financial_provider()
+    if name == "tickflow":
+        return capset.has(Cap.FINANCIAL)
+    return bool(name) and custom.provider_has_dataset(name, "financial")
 
 
 def _financial_capability_label() -> str:
@@ -67,8 +68,10 @@ def _fetch_table(
     latest_only: bool = True,
 ) -> pl.DataFrame:
     """通过当前财务数据源拉取一张标准化财务表。"""
-    is_custom = _financial_is_custom()
-    if not is_custom and not capset.has(Cap.FINANCIAL):
+    from app.services import preferences
+
+    name = preferences.get_financial_provider()
+    if not financial_available(capset, name):
         logger.info("sync_%s skipped: %s 不可用", table, _financial_capability_label())
         return pl.DataFrame()
     if not symbols:
@@ -76,11 +79,10 @@ def _fetch_table(
         return pl.DataFrame()
 
     # 自定义数据源分流
-    if is_custom:
-        from app.services import preferences
+    if name != "tickflow":
         from app.data_providers import custom as custom_sources
         try:
-            provider = custom_sources.get_provider(preferences.get_financial_provider())
+            provider = custom_sources.get_provider(name)
             df = provider.get_financials(table, symbols, latest_only=latest_only)
         except Exception as e:  # noqa: BLE001
             logger.warning("sync_%s custom provider failed: %s", table, e)
@@ -257,7 +259,7 @@ def sync_shares(data_dir: Path, capset: CapabilitySet) -> int:
 
 def sync_all(data_dir: Path, capset: CapabilitySet) -> dict[str, int]:
     """同步所有财务表。返回 {table: rows}。"""
-    if not capset.has(Cap.FINANCIAL) and not _financial_is_custom():
+    if not financial_available(capset):
         logger.info("sync_all financials skipped: %s 不可用", _financial_capability_label())
         return {}
 
@@ -338,7 +340,7 @@ class FinancialScheduler:
         # 即便 app.state.capabilities 已更新, 调度器仍报 "no FINANCIAL capability"。
         self._data_dir = data_dir
         self._capset = capset
-        if not capset.has(Cap.FINANCIAL) and not _financial_is_custom():
+        if not financial_available(capset):
             logger.info("FinancialScheduler skipped: %s 不可用", _financial_capability_label())
             return
         # 从持久化恢复上次同步时间: 重启后前端仍能显示真实最后同步时间,而非"尚未同步"
@@ -417,6 +419,8 @@ class FinancialScheduler:
                 await asyncio.sleep(60)
                 if not self._running:
                     break
+                if not financial_available(self._capset):
+                    continue
 
                 # 每周: 只同步 metrics
                 try:
@@ -475,7 +479,7 @@ class FinancialScheduler:
         用 _is_syncing 标志防并发:若已有同步在进行,本次直接跳过,
         避免重复请求拖慢服务端 / 触发上游限流。
         """
-        if not self._capset or (not self._capset.has(Cap.FINANCIAL) and not _financial_is_custom()):
+        if not self._capset or not financial_available(self._capset):
             return {}
         with self._lock:
             if self._is_syncing:
@@ -500,7 +504,7 @@ class FinancialScheduler:
         /status 已能看到 syncing=True,无竞态窗口;同时防止快速重复点击
         启动多个后台线程。后台线程复用 _run_body 执行真正的同步逻辑。
         """
-        if not self._capset or (not self._capset.has(Cap.FINANCIAL) and not _financial_is_custom()):
+        if not self._capset or not financial_available(self._capset):
             return {"started": False, "reason": "no FINANCIAL capability"}
         with self._lock:
             if self._is_syncing:

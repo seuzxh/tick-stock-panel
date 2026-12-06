@@ -410,8 +410,7 @@ def run_now(
     #     (这两类分支不拉历史日K, 除权不能用日K范围, 只能兜底最近几日)
     written_adj = 0
     affected_symbols: list[str] = []
-    adj_provider = _prefs.get_adj_factor_provider()
-    can_sync_adj = capset.has(Cap.ADJ_FACTOR) or adj_provider != "tickflow"
+    can_sync_adj = kline_sync.adj_factor_available(capset)
     if can_sync_adj:
         from datetime import datetime, timedelta
         adj_end = datetime.now()
@@ -549,11 +548,7 @@ def run_now(
     pull_index = _prefs.get_pipeline_pull_index()
     pull_etf = _prefs.get_pipeline_pull_etf()
 
-    from app.data_providers import custom as custom_sources
-    daily_provider = _prefs.get_daily_data_provider()
-    daily_allowed = capset.has(Cap.KLINE_DAILY_BATCH) or (
-        daily_provider != "tickflow" and custom_sources.provider_has_dataset(daily_provider, "daily")
-    )
+    daily_allowed = kline_sync.daily_available(capset)
     if daily_allowed and (pull_index or pull_etf):
         _types = []
         if pull_index:
@@ -606,7 +601,7 @@ def run_now(
                 etf_inst = repo.get_etf_instruments()
                 if not etf_inst.is_empty() and "symbol" in etf_inst.columns:
                     etf_symbols = sorted(set(etf_inst["symbol"].to_list()))
-                if etf_symbols and capset.has(Cap.ADJ_FACTOR):
+                if etf_symbols and can_sync_adj:
                     try:
                         emit("sync_index", 88, "同步 ETF 除权因子…")
                         from datetime import datetime, timedelta
@@ -675,11 +670,11 @@ def run_now(
     minute_days = preferences.get_minute_sync_days()
     written_minute = 0
     # 门控口径与 api/kline._minute_allowed 一致: TickFlow 需 KLINE_MINUTE_BATCH
-    # 能力; 自定义源声明 minute 数据集即放行 (resolver 异常按降级 TickFlow 处理)。
+    # 能力; 自定义源声明 minute 数据集即放行 (解析失败时跳过)。
     _, minute_fallback, _minute_resolve_err = kline_sync._resolve_minute_provider(
-        preferences.get_minute_data_provider()
+        kline_sync._selected_minute_provider_name()
     )
-    minute_allowed = (not minute_fallback) or capset.has(Cap.KLINE_MINUTE_BATCH)
+    minute_allowed = _minute_resolve_err is None and (not minute_fallback or capset.has(Cap.KLINE_MINUTE_BATCH))
     if minute_on and minute_allowed:
         minute_start = today - _td(days=minute_days)
         emit("sync_minute", 90, f"获取分钟K [{minute_start} ~ {today}]…")
@@ -878,8 +873,7 @@ def run_adj_factor_sync(
     from datetime import datetime
 
     emit = on_progress or _noop
-    adj_provider = _prefs.get_adj_factor_provider()
-    if not (capset.has(Cap.ADJ_FACTOR) or adj_provider != "tickflow"):
+    if not kline_sync.adj_factor_available(capset):
         return {
             "adj_factor_symbols": 0,
             "adj_written": 0,
@@ -1410,7 +1404,10 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
     # 只热更新 app.state.capabilities(API 端点、盘后管道 _pipeline_then_refresh 均读它);
     # 档位变化记 WARNING, 让「Key 失效」在日志/前端可见, 不再静默按旧档位打 403 端点。
     def _reprobe_capabilities():
-        from app.tickflow.policy import detect_capabilities, tier_label
+        from app.tickflow.policy import detect_capabilities, tickflow_selected, tier_label
+
+        if not tickflow_selected():
+            return
         app_state = _get_app_state()
         if app_state is None:
             return

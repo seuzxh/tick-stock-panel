@@ -22,7 +22,7 @@ def quote_api(monkeypatch, tmp_path):
     saved = {"realtime_data_provider": "fuyao", "realtime_quotes_enabled": False}
     monkeypatch.setattr(preferences, "load", lambda: saved.copy())
     monkeypatch.setattr(preferences, "save", lambda updates: saved.update(updates))
-    monkeypatch.setattr(custom, "names", lambda: {"fuyao"})
+    monkeypatch.setattr(custom, "provider_has_dataset", lambda name, cap: (name, cap) == ("fuyao", "realtime"))
     service = QuoteService()
     # 真实运行 enable/disable 与持久化流程, 隔离后台网络和交易日探测。
     monkeypatch.setattr(service, "_poll_loop", lambda: None)

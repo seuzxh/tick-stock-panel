@@ -127,10 +127,8 @@ def scan_integrity(body: IntegrityScanIn, request: Request) -> dict:
 
 @router.post("/integrity/repair")
 def repair_integrity(body: IntegrityRepairIn, request: Request) -> dict:
-    from app.data_providers import custom
-    from app.services import preferences
+    from app.services import kline_sync
     from app.services.integrity_check import latest_report, run_repair
-    from app.tickflow.capabilities import Cap
 
     state = request.app.state
     report = latest_report(state.repo.store.data_dir)
@@ -138,9 +136,7 @@ def repair_integrity(body: IntegrityRepairIn, request: Request) -> dict:
         raise HTTPException(status_code=409, detail="自检报告已变化, 请重新自检后再修补")
     if not report.get("repairable_count"):
         raise HTTPException(status_code=400, detail="当前没有可自动修补的问题")
-    provider = preferences.get_daily_data_provider()
-    custom_daily = provider != "tickflow" and custom.provider_has_dataset(provider, "daily")
-    if not custom_daily and not state.capabilities.has(Cap.KLINE_DAILY_BATCH):
+    if not kline_sync.daily_available(state.capabilities):
         raise HTTPException(status_code=403, detail="当前日K数据源不可用, 请先检查数据源配置")
     return _start_integrity_job(request, lambda progress: run_repair(
         state.repo, state.capabilities, body.report_id, on_progress=progress,

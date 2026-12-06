@@ -11,6 +11,7 @@ from app.services import preferences
 
 @pytest.fixture
 def sample(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.services.preferences.get_adj_factor_provider", lambda: "tickflow")
     monkeypatch.setattr(preferences, "get_enriched_batch_size", lambda: 2)
     monkeypatch.setattr(pipeline, "_custom_signal_exprs", {})
     monkeypatch.setattr(pipeline, "_adaptive_sym_batch", lambda default, rows: 2)

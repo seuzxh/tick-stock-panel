@@ -51,7 +51,8 @@ class _FakeKlines:
 
 def _run(symbols: list[str], fake: _FakeKlines, batch: int = 2):
     client = SimpleNamespace(klines=fake)
-    with patch.object(kline_sync, "get_client", return_value=client):
+    with patch.object(kline_sync.preferences, "get_full_minute_data_provider", return_value="tickflow"), \
+            patch.object(kline_sync, "get_client", return_value=client):
         return kline_sync.fetch_intraday_full_market_burst(symbols, _capset(batch))
 
 

@@ -178,6 +178,11 @@ def _session(stage, endpoint, day):
                 for cap in caps
                 if any(candidate["name"] == NAME for candidate in cap["candidates"])
             }
+            # The fixture package does not supply instruments. Select its independent
+            # catalog explicitly, so package upgrades cannot change that route.
+            assert _json(client.put(route_url, json={"instruments_data_provider": "tickflow"}))[
+                "instruments_data_provider"
+            ] == "tickflow"
             routed = {"instruments_data_provider": "tickflow", **choices}
             assert _json(client.put(route_url, json=choices)) == routed
             separate = {**routed, "financial_data_provider": "tickflow"}

@@ -3,7 +3,7 @@
 修复前 sync_and_persist_index_daily / sync_and_persist_etf_daily 经
 kline_sync.sync_daily_batch 硬编码走 TickFlow, 无视日K数据源偏好;
 修复后与个股 sync_and_persist_daily_batch 同一路由语义:
-声明了 daily 数据集的自定义源接管 (asset_type=index/etf), 空手而归回退 TickFlow。
+声明了 daily 数据集的自定义源接管 (asset_type=index/etf), 空手而归保留本地数据。
 """
 from types import SimpleNamespace
 
@@ -151,8 +151,8 @@ def test_custom_index_daily_via_get_daily_only_provider(harness):
     assert harness.tickflow_calls == []
 
 
-def test_custom_provider_stock_only_falls_back_to_tickflow(harness):
-    """源对 asset_type=index 空手而归 (fuyao/tdxquant/amber 均如此) → 回退 TickFlow。"""
+def test_custom_provider_stock_only_does_not_fall_back(harness):
+    """源对 asset_type=index 空手而归 (fuyao/tdxquant/amber 均如此) → 保留原数据。"""
     provider = _FakeProvider(frames=[])
     _route(harness, provider)
     repo = _FakeRepo(harness.tmp_path)
@@ -161,11 +161,11 @@ def test_custom_provider_stock_only_falls_back_to_tickflow(harness):
 
     assert rows == 0
     assert repo.index_rows == []
-    assert len(harness.tickflow_calls) >= 1  # 回退到 TickFlow 路径
-    assert repo.refreshed == 1
+    assert harness.tickflow_calls == []
+    assert repo.refreshed == 0
 
 
-def test_provider_without_daily_dataset_falls_back(harness):
+def test_provider_without_daily_dataset_does_not_fall_back(harness):
     from app.data_providers import custom as custom_sources
 
     harness.monkeypatch.setattr(custom_sources, "provider_has_dataset", lambda name, ds: False)
@@ -174,7 +174,7 @@ def test_provider_without_daily_dataset_falls_back(harness):
     rows = index_sync.sync_and_persist_index_daily(repo, _Caps(ok=True))
 
     assert rows == 0
-    assert len(harness.tickflow_calls) >= 1
+    assert harness.tickflow_calls == []
 
 
 def test_tickflow_provider_keeps_original_path(harness):
@@ -203,7 +203,7 @@ def test_custom_provider_takes_over_etf_daily(harness):
     assert harness.tickflow_calls == []
 
 
-def test_custom_etf_stock_only_falls_back_to_tickflow(harness):
+def test_custom_etf_stock_only_does_not_fall_back(harness):
     provider = _FakeProvider(frames=[])
     _route(harness, provider)
     repo = _FakeRepo(harness.tmp_path)
@@ -211,4 +211,4 @@ def test_custom_etf_stock_only_falls_back_to_tickflow(harness):
     rows = index_sync.sync_and_persist_etf_daily(repo, _Caps(ok=True))
 
     assert rows == 0
-    assert len(harness.tickflow_calls) >= 1
+    assert harness.tickflow_calls == []

@@ -539,7 +539,15 @@ def _validate_json_object(payload: bytes, *, what: str) -> dict:
 
 
 def _validate_preferences(payload: bytes) -> dict:
+    from app.data_providers.capabilities import DEFAULT_ROUTES
+    from app.services.provider_routing import needs_minute_migration
+
     document = _validate_json_object(payload, what="偏好设置 ")
+    # A configuration ZIP does not contain the corresponding price partitions.
+    document.pop("provider_routes_version", None)
+    if (any(str(document.get(k, "")).lower() == "gxquotes" for k in DEFAULT_ROUTES)
+            and needs_minute_migration(_data_dir())):
+        raise ConfigBackupError("恢复 GXQuotes 路由前，请在数据源设置中完成旧分钟库迁移")
     if "stock_preview_daily_bars" in document:
         from app.services.preferences import valid_stock_preview_daily_bars
 
@@ -772,8 +780,11 @@ def apply_archive(data: bytes, *, allow_overwrite: bool = False, categories: Ite
     # 走各 store 的 save (自带锁、0600 与缓存失效)。
     if prefs_payload is not None:
         from app.services import preferences
+        from app.services.provider_routing import prepare_empty_minutes
 
         preferences.save(prefs_payload)
+        if any(k in prefs_payload for k in ("minute_data_provider", "full_minute_data_provider")):
+            prepare_empty_minutes(_data_dir())
         _result("preferences")["imported"] += 1
     if secrets_payload is not None:
         from app import secrets_store

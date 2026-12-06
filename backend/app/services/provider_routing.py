@@ -1,0 +1,267 @@
+"""Persist the workspace's routing generation before any market job starts."""
+from __future__ import annotations
+
+import json
+import logging
+import shutil
+import time
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+from threading import RLock
+
+from app.services import minute_adjust, preferences
+from app.services.fs_utils import atomic_write_text
+from app.services.heavy_job_limiter import shared_heavy_job_limiter
+
+logger = logging.getLogger(__name__)
+routing_lock = RLock()
+_HISTORY = {"kline_daily_enriched": "stock", "kline_etf_enriched": "etf"}
+_MINUTE_TABLES = ("kline_minute", "kline_etf_minute")
+
+
+def needs_minute_migration(root: Path) -> bool:
+    return not minute_adjust.minute_basis_is_raw(root) and any(
+        next((root / table).rglob("*.parquet"), None) for table in _MINUTE_TABLES
+    )
+
+
+def invalidate_market_caches(state) -> None:
+    """Drop live frames and status, retaining historical data and the user's polling switches."""
+    from app.api import indices
+
+    with indices._index_minute_cache_lock:
+        indices._index_minute_cache.clear()
+    for name in ("quote_service", "minute_refresh", "depth_service"):
+        reset = getattr(getattr(state, name, None), "reset_source_cache", None)
+        if reset:
+            reset()
+    repo = getattr(state, "repo", None)
+    if repo is not None:
+        repo.clear_cache()
+        repo.refresh_cache(background=True)
+
+
+def _legacy_workspace(root: Path) -> bool:
+    # DataStore creates empty table directories on every fresh installation.
+    # Only persisted user/market data counts, never empty directories or a new auth file.
+    from app import secrets_store
+
+    if secrets_store.load().get("tickflow_api_key"):
+        return True
+    if any((root / name).is_file() for name in (
+        "user_data/preferences.json", "user_data/watchlist.parquet", "capabilities.json",
+    )):
+        return True
+    if any((root / "plugins").glob("*/state.json")):
+        return True
+    return any(
+        next((root / table).rglob("*.parquet"), None)
+        for table in (*_MINUTE_TABLES, *_HISTORY, "kline_daily", "kline_etf_daily", "kline_index_daily",
+                      "instruments", "adj_factor", "financials")
+    )
+
+
+def initialize_routes(root: Path) -> None:
+    """Keep implicit legacy choices implicit, including research's explicit-selection check."""
+    with routing_lock, preferences.mutation():
+        path = root / "user_data" / "preferences.json"
+        saved = {}
+        if path.exists():
+            # Do not merge over unreadable user settings with the getter's empty fallback.
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(saved, dict):
+                raise ValueError("偏好设置损坏，无法安全识别原行情源")
+            if "provider_routes_version" in saved and saved["provider_routes_version"] not in (1, 2):
+                raise ValueError("无法识别行情源配置版本")
+        _recover_interrupted(root)
+        if "provider_routes_version" in saved:
+            prepare_empty_minutes(root)
+            return
+        legacy = _legacy_workspace(root)
+        if not legacy:
+            minute_adjust.mark_minute_basis_raw(root)
+        preferences.save({"provider_routes_version": 1 if legacy else 2})
+        if legacy:
+            prepare_empty_minutes(root)
+
+
+class MigrationBlockedError(Exception):
+    """The user can resolve the issue without losing the original routes."""
+
+
+def prepare_empty_minutes(root: Path) -> None:
+    if (
+        "gxquotes" in (preferences.get_minute_data_provider(), preferences.get_full_minute_data_provider())
+        and not minute_adjust.minute_basis_is_raw(root) and not needs_minute_migration(root)
+    ):
+        minute_adjust.mark_minute_basis_raw(root)
+
+
+def _job_dir(root: Path) -> Path:
+    job = root / "provider_migrations" / "gxquotes-v2"
+    if job.parent.is_symlink() or job.is_symlink() or (job / "previous").is_symlink():
+        raise MigrationBlockedError("迁移目录不能使用符号链接")
+    return job
+
+
+def _recover_interrupted(root: Path) -> None:
+    """The atomic preferences write is the commit point. Recover before starting readers."""
+    job = _job_dir(root)
+    if not (job / "publishing").is_file():
+        return
+    if preferences.load().get("provider_routes_version") == 2:
+        (job / "publishing").unlink()
+        return
+    for table in (*_MINUTE_TABLES, *_HISTORY):
+        old = job / "previous" / table
+        if old.is_dir():
+            live = root / table
+            if live.exists():
+                live.rename(job / ("aborted-" + table))
+            old.rename(live)
+            if table in _HISTORY:
+                from app.enriched_generation import bump_enriched_generation
+                bump_enriched_generation(root, _HISTORY[table])
+    (job / "publishing").unlink()
+    job.rename(job.with_name("aborted-" + str(time.time_ns())))
+
+
+@contextmanager
+def _pause_writers(state):
+    # Lock order follows the background workers. Do not hold preferences while
+    # draining an in-flight quote that may be saving its last successful timestamp.
+    with ExitStack() as guard:
+        guard.enter_context(shared_heavy_job_limiter.slot("exclusive", timeout=1))
+        quotes = getattr(state, "quote_service", None)
+        if quotes and not quotes.is_paused():
+            guard.enter_context(quotes.paused())
+        for service, lock_name in ((quotes, "_fetch_lock"),
+                                   (getattr(state, "minute_refresh", None), "_round_lock"),
+                                   (state.repo, "_write_lock")):
+            if service is not None:
+                lock = getattr(service, lock_name)
+                if not lock.acquire(timeout=5):
+                    raise MigrationBlockedError("行情写入任务仍在运行，请等待本轮结束后重试")
+                guard.callback(lock.release)
+        yield
+
+
+def _stage_minutes(root: Path, job: Path) -> None:
+    staged = job / "stage"
+    for table in _MINUTE_TABLES:
+        src = root / table
+        src.mkdir(parents=True, exist_ok=True)
+        # The legacy converter only knows date=<day>/part.parquet. Failing here
+        # prevents it from marking an older symbol-partitioned store as raw.
+        if src.is_symlink() or any(
+            p.is_symlink() or (p.suffix == ".parquet" and (
+                p.name != "part.parquet" or p.parent.parent != src or not p.parent.name.startswith("date=")
+            )) for p in src.rglob("*")
+        ):
+            raise MigrationBlockedError("发现不支持的旧分钟分区，请先整理为按日分区")
+        shutil.copytree(src, staged / table)
+    try:
+        result = minute_adjust.migrate_minute_to_raw(staged, daily_data_dir=root, strict_anchors=True)
+    except ValueError as error:
+        raise MigrationBlockedError("分钟库日期或价格校验失败，请检查原分区") from error
+    if not result["marked"]:
+        raise MigrationBlockedError("分钟库迁移未通过，请补齐股票、ETF 的日线与收盘分钟后重试")
+
+
+def _stage_raw_history(root: Path, job: Path) -> list[str]:
+    import polars as pl
+
+    from app.indicators.pipeline import stage_raw_daily_history
+
+    tables = []
+    for table, asset in _HISTORY.items():
+        old = root / table
+        if not next(old.rglob("*.parquet"), None):
+            continue
+        output = job / ("rebuild-" + asset)
+        rebuilt = output / "kline_daily_enriched"
+        try:
+            stage_raw_daily_history(root, output, asset)
+            # Refuse orphaned dates and symbols instead of silently shrinking history.
+            for part in old.rglob("*.parquet"):
+                replacement = rebuilt / part.relative_to(old)
+                before = pl.read_parquet(part, columns=["symbol"], glob=False)
+                after = pl.read_parquet(replacement, columns=["symbol"], glob=False)
+                if before.join(after, on="symbol", how="anti").height:
+                    raise ValueError("缺少原始记录")
+        except Exception as exc:
+            raise MigrationBlockedError("原价日线重建失败，请检查空间和股票、ETF 原始日线，或保留复权因子") from exc
+        target = job / "stage" / table
+        target.parent.mkdir(parents=True, exist_ok=True)
+        rebuilt.rename(target)
+        tables.append(table)
+    return tables
+
+
+def migrate_routes(state, expected: dict[str, str], keep_tickflow_extras: bool) -> dict[str, str]:
+    """Only the confirmed preview can publish the new defaults and converted tables."""
+    from app.data_providers.capabilities import (
+        DEFAULT_ROUTES,
+        build_capability_matrix,
+        current_routing,
+    )
+
+    root = state.repo.store.data_dir
+    with routing_lock, _pause_writers(state), preferences.mutation():
+        if preferences.load().get("provider_routes_version") != 1 or expected != current_routing():
+            raise MigrationBlockedError("行情源设置已变更，请刷新后重新确认")
+        target = {
+            field: default if expected[field] in ("", "tickflow") and (default or not keep_tickflow_extras)
+            else expected[field]
+            for field, default in DEFAULT_ROUTES.items()
+        }
+        rows = build_capability_matrix(target)["capabilities"]
+        if any(r["effective"] == "gxquotes" and not r["usable"] for r in rows):
+            raise MigrationBlockedError("请先配置并验证内置 GXQuotes 网关，再迁移行情源")
+
+        from app.plugins.gxquotes import gateway
+
+        config = gateway.configured_gateway()
+        if "gxquotes" in target.values():
+            try:
+                gateway.probe(config[0], public_only=config[1] != "env")
+            except Exception:  # noqa: BLE001 — never expose upstream addresses or credentials
+                raise MigrationBlockedError("GXQuotes 网关测试失败，原行情源已保留") from None
+
+        job = _job_dir(root)
+        if job.exists():
+            raise MigrationBlockedError("已有迁移备份，请先检查数据目录中的 provider_migrations")
+        previous = job / "previous"
+        previous.mkdir(parents=True)
+        try:
+            atomic_write_text(job / "publishing", "gxquotes-v2", durable=True)
+            prefs = preferences.load()
+            keys = {*DEFAULT_ROUTES, "provider_routes_version", "last_fetch_ms"}
+            snapshot = {k: prefs[k] for k in keys if k in prefs}
+            atomic_write_text(previous / "routes.json", json.dumps(snapshot), durable=True)
+            tables = []
+            if not minute_adjust.minute_basis_is_raw(root):
+                _stage_minutes(root, job)
+                tables.extend(_MINUTE_TABLES)
+            if expected["adj_factor_provider"] and not target["adj_factor_provider"]:
+                tables.extend(_stage_raw_history(root, job))
+            if config != gateway.configured_gateway():
+                raise MigrationBlockedError("迁移期间网关配置已变更，请重试")
+            for table in tables:
+                (root / table).rename(previous / table)
+                (job / "stage" / table).rename(root / table)
+                if table in _HISTORY:
+                    from app.enriched_generation import bump_enriched_generation
+                    bump_enriched_generation(root, _HISTORY[table])
+            preferences.save({**target, "provider_routes_version": 2, "last_fetch_ms": 0})
+        except Exception:
+            if any((previous / table).exists() for table in (*_MINUTE_TABLES, *_HISTORY)):
+                _recover_interrupted(root)
+            else:
+                shutil.rmtree(job, ignore_errors=True)
+            raise
+        try:
+            (job / "publishing").unlink(missing_ok=True)
+        except OSError:
+            logger.warning("迁移已完成，重启时将清理迁移标记")
+    return target

@@ -10,7 +10,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    root = Path(__file__).resolve().parents[1] / "examples" / "gxquotes-data-source"
+    root = Path(__file__).resolve().parents[1]
+    source = root / "backend/app/plugins/gxquotes"
+    metadata = root / "examples/gxquotes-data-source"
     names = (
         "plugin.yaml",
         "provider.py",
@@ -20,7 +22,11 @@ def main():
         "boards.py",
         "README.md",
     )
-    contents = {name: (root / name).read_bytes() for name in names}
+    # Keep extracted content stable across Windows and Unix checkouts.
+    contents = {}
+    for name in names:
+        path = (source if name.endswith(".py") else metadata) / name
+        contents[name] = path.read_bytes().replace(b"\r\n", b"\n")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(args.output, "w", ZIP_DEFLATED) as archive:
         for name, data in contents.items():

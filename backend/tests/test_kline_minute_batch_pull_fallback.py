@@ -48,6 +48,7 @@ def _pin_clock(repo, monkeypatch, local_df_by_symbol: dict[str, pl.DataFrame], p
     from app.api import kline as kline_api
 
     monkeypatch.setattr(kline_api, "cn_today", lambda: _BJ_DATE)
+    monkeypatch.setattr("app.services.preferences.get_minute_data_provider", lambda: "tickflow")
     monkeypatch.setattr(kline_api, "cn_now", lambda: _BJ_NOW)
     monkeypatch.setattr(kline_api.trading_day, "is_trading_day", lambda: True)
 

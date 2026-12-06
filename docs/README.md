@@ -14,7 +14,7 @@
 
 - [当前目录结构与阅读导航](code-guide/README.md)
 - [Data Providers](code-guide/data-providers.md) · [Services](code-guide/services.md) · [Tivelo Data](code-guide/tivelo-data.md)
-- [GXQuotes 插件使用、安装与目录结构](gxquotes/usage-and-layout.md)
+- [GXQuotes 默认配置、迁移与回退](gxquotes/usage-and-layout.md)
 
 ## 行情数据调研
 
@@ -59,7 +59,7 @@
 | :--- | :--- |
 | 评估和接入新的行情源 | [行情接口清单、覆盖矩阵与接入验收表](./market-data-interface-catalog.md) |
 | 行情架构、缓存与 gxquotes 接入调研 | [数据链路与架构图、数据库和缓存设计、接入边界](./market-data-architecture.md) |
-| GXQuotes 外部行情源接入 | [接口与改造文档](./gxquotes/README.md) · [接入计划](./gxquotes/integration-plan.md) · [实施与实测记录](./gxquotes/validation.md) · [插件安装说明](../examples/gxquotes-data-source/README.md) |
+| GXQuotes 内置行情源 | [接口与改造文档](./gxquotes/README.md) · [接入计划](./gxquotes/integration-plan.md) · [实施与实测记录](./gxquotes/validation.md) · [网关和迁移](gxquotes/usage-and-layout.md) |
 | 行情服务的三类详细流程 | [实时行情与指标](./market-data-realtime-flow.md) · [日线与分钟 K 线](./market-data-kline-flow.md) · [关联与聚合分析](./market-data-analysis-flow.md) |
 | 自定义 HTTP 数据源 | [YAML 格式](./custom-data-source.md) · [示例与 mock 联调](./examples/custom-data-source/README.md) |
 | Python 数据源插件 | [Provider 契约](./plugin-development.md) · [ZIP 模板](../examples/data-source-plugin/README.md) · [外部 ZIP 安装](./external-data-source-packages.md) · [双端数据源示例](../examples/dual-host-data-source/README.md) |

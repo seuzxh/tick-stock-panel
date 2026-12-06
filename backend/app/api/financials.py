@@ -20,11 +20,8 @@ router = APIRouter(prefix="/api/financials", tags=["financials"])
 
 
 def _financial_allowed(capset) -> bool:
-    """是否有财务数据访问权限 (TickFlow FINANCIAL 套餐 或 custom 财务源)。"""
-    if capset.has(Cap.FINANCIAL):
-        return True
-    from app.services.financial_sync import _financial_is_custom
-    return _financial_is_custom()
+    from app.services.financial_sync import financial_available
+    return financial_available(capset)
 
 
 def _require_financial(capset) -> None:

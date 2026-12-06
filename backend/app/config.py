@@ -222,7 +222,8 @@ class Settings(BaseSettings):
             dotenv_settings.env_vars = _windows_dotenv_vars(dotenv_settings)
         return init_settings, env_settings, dotenv_settings, file_secret_settings
 
-    # TickFlow
+    # Market data providers
+    kline_api_base_url: str = Field(default="", repr=False, exclude=True)
     tickflow_api_key: str = Field(default="", description="留空启用 free 模式")
 
     # AI

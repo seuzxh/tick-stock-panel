@@ -18,6 +18,7 @@ import polars as pl
 
 Status = Literal["pass", "warn", "fail", "error", "skip"]
 ROUTED_CAPABILITIES = (
+    "instruments",
     "daily",
     "minute",
     "realtime",
@@ -123,7 +124,11 @@ def run_api_checks(
     client: httpx.Client,
     symbols: list[str],
     expected_provider: str | None = None,
+    *,
+    expect_defaults: bool = False,
 ) -> list[CheckResult]:
+    if expect_defaults:
+        expected_provider = "gxquotes"
     checks: list[CheckResult] = []
 
     def health(payload: dict[str, Any]) -> CheckResult:
@@ -192,7 +197,17 @@ def run_api_checks(
                 for name in ROUTED_CAPABILITIES
                 if name in by_id and by_id[name].get("effective") != expected_provider
             ]
-        bad = missing or unusable or mismatches
+        default_errors = []
+        if expect_defaults:
+            if payload.get("legacy_routes") is not False:
+                default_errors.append("legacy_routes")
+            for name in (*ROUTED_CAPABILITIES, "adj_factor", "financial"):
+                row = by_id.get(name, {})
+                expected = "gxquotes" if name in ROUTED_CAPABILITIES else ""
+                if (any(row.get(k) != expected for k in ("default", "current", "effective"))
+                        or row.get("usable") is not bool(expected)):
+                    default_errors.append(name)
+        bad = missing or unusable or mismatches or default_errors
         return CheckResult(
             "api.routes",
             "fail" if bad else "pass",
@@ -204,6 +219,7 @@ def run_api_checks(
                 "missing": missing,
                 "unusable": unusable,
                 "mismatches": mismatches,
+                "default_errors": default_errors,
                 "effective": {
                     name: by_id[name].get("effective")
                     for name in ROUTED_CAPABILITIES
@@ -690,7 +706,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--api-base-url", default=os.environ.get("TSP_API_BASE_URL"))
     parser.add_argument("--data-dir", type=Path, default=os.environ.get("DATA_DIR"))
     parser.add_argument("--symbols", default="600519.SH,000001.SZ")
-    parser.add_argument("--expect-provider")
+    expectation = parser.add_mutually_exclusive_group()
+    expectation.add_argument("--expect-provider")
+    expectation.add_argument("--expect-gxquotes-defaults", action="store_true",
+                             help="Verify all nine routes, including disabled factors and financials")
     parser.add_argument("--timeout", type=float, default=10.0)
     parser.add_argument("--strict", action="store_true")
     parser.add_argument("--output", type=Path)
@@ -725,7 +744,8 @@ def main(argv: list[str] | None = None) -> int:
                 timeout=args.timeout,
                 headers={"Accept": "application/json"},
             ) as client:
-                checks.extend(run_api_checks(client, symbols, args.expect_provider))
+                checks.extend(run_api_checks(client, symbols, args.expect_provider,
+                                             expect_defaults=args.expect_gxquotes_defaults))
 
     if args.mode in ("storage", "all"):
         if not args.data_dir:

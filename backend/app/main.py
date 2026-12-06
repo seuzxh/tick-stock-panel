@@ -53,6 +53,7 @@ from app.api import (
     watchlist,
 )
 from app.api import auth as auth_api
+from app.api import gxquotes as gxquotes_api
 from app.api import settings as settings_api
 from app.api import upgrade_guard as upgrade_guard_api
 from app.api.routes import router as core_router
@@ -125,6 +126,8 @@ async def _application_lifespan(app: FastAPI):
     # 数据层
     with startup_phase(logger, "data store initialization"):
         store = DataStore()
+    from app.services.provider_routing import initialize_routes
+    initialize_routes(store.data_dir)
     with startup_phase(logger, "repository initialization"):
         repo = KlineRepository(store)
     app.state.datastore = store
@@ -748,6 +751,7 @@ app.include_router(financials.router)
 app.include_router(stock_analysis.router)
 app.include_router(market_recap.router)
 app.include_router(settings_api.router)
+app.include_router(gxquotes_api.router)
 app.include_router(upgrade_guard_api.router)
 app.include_router(strategy.router)
 app.include_router(strategy_pool.router)

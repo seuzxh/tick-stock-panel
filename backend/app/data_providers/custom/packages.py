@@ -313,6 +313,8 @@ def manage(name: str, action: str, *, reset_routes: bool = False) -> dict:
     from app.services import preferences
 
     from . import loader
+    if NAME.fullmatch(name) and (loader.plugins_dir() / name / "plugin.yaml").is_file():
+        raise ValueError("内置插件不能通过外部插件管理")
     with mutation(), preferences.mutation():
         state = read_state(name)
         if not state:
@@ -332,7 +334,7 @@ def manage(name: str, action: str, *, reset_routes: bool = False) -> dict:
                 field = cap["field"]
                 if field and str(prefs.get(field, "")).lower() == name:
                     original_routes[field] = prefs[field]
-                    route_updates[field] = cap["default"]
+                    route_updates[field] = "tickflow" if prefs.get("provider_routes_version") == 1 else cap["default"]
         if action == "rollback":
             if not state.get("previous"):
                 raise ValueError("没有可回退版本")
@@ -375,6 +377,43 @@ def manage(name: str, action: str, *, reset_routes: bool = False) -> dict:
         return {"name": name, "message": "操作完成" + ("，重启后生效" if action == "rollback" else "")}
 
 
+# Canonical 0.5.0 full and desktop-compat archives. Hash extracted content
+# because ZIP metadata varies and the editable state.json is not proof of identity.
+_GX_FILES = ("README.md", "boards.py", "client.py", "normalize.py", "plugin.yaml", "provider.py", "universe.py")
+_GX_DIGESTS = {
+    "59b8fac88fbd3140c0ba2dae77decea2d1c035753c80d6be2b4d452f7248572c",
+    "7a154fb7d58f37fd7cdefd8573bb6cfe157d1d5b00660675fb4644e7cd7b8f0b",
+}
+
+
+def gxquotes_block_reason() -> str:
+    """Keep installed files intact. Never import an external copy to identify it."""
+    conflict = "同名 GXQuotes 外部插件冲突，请备份并移出旧插件目录后重试"
+    try:
+        base = directory("gxquotes")
+        if not base.exists():
+            return ""
+        state = read_state("gxquotes")
+        if not state or state.get("pending") or state.get("active") != "0.5.0":
+            return conflict
+        folder = version_dir("gxquotes", state["active"])
+        if {p.name for p in folder.iterdir() if p.name != "__pycache__"} != set(_GX_FILES):
+            return conflict
+        digest = hashlib.sha256()
+        for name in _GX_FILES:
+            item = folder / name
+            if item.is_symlink() or not item.is_file() or item.stat().st_size > 128 * 1024:
+                return conflict
+            digest.update(hashlib.sha256(item.read_bytes()).digest())
+        if digest.hexdigest() not in _GX_DIGESTS:
+            return conflict
+        if state.get("enabled", True) is not True or state.get("remove"):
+            return "旧版 GXQuotes 已停用，保留原状态"
+    except (OSError, ValueError, TypeError, AttributeError):
+        return conflict
+    return ""
+
+
 def discover():
     """Apply pending versions once at cold discovery, before capability detection."""
     if not root().exists():
@@ -384,6 +423,9 @@ def discover():
         if not path.is_dir() or not NAME.fullmatch(path.name) or path.is_symlink():
             continue
         name = path.name
+        # Before pending upgrade, removal or parsing any uploaded manifest.
+        if (loader.plugins_dir() / name / "plugin.yaml").is_file():
+            continue
         try:
             with mutation():
                 state = read_state(name)

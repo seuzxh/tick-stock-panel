@@ -143,7 +143,7 @@ def _iter_custom_daily_frames(provider, symbols, asset_type, start_time, end_tim
     """自定义源日K帧迭代器: iter_daily 流式优先, 仅实现 get_daily 的源包装为单帧。
 
     asset_type 按内部契约传 "index"/"etf"; 只服务股票的源 (fuyao/tdxquant/amber
-    对 asset_type≠stock 一律空手而归) 由此自然表达「不支持」, 由调用方回退。"""
+    对 asset_type≠stock 一律空手而归) 由此自然表达「不支持」, 保留本地数据。"""
     yield from kline_sync.iter_custom_daily_frames(
         provider, symbols, asset_type=asset_type, start_time=start_time,
         end_time=end_time, on_chunk_done=on_chunk_done,
@@ -166,11 +166,7 @@ def _sync_custom_daily(
     与个股 sync_and_persist_daily_batch 同一路由语义, 路由判定在 TickFlow 能力
     检查之前 —— 纯自定义源部署 (未配置 TickFlow) 也能同步指数/ETF。
 
-    返回 -1 表示「本次不由自定义源接管」, 调用方继续 TickFlow 原路径:
-    - 日K源是 tickflow, 或该源未声明 daily 数据集;
-    - 声明了但对该资产类型空手而归 —— 插件契约本就如此 (tdxquant 注释:
-      "asset_type 仅接受 stock, 其余空手而归(上层回退)"), 告警后回退,
-      与修复前行为一致, 不静默吞掉。
+    仅明确选择 TickFlow 时返回 -1。其他源缺少能力或无数据时保留本地数据。
 
     persist_frame 接收一帧原始日K并完成 append_*_daily + enriched 落盘,
     返回行数 —— 指数/ETF 各自复用与 TickFlow 路径相同的落盘逻辑, 不另起一套。
@@ -180,7 +176,8 @@ def _sync_custom_daily(
         return -1
     from app.data_providers import custom as custom_sources
     if not custom_sources.provider_has_dataset(provider_name, "daily"):
-        return -1
+        kline_sync._log_cap_unavailable("daily", f"{asset_label}日K同步")
+        return 0
 
     provider = custom_sources.get_provider(provider_name)
     total_rows = 0
@@ -197,10 +194,10 @@ def _sync_custom_daily(
         repo.refresh_index_views()
         return total_rows
     logger.warning(
-        "自定义源 %s 未返回%s日K数据 (源仅服务股票时属预期), 本轮回退 TickFlow",
+        "自定义源 %s 未返回%s日K数据 (源仅服务股票时属预期), 保留本地数据",
         provider_name, asset_label,
     )
-    return -1
+    return 0
 
 
 def sync_and_persist_index_daily(
@@ -244,7 +241,7 @@ def sync_and_persist_index_daily(
         return raw.height
 
     # 自定义日K源优先接管指数日K (#502): 路由判定在 TickFlow 能力检查之前,
-    # 纯自定义源部署 (未配置 TickFlow) 也能同步; 空手而归时回退下方 TickFlow 路径。
+    # 纯自定义源部署 (未配置 TickFlow) 也能同步。
     custom_rows = _sync_custom_daily(
         repo, symbols,
         asset_type="index", asset_label="指数",
@@ -287,7 +284,7 @@ def sync_and_persist_index_daily(
 
 def _load_etf_factors(repo: KlineRepository) -> pl.DataFrame:
     factor_path = repo.store.data_dir / "adj_factor_etf" / "all.parquet"
-    if not factor_path.exists():
+    if not preferences.get_adj_factor_provider() or not factor_path.exists():
         return pl.DataFrame()
     try:
         return pl.read_parquet(factor_path, glob=False)

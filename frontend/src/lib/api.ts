@@ -195,6 +195,18 @@ export interface FinancialCashFlowRecord {
   [key: string]: any
 }
 
+export interface FinancialShareCheck {
+  symbol: string
+  status: 'matched' | 'conflict' | 'missing'
+  period_end?: string
+  announce_date?: string
+  total_shares?: number
+  float_shares?: number
+  akshare_announce_date?: string | null
+  akshare_total_shares?: number | null
+  akshare_float_shares?: number | null
+}
+
 export interface FinancialSharesRecord {
   symbol?: string
   period_end: string
@@ -2233,6 +2245,8 @@ export interface PluginDataSourceItem {
   register_url?: string    // 插件详情中的「注册」链接
 }
 
+export type TradingCalendarProvider = 'baostock' | 'fuyao' | ''
+
 /** 数据源路由偏好字段 (每个能力一个, 与后端能力注册表一一对应) */
 export type ProviderField =
   | 'instruments_data_provider'
@@ -2518,6 +2532,7 @@ export interface Preferences {
   financial_data_provider?: string
   /** 当前交易日 L1 聚合成交明细生效源；不是 Level-2 逐笔。 */
   trade_detail_data_provider?: string
+  trading_calendar_provider?: TradingCalendarProvider
   data_source_job_timeout_s: number
   data_source_long_job_timeout_s: number
   minute_batch_compress: boolean
@@ -3155,6 +3170,11 @@ export const api = {
     request<Pick<Preferences, ProviderField>>(
       '/api/settings/preferences/data-providers',
       { method: 'PUT', body: JSON.stringify(cfg) },
+    ),
+  updateTradingCalendar: (provider: TradingCalendarProvider) =>
+    request<{ trading_calendar_provider: TradingCalendarProvider }>(
+      '/api/settings/preferences/trading-calendar',
+      { method: 'PUT', body: JSON.stringify({ trading_calendar_provider: provider }) },
     ),
   updateDataSourceJobTimeouts: (dataSourceJobTimeoutS: number, dataSourceLongJobTimeoutS: number) =>
     request<Pick<Preferences, 'data_source_job_timeout_s' | 'data_source_long_job_timeout_s'>>(
@@ -4637,6 +4657,11 @@ export const api = {
     request<{ data: FinancialCashFlowRecord[] }>(
       `/api/financials/cash-flow${symbol ? `?symbol=${encodeURIComponent(symbol)}` : ''}`,
     ),
+
+  checkFinancialShares: (symbol: string, year: number, quarter: number) =>
+    request<FinancialShareCheck>('/api/financials/shares/check', {
+      method: 'POST', body: JSON.stringify({ symbol, year, quarter }),
+    }),
 
   financialShares: (symbol?: string) =>
     request<{ data: FinancialSharesRecord[] }>(

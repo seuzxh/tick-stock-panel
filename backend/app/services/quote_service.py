@@ -696,7 +696,9 @@ class QuoteService:
         return result
 
     def status(self) -> dict:
-        """返回行情服务状态。"""
+        """返回行情服务状态，不主动查询交易日历。"""
+        from app.services import trading_day
+
         age = (time.perf_counter() - self._fetch_time) * 1000 if self._fetch_time else -1
         mode = self.realtime_mode()
         phase = self._market_phase()
@@ -716,7 +718,7 @@ class QuoteService:
             "quote_age_ms": round(age, 0) if age >= 0 else None,
             # 交易时段 = 连续竞价; polling_window 另行返回,避免午休/收盘缓冲误显示为交易中。
             "is_trading_hours": self._is_continuous_trading(),
-            "is_polling_window": self._should_poll_for_phase(phase),
+            "is_polling_window": trading_day.cached_verdict() is not False and self._in_polling_window(phase),
             "market_phase": phase,
             "final_sync_done": final_done,
             "final_sync_failed": final_failed,
@@ -1279,8 +1281,9 @@ class QuoteService:
 
         节假日 (工作日但休市) 由交易日探针剔除 — 周几门控覆盖不到的部分。
         """
-        if not self._holiday_gate():
-            return False
+        return self._in_polling_window(phase) and self._holiday_gate()
+
+    def _in_polling_window(self, phase: str) -> bool:
         if phase in {"preopen", "morning", "pre_afternoon", "afternoon"}:
             return True
         key = self._final_sync_key(phase)

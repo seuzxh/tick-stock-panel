@@ -44,6 +44,7 @@ def data_source_stamp() -> tuple:
     data = load()
     data.pop("last_fetch_ms", None)
     data.pop("financial_sync_times", None)
+    data.pop("trading_calendar_provider", None)
     data.pop("chart_indicators", None)
     data.pop("stock_preview_daily_bars", None)
     data.pop("stock_info_bar_layout", None)
@@ -98,12 +99,20 @@ def save(updates: dict) -> dict:
     """
     with _SAVE_LOCK:
         current = load()
+        calendar_changed = (
+            "trading_calendar_provider" in updates
+            and current.get("trading_calendar_provider") != updates["trading_calendar_provider"]
+        )
         current.update(updates)
         atomic_write_text(
             _path(), json.dumps(current, indent=2, ensure_ascii=False),
             durable="provider_migration_id" in updates,
         )
         _invalidate_cache()
+        if calendar_changed:
+            from app.services.trading_day import reset_cache
+
+            reset_cache()
     return current
 
 
@@ -429,6 +438,17 @@ def get_full_minute_data_provider() -> str:
 
 def get_depth5_data_provider() -> str:
     return _configured_provider("depth5_data_provider")
+
+
+def get_trading_calendar_provider() -> str:
+    """Only an absent setting inherits the previously configured Fuyao calendar."""
+    from app.data_providers import custom
+
+    saved = load()
+    if "trading_calendar_provider" not in saved:
+        return "fuyao" if custom.is_custom_provider("fuyao") else "baostock"
+    name = saved["trading_calendar_provider"]
+    return name if name in ("baostock", "fuyao") else ""
 
 
 def get_trade_detail_provider() -> str:

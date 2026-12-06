@@ -6,7 +6,7 @@ import { expect, test, vi } from 'vitest'
 import { SettingsDataSourcesPanel } from './DataSources'
 
 const { api, toast } = vi.hoisted(() => ({
-  api: { migrateGX: vi.fn(), testGXGateway: vi.fn(), saveGXGateway: vi.fn(), clearGXGateway: vi.fn(), gxGateway: vi.fn().mockResolvedValue({ source: 'none' }), dataSources: vi.fn(), capabilityMatrix: vi.fn(), updateDataProviders: vi.fn() },
+  api: { preferences: vi.fn().mockResolvedValue({}), updateTradingCalendar: vi.fn(), migrateGX: vi.fn(), testGXGateway: vi.fn(), saveGXGateway: vi.fn(), clearGXGateway: vi.fn(), gxGateway: vi.fn().mockResolvedValue({ source: 'none' }), dataSources: vi.fn(), capabilityMatrix: vi.fn(), updateDataProviders: vi.fn() },
   toast: vi.fn(),
 }))
 vi.mock('@/lib/api', () => ({ api }))
@@ -14,7 +14,7 @@ vi.mock('@/components/Toast', () => ({ toast }))
 vi.mock('@/extensions/ExtensionSlot', () => ({ ExtensionSlot: () => null }))
 vi.mock('@/lib/useSharedQueries', async importOriginal => ({
   ...await importOriginal<typeof import('@/lib/useSharedQueries')>(),
-  usePreferences: () => ({ data: {} }), useCapabilities: () => ({ data: undefined }),
+  useCapabilities: () => ({ data: undefined }),
 }))
 
 test('apply requires confirmation, lists retained routes and submits only declared capabilities', async () => {
@@ -134,5 +134,47 @@ test('gateway test is explicit, clearing restores env, migration failure never f
     await act(async () => root.unmount())
     client.clear()
     node.remove()
+  }
+})
+
+test('calendar selection persists separately, keeps unavailable selection visible and rolls back errors', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  vi.clearAllMocks()
+  api.preferences.mockResolvedValue({ trading_calendar_provider: 'fuyao' })
+  api.dataSources.mockResolvedValue({ builtin: [], plugins: [
+    { name: 'fuyao', display_name: 'Fuyao', datasets: [], available: false },
+    { name: 'baostock', display_name: 'BaoStock', datasets: [], available: true },
+  ], custom: [], errors: [] })
+  api.capabilityMatrix.mockResolvedValue({ capabilities: [] })
+  api.updateTradingCalendar.mockRejectedValueOnce(new Error('无权限')).mockImplementation(async provider => {
+    const saved = { trading_calendar_provider: provider }
+    api.preferences.mockResolvedValue(saved)
+    return saved
+  })
+  const node = document.createElement('div')
+  const root = createRoot(node)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const select = () => node.querySelector<HTMLSelectElement>('select[aria-label="交易日历来源"]')!
+  const change = async (provider: string) => act(async () => {
+    select().value = provider
+    select().dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  try {
+    await act(async () => root.render(<QueryClientProvider client={client}><SettingsDataSourcesPanel /></QueryClientProvider>))
+    await vi.waitFor(() => expect(select()?.value).toBe('fuyao'))
+    expect(select().selectedOptions[0].textContent).toContain('不可用')
+    expect(api.updateTradingCalendar).not.toHaveBeenCalled()
+    await change('baostock')
+    await vi.waitFor(() => expect(node.textContent).toContain('无权限'))
+    expect(select().value).toBe('fuyao')
+    await change('baostock')
+    await vi.waitFor(() => expect(select().value).toBe('baostock'))
+    await change('')
+    await vi.waitFor(() => expect(select().value).toBe(''))
+    expect(api.updateTradingCalendar).toHaveBeenLastCalledWith('')
+    expect(api.updateDataProviders).not.toHaveBeenCalled()
+  } finally {
+    await act(async () => root.unmount())
+    client.clear()
   }
 })

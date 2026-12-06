@@ -6,7 +6,7 @@ import logging
 import polars as pl
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.data_providers.runtime import Cap
 from app.services import ai_reports
@@ -122,6 +122,24 @@ def get_shares(request: Request, symbol: str | None = None):
     if symbol:
         df = df.filter(pl.col("symbol") == symbol)
     return {"data": df.to_dicts()}
+
+
+class ShareCheckIn(BaseModel):
+    symbol: str = Field(pattern=r"^(?:6[0-9]{5}\.SH|[03][0-9]{5}\.SZ)$")
+    year: int = Field(ge=1, le=9999)
+    quarter: int = Field(ge=1, le=4)
+
+
+@router.post("/shares/check")
+def check_shares(request: Request, req: ShareCheckIn) -> dict:
+    """按需核对同一报告期的股本和公告日期，独立记录核对结果。"""
+    from app.data_providers.base import ProviderRequestError
+    from app.services.share_checks import check_quarter_shares
+
+    try:
+        return check_quarter_shares(request.app.state.repo.store.data_dir, **req.model_dump())
+    except ProviderRequestError as exc:
+        raise HTTPException(503, str(exc)) from exc
 
 
 @router.post("/sync/{table}")

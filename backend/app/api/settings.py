@@ -403,6 +403,10 @@ class DataProvidersIn(BaseModel):
     trade_detail_data_provider: str | None = None
 
 
+class TradingCalendarIn(BaseModel):
+    trading_calendar_provider: Literal["baostock", "fuyao", ""]
+
+
 class PluginKeyIn(BaseModel):
     plugin: str
     api_key: str
@@ -503,6 +507,7 @@ def get_preferences() -> dict:
         "realtime_data_provider": preferences.get_realtime_data_provider(),
         "financial_data_provider": preferences.get_financial_provider(),
         "trade_detail_data_provider": preferences.get_trade_detail_provider(),
+        "trading_calendar_provider": preferences.get_trading_calendar_provider(),
         "data_source_job_timeout_s": preferences.get_data_source_job_timeout_s(),
         "data_source_long_job_timeout_s": preferences.get_data_source_long_job_timeout_s(),
         "minute_batch_compress": preferences.get_minute_batch_compress(),
@@ -855,6 +860,14 @@ def update_data_providers(req: DataProvidersIn, request: Request) -> dict:
             preferences.save({**updates, "last_fetch_ms": 0})
     _refresh_routing(request.app.state)
     return current_routing()
+
+
+@router.put("/preferences/trading-calendar")
+def update_trading_calendar(req: TradingCalendarIn) -> dict:
+    from app.services import preferences
+
+    preferences.save(req.model_dump())
+    return req.model_dump()
 
 
 @router.put("/preferences/data-source-job-timeouts")

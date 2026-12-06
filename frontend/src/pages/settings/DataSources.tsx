@@ -35,6 +35,7 @@ import {
   type PluginDataSourceItem,
   type Preferences,
   type ProviderField,
+  type TradingCalendarProvider,
 } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { invalidateMarketQueries, usePreferences } from '@/lib/useSharedQueries'
@@ -597,6 +598,14 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
   // 数据源集合/插件可用性/档位变化都会改变能力候选集 → 统一连带失效
   const invalidateSources = () => invalidateMarketQueries(qc)
 
+  const calendar = useMutation({
+    mutationFn: (value: TradingCalendarProvider) => api.updateTradingCalendar(value),
+    onSuccess: async saved => {
+      qc.setQueryData<Preferences>(QK.preferences, prev => prev && { ...prev, ...saved })
+      await qc.invalidateQueries({ queryKey: QK.preferences })
+    },
+  })
+
   const reload = useMutation({
     mutationFn: api.reloadDataSources,
     onSuccess: () => {
@@ -675,6 +684,36 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
       {/* ===== 上区: 能力路由 (能力为主视图, 点标签切换提供方) ===== */}
       <GXGatewaySection />
       <CapabilityRoutingSection />
+      <section className="rounded-card border border-border bg-surface p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-medium text-foreground">交易日历</h2>
+            <p className="mt-1 text-xs text-muted">停用或查询失败时，工作日的开休市状态为未知。</p>
+          </div>
+          <select
+            aria-label="交易日历来源"
+            className="rounded-md border border-border bg-elevated px-3 py-2 text-xs text-foreground disabled:opacity-50"
+            disabled={calendar.isPending || !prefs.data || !sources.data}
+            value={prefs.data?.trading_calendar_provider ?? ''}
+            onChange={e => calendar.mutate(e.target.value as TradingCalendarProvider)}
+          >
+            {(['baostock', 'fuyao'] as const).map(name => {
+              const available = pluginMap.get(name)?.available
+              return (
+                <option key={name} value={name} disabled={!available}>
+                  {name === 'baostock' ? 'BaoStock' : 'Fuyao'}{!available && '（不可用）'}
+                </option>
+              )
+            })}
+            <option value="">{prefs.isPending ? '正在加载…' : '停用'}</option>
+          </select>
+        </div>
+        {(calendar.isError || prefs.isError || sources.isError) && (
+          <p role="alert" className="mt-2 text-xs text-warning">
+            {calendar.error?.message ?? '无法读取交易日历设置，请重新加载。'}
+          </p>
+        )}
+      </section>
 
       {/* ===== 下区: 数据源 (源为主视图, 配置/接入) ===== */}
       <AnchorWrap highlight={highlight} anchor="data-sources">

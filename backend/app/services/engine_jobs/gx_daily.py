@@ -68,25 +68,25 @@ class GXDailyObservation(CNDailyObservation):
             ),
         )
 
+    def _verify_route(self, context):
+        context.check_cancelled()
+        ensure_market_ready()
+        selected = preferences.load().get("daily_data_provider")
+        if (
+            not isinstance(selected, str)
+            or selected.lower() != "gxquotes"
+            or gateway.configured_gateway() != self._gateway
+        ):
+            raise TiveloError(ErrorCode.DATA_CONFLICT, "GXQuotes 日 K 来源或网关已变更")
+
     def check_ready(self, context):
         super().check_ready(context)
         if self.next_page is None:
             return
 
-        def request_guard(request):
-            context.check_cancelled()
-            ensure_market_ready()
-            selected = preferences.load().get("daily_data_provider")
-            if (
-                not isinstance(selected, str)
-                or selected.lower() != "gxquotes"
-                or gateway.configured_gateway() != self._gateway
-            ):
-                raise TiveloError(ErrorCode.DATA_CONFLICT, "GXQuotes 日 K 来源或网关已变更")
-
         self.client = gateway.BuiltinProvider(
             gateway=self._gateway,
-            event_hooks={"request": [request_guard], "response": [_check_response]},
+            event_hooks={"request": [lambda request: self._verify_route(context)], "response": [_check_response]},
             strict_daily=True,
         )
 
@@ -102,7 +102,7 @@ class GXDailyObservation(CNDailyObservation):
             )
         except (ProviderRequestError, OSError):
             raise TiveloError(ErrorCode.SOURCE_UNAVAILABLE, "GXQuotes 日 K 采集失败") from None
-        context.check_cancelled()
+        self._verify_route(context)
         stamp = self._now().astimezone(UTC)
         adapter = V1BarAdapter(
             source_id="gxquotes",

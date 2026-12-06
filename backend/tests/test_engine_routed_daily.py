@@ -812,19 +812,22 @@ def test_gx_capture_reports_http_refusal(feed, monkeypatch, status, code):
     assert "private" not in str(error.value)
 
 
-def test_gx_capture_guards_each_request_against_route_changes(feed, monkeypatch):
+@pytest.mark.parametrize("action", ["10006", "10002"])
+def test_gx_capture_guards_each_request_against_route_changes(feed, monkeypatch, action):
     spec = gx_capture(feed, monkeypatch)
     reply = feed.reply
 
-    def switch_after_catalog(*args):
-        preferences.save({"daily_data_provider": "desk"})
-        return reply(*args)
+    def switch_while_replying(path, query, headers):
+        if query["Action"] == [action]:
+            preferences.save({"daily_data_provider": "desk"})
+        return reply(path, query, headers)
 
-    feed.reply = switch_after_catalog
+    feed.reply = switch_while_replying
     _, engine, plan = data_plan(feed.store, spec)
     with pytest.raises(TiveloError) as error:
         engine.sync(plan)
-    assert error.value.code == ErrorCode.DATA_CONFLICT and len(feed.calls) == 1
+    assert error.value.code == ErrorCode.DATA_CONFLICT
+    assert len(feed.calls) == (1 if action == "10006" else 2)
 
 
 @pytest.mark.parametrize("case", ["duplicate", "out_of_range", "zero_price", "empty", "wrong_symbol"])

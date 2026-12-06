@@ -202,6 +202,22 @@ def test_replaced_provider_handle_discards_inflight_results(routed, monkeypatch)
     assert not list(routed.store.data_dir.rglob("*.parquet"))
 
 
+def test_reloaded_provider_discards_inflight_events_on_same_handle(routed, monkeypatch):
+    from app.data_providers.custom.managed import ManagedProvider
+
+    handle = ManagedProvider(Provider())
+    monkeypatch.setattr(custom, "get_provider", lambda _: handle)
+
+    def fetch(method, **kw):
+        handle.replace(Provider())
+        return [row("2023-12-20", "5"), row("2024-06-19", "6.25")]
+
+    monkeypatch.setattr(session, "query", fetch)
+    with pytest.raises(ProviderRequestError, match="变化"):
+        kline_sync.sync_adj_factor([SH], routed, None, START, END)
+    assert not list(routed.store.data_dir.rglob("*.parquet"))
+
+
 def test_no_event_after_switch_retires_old_projection(routed, tmp_path, monkeypatch):
     path = tmp_path / "adj_factor" / "all.parquet"
     path.parent.mkdir()
@@ -241,7 +257,8 @@ def test_failed_replacement_keeps_authoritative_file_and_no_temp_files(routed, t
     assert not list(path.parent.glob("*.tmp"))
 
 
-def test_daily_pipeline_keeps_raw_etf_and_reports_stock_and_etf_gaps(routed, monkeypatch, tmp_path):
+@pytest.fixture
+def daily_job(routed, monkeypatch, tmp_path):
     from app.jobs import daily_pipeline
     from app.services import data_integrity
 
@@ -256,7 +273,6 @@ def test_daily_pipeline_keeps_raw_etf_and_reports_stock_and_etf_gaps(routed, mon
     monkeypatch.setattr(daily_pipeline, "_invalidate", lambda *_: None)
     monkeypatch.setattr(daily_pipeline, "_refresh_views", lambda *_: None)
     monkeypatch.setattr(daily_pipeline, "_refresh_single_view", lambda *_: None)
-    monkeypatch.setattr(daily_pipeline, "run_pipeline", lambda **kw: 0)
     monkeypatch.setattr(data_integrity, "scan_recent_integrity", lambda *a, **kw: [])
     monkeypatch.setattr(kline_sync, "daily_available", lambda *_: True)
     monkeypatch.setattr(index_sync, "sync_etf_instruments", lambda *_: 1)
@@ -265,12 +281,51 @@ def test_daily_pipeline_keeps_raw_etf_and_reports_stock_and_etf_gaps(routed, mon
     routed.latest_daily_date = lambda: END
     routed.get_etf_instruments = lambda: pl.DataFrame({"symbol": ["510300.SH"]})
     routed.refresh_index_views = lambda: None
+    return daily_pipeline
+
+
+def test_daily_pipeline_keeps_raw_etf_and_reports_stock_and_etf_gaps(routed, daily_job, monkeypatch):
     monkeypatch.setattr(session, "query", lambda *a, **kw: [row("2024-06-19", "5"), row("2024-12-20", "6.25")])
-    result = daily_pipeline.run_now(routed, None)
+    result = daily_job.run_now(routed, None)
     assert result["adj_factor_gaps"] == {"stock": ["920001.BJ"], "etf": ["510300.SH"]}
     assert result["adj_factor_symbols"] == 1
     assert result["etf_daily_rows"] == 1
     assert result["etf_adj_factor_symbols"] == 0
+
+
+@pytest.mark.parametrize(("origin", "price"), [("baostock", 8.), ("foreign", 10.)])
+def test_factor_failure_finishes_repair_and_other_assets_before_reporting_failure(
+    routed, daily_job, monkeypatch, tmp_path, origin, price,
+):
+    path = tmp_path / "adj_factor/all.parquet"
+    path.parent.mkdir()
+    pl.DataFrame({"symbol": [SH], "trade_date": [END], "ex_factor": [1.25]}).write_parquet(
+        path, metadata={"tsp.factor_provider": origin},
+    )
+    previous = path.read_bytes()
+    for day in (START, END):
+        raw = tmp_path / f"kline_daily/date={day}/part.parquet"
+        raw.parent.mkdir(parents=True)
+        pl.DataFrame(dict(symbol=[SH], date=[day], open=[10.], high=[11.], low=[9.], close=[10.],
+                          volume=[100.], amount=[1000.])).write_parquet(raw)
+    repaired = tmp_path / f"kline_daily_enriched/date={START}/part.parquet"
+    repaired.parent.mkdir(parents=True)
+    repaired.write_bytes(b"damaged")
+
+    def fail(*args, **kwargs):
+        raise TimeoutError("private")
+
+    monkeypatch.setattr(session, "query", fail)
+    monkeypatch.setattr(kline_sync, "sync_and_persist_daily_batch", lambda *a, **kw: 2)
+    progress = []
+    with pytest.raises(daily_job.PipelineStageError, match="复权因子") as error:
+        daily_job.run_now(routed, None, override_start_date=START,
+                          on_progress=lambda stage, pct, message, **kwargs: progress.append((stage, message)))
+    assert "private" not in str(error.value)
+    assert pl.read_parquet(repaired).select("close", "raw_close").row(0) == (price, 10.)
+    assert path.read_bytes() == previous
+    assert any("ETF 日K完成" in message for _, message in progress)
+    assert progress[-1][0] == "done"
 
 
 def test_price_only_event_never_resizes_paper_holdings(routed, tmp_path):

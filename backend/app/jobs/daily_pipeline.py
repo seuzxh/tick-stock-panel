@@ -22,6 +22,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
 from app.config import settings
+from app.data_providers.base import ProviderRequestError
 from app.indicators.pipeline import filter_halt_days, run_pipeline
 from app.market_time import cn_today
 from app.parquet import parquet_glob
@@ -360,22 +361,6 @@ def run_now(
         logger.info("sync_daily: [%s ~ %s] done", start_date, today)
     _invalidate("daily")
 
-    # 完整性修复时删除股票 enriched 的坏分区: 增量重算只算 enriched 里不存在
-    # 的日期, 盘中快照日分区已存在(虽是错的), 不删永远不会被重算。删除后
-    # Step 2 把这些日期当"新日期"重算 (剩余分区最近 60 天做历史前缀, 窗口 ≤5 天回看充足)。
-    repair_start = override_start_date if override_start_date is not None else stale_day
-    if repair_start is not None:
-        try:
-            from app.services.data_integrity import prune_enriched_partitions
-            pruned = prune_enriched_partitions(
-                repo.store.data_dir, repair_start, "kline_daily_enriched",
-            )
-            if pruned:
-                logger.info("integrity: 已删除 %d 个待重算的 enriched 分区 (≥ %s)", pruned, repair_start)
-        except Exception as e:  # noqa: BLE001
-            logger.warning("enriched prune failed (soft): %s", e)
-
-
     # 单标的新鲜度: 全局 max(date) 会被任一有今日数据的标的"拉高", 掩盖停牌/复牌/
     # 一直拉失败而掉队的个股缺口(全局判据只刷"今天", 永不回补掉队标的的历史缺口)。
     # 这里检测并**可见化**(WARNING + 计入结果), 让掉队标的不再隐形。
@@ -420,22 +405,42 @@ def run_now(
         def _adj_chunk_progress(cur: int, tot: int) -> None:
             emit("sync_adj", 50 + int(10 * cur / tot),
                  f"除权因子批次 {cur}/{tot}", stage_pct=int(100 * cur / tot), skip_log=True)
-        _, affected_symbols = kline_sync.sync_adj_factor(
-            factor_symbols, repo, capset,
-            start_time=adj_start, end_time=adj_end,
-            on_chunk_done=_adj_chunk_progress,
-        )
-        if affected_symbols:
-            _refresh_single_view(repo, "adj_factor")
-            emit("sync_adj", 60, f"除权因子完成,新增 {len(affected_symbols)} 只个股")
-            logger.info("sync_adj: [%s ~ %s] done, %d symbols", adj_start_str, adj_end_str, len(affected_symbols))
+        try:
+            _, affected_symbols = kline_sync.sync_adj_factor(
+                factor_symbols, repo, capset,
+                start_time=adj_start, end_time=adj_end,
+                on_chunk_done=_adj_chunk_progress,
+            )
+        except ProviderRequestError as exc:
+            # run_pipeline only reads verified events from the selected source.
+            stage_errors.append(f"股票复权因子同步失败: {exc}")
+            logger.warning("sync_adj: %s", stage_errors[-1])
+            emit("sync_adj", 60, "复权因子同步失败，使用同源历史因子，缺失时保留原价")
         else:
-            emit("sync_adj", 60, "除权因子完成,无新增")
-            logger.info("sync_adj: [%s ~ %s] no new factors", adj_start_str, adj_end_str)
-        _invalidate("adj_factor")
+            if affected_symbols:
+                _refresh_single_view(repo, "adj_factor")
+                emit("sync_adj", 60, f"除权因子完成,新增 {len(affected_symbols)} 只个股")
+                logger.info("sync_adj: [%s ~ %s] done, %d symbols", adj_start_str, adj_end_str, len(affected_symbols))
+            else:
+                emit("sync_adj", 60, "除权因子完成,无新增")
+                logger.info("sync_adj: [%s ~ %s] no new factors", adj_start_str, adj_end_str)
+            _invalidate("adj_factor")
     else:
         skipped.append("sync_adj")
         logger.info("sync_adj skipped: no ADJ_FACTOR capability")
+
+    # 取数结束后才清理待修复分区，让增量计算把这些日期当作新日期重算。
+    repair_start = override_start_date if override_start_date is not None else stale_day
+    if repair_start is not None:
+        try:
+            from app.services.data_integrity import prune_enriched_partitions
+            pruned = prune_enriched_partitions(
+                repo.store.data_dir, repair_start, "kline_daily_enriched",
+            )
+            if pruned:
+                logger.info("integrity: 已删除 %d 个待重算的 enriched 分区 (≥ %s)", pruned, repair_start)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("enriched prune failed (soft): %s", e)
 
     # Step 2: 计算 enriched
     #   判断策略:

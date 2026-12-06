@@ -45,6 +45,7 @@ class ManagedProvider:
         self.builtin = builtin
         self._lock = threading.RLock()
         self._current = [with_minute_stream(provider), 0, False]
+        self.generation = 0
 
     def _release(self, entry):
         with self._lock:
@@ -61,20 +62,26 @@ class ManagedProvider:
             logger.warning("provider close failed", exc_info=False)
 
     def replace(self, provider):
-        with self._lock:
+        from app.services.provider_routing import routing_lock
+
+        with routing_lock, self._lock:
             old = self._current
             self._current = [with_minute_stream(provider), 0, False]
+            self.generation += 1
             old[2] = True
             close = old[1] == 0
         if close:
             self._close(old[0])
 
     def close(self):
-        with self._lock:
+        from app.services.provider_routing import routing_lock
+
+        with routing_lock, self._lock:
             old = self._current
             if old[2]:
                 return
             old[2] = True
+            self.generation += 1
             close = old[1] == 0
         if close:
             self._close(old[0])

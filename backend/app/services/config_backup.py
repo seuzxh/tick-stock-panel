@@ -17,7 +17,7 @@ import json
 import logging
 import re
 import zipfile
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -335,14 +335,19 @@ def _normalize_selection(categories: Iterable[str] | None) -> frozenset[str] | N
 
 
 def _filter_retired(document: dict) -> None:
-    from app.services.legacy_market import RETIRED_SECRETS, is_retired_url
+    from app.plugins.gxquotes import gateway
+    from app.services.legacy_market import RETIRED_SECRETS
 
     for key in list(document):
         if key.strip().casefold() in RETIRED_SECRETS:
             document.pop(key)
-    url = document.get("gxquotes_gateway_url")
-    if url and is_retired_url(url):
-        document.pop("gxquotes_gateway_url")
+    url = document.pop(gateway.SECRET, None)
+    if isinstance(url, str):
+        try:
+            gateway.validate_url(url.strip())
+        except (ValueError, gateway.GatewayError, gateway.httpx.InvalidURL):
+            return
+        document[gateway.SECRET] = url.strip()
 
 
 def _backup_secrets(data_dir: Path) -> dict[str, Any]:
@@ -678,7 +683,42 @@ def _write_payload(target: Path, payload: bytes) -> None:
         _write_bytes_atomic(target, payload)
 
 
-def apply_archive(data: bytes, *, allow_overwrite: bool = False, categories: Iterable[str] | None = None) -> dict[str, Any]:
+def _restore_settings(
+    prefs: dict | None, secrets: dict | None, on_routing_change: Callable[[], None] | None,
+) -> None:
+    from app import secrets_store
+    from app.data_providers.capabilities import DEFAULT_ROUTES
+    from app.plugins.gxquotes import gateway
+    from app.services import preferences, provider_routing
+
+    root = _data_dir()
+    with provider_routing.routing_lock:
+        with preferences.mutation():
+            if prefs is not None and provider_routing.migration_pending():
+                for field in DEFAULT_ROUTES:
+                    prefs.pop(field, None)
+            routes = DEFAULT_ROUTES.keys() & (prefs or {}).keys()
+            if prefs and provider_routing.factor_switch_requires_migration(root, prefs):
+                raise ConfigBackupError("本机已有复权历史，请先在数据源设置中切换复权因子来源，再恢复备份")
+            if prefs is not None:
+                if routes:
+                    prefs["last_fetch_ms"] = 0
+                preferences.save(prefs)
+                if routes & {"minute_data_provider", "full_minute_data_provider"}:
+                    provider_routing.prepare_empty_minutes(root)
+        if secrets is not None:
+            secrets_store.save(secrets)
+        gateway_restored = secrets is not None and gateway.SECRET in secrets
+        if gateway_restored:
+            provider_routing.refresh_gxquotes_gateway()
+        if (routes or gateway_restored) and on_routing_change:
+            on_routing_change()
+
+
+def apply_archive(
+    data: bytes, *, allow_overwrite: bool = False, categories: Iterable[str] | None = None,
+    on_routing_change: Callable[[], None] | None = None,
+) -> dict[str, Any]:
     """把备份写入本机。categories 只导入勾选的类别 (None=全部); 文件类默认冲突
     跳过; 偏好/密钥 merge。逐条容错, 单条失败不影响其余条目, 结果按类别汇总。
     返回 reload_hints 供 API 层刷新引擎。"""
@@ -746,6 +786,14 @@ def apply_archive(data: bytes, *, allow_overwrite: bool = False, categories: Ite
             else:
                 plain_entries.append((entry, payload))
 
+    # 在任何文件落盘前校验复权来源，校验和偏好写入共用行情发布锁。
+    if prefs_payload is not None or secrets_payload is not None:
+        _restore_settings(prefs_payload, secrets_payload, on_routing_change)
+        if prefs_payload is not None:
+            _result("preferences")["imported"] += 1
+        if secrets_payload is not None:
+            _result("secrets")["imported"] += 1
+
     # 第二遍: 内容校验 + 写盘 (策略 → 仓位策略 → 其余文件)。
     for directory, batch in _groupby_dir(strategy_codes):
         # 依赖名单 = 本批同目录 _*.py + 本机已存在的 _*.py (引擎 reload 时
@@ -808,28 +856,6 @@ def apply_archive(data: bytes, *, allow_overwrite: bool = False, categories: Ite
         from app.services import auth as auth_store
 
         auth_store.invalidate_runtime_caches()
-
-    # 偏好/密钥最后落: merge 语义 (备份键覆盖本地同名键, 本地新增键保留),
-    # 走各 store 的 save (自带锁、0600 与缓存失效)。
-    if prefs_payload is not None:
-        from app.services import preferences
-        from app.services.provider_routing import prepare_empty_minutes
-
-        from app.data_providers.capabilities import DEFAULT_ROUTES
-        from app.services.provider_routing import migration_pending, routing_lock
-        with routing_lock, preferences.mutation():
-            if migration_pending():
-                for field in DEFAULT_ROUTES:
-                    prefs_payload.pop(field, None)
-            preferences.save(prefs_payload)
-        if any(k in prefs_payload for k in ("minute_data_provider", "full_minute_data_provider")):
-            prepare_empty_minutes(_data_dir())
-        _result("preferences")["imported"] += 1
-    if secrets_payload is not None:
-        from app import secrets_store
-
-        secrets_store.save(secrets_payload)
-        _result("secrets")["imported"] += 1
 
     ui_prefs = prefs_payload.get("ui_prefs") if prefs_payload else None
     has_legacy_pool = isinstance(ui_prefs, dict) and "strategy_pool" in ui_prefs

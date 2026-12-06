@@ -210,6 +210,38 @@ class DailySourceUnavailableError(RuntimeError):
     """有效日K路由没有可用数据能力。"""
 
 
+class HistorySource(NamedTuple):
+    dataset: str
+    name: str
+    provider: object | None
+    generation: int | None
+    stamp: tuple
+
+    @contextlib.contextmanager
+    def publication(self):
+        """Serialize the final check and write with route changes, never the fetch."""
+        from app.services.provider_routing import routing_lock
+
+        with routing_lock:
+            current = pin_history_source(self.dataset)
+            if current.provider is not self.provider or current != self:
+                label = "日K" if self.dataset == "daily" else "复权因子"
+                raise ProviderRequestError(f"{label}数据源已变化，请重新同步")
+            yield
+
+
+def pin_history_source(dataset: str) -> HistorySource:
+    from app.data_providers import custom
+    from app.services.provider_routing import routing_lock
+
+    with routing_lock, preferences.mutation():
+        name = (preferences.get_daily_data_provider() if dataset == "daily"
+                else preferences.get_adj_factor_provider())
+        provider = custom.get_provider(name) if name and custom.provider_has_dataset(name, dataset) else None
+        return HistorySource(dataset, name, provider, getattr(provider, "generation", None),
+                             preferences.data_source_stamp())
+
+
 def daily_available(capset: CapabilitySet) -> bool:
     from app.data_providers import custom
 
@@ -312,10 +344,9 @@ def sync_and_persist_daily_batch(
     if not symbols:
         return _finalize(0)
 
-    provider_name = preferences.get_daily_data_provider()
-    from app.data_providers import custom as custom_sources
-    if custom_sources.provider_has_dataset(provider_name, "daily"):
-        provider = custom_sources.get_provider(provider_name)
+    source = pin_history_source("daily")
+    if source.provider is not None:
+        provider_name, provider = source.name, source.provider
         end_time = end_date or datetime.now()
         days = count or 365
         start_time = start_date or (end_time - timedelta(days=days))
@@ -336,6 +367,7 @@ def sync_and_persist_daily_batch(
                     on_chunk_done=on_chunk_done,
                 )),
                 repo,
+                source=source,
             )
             if written:
                 repo.refresh_view("kline_daily", parquet_glob(repo.store.data_dir / "kline_daily"))
@@ -350,7 +382,8 @@ def sync_and_persist_daily_batch(
             return _finalize(0)
         if "symbol" in df.columns:
             seen.update(df["symbol"].cast(pl.Utf8).unique().to_list())
-        repo.append_daily(df.with_columns(pl.lit(provider_name).alias("source")))
+        with source.publication():
+            repo.append_daily(df.with_columns(pl.lit(provider_name).alias("source")))
         d = repo.store.data_dir
         repo.refresh_view("kline_daily", parquet_glob(d / "kline_daily"))
         return _finalize(df.height)
@@ -360,7 +393,7 @@ def sync_and_persist_daily_batch(
     raise DailySourceUnavailableError("当前日 K 来源不可用，请检查数据源配置")
 
 
-def _persist_daily_chunks(chunks, repo: KlineRepository) -> int:
+def _persist_daily_chunks(chunks, repo: KlineRepository, *, source: HistorySource | None = None) -> int:
     """先把流式 provider 结果写入私有 staging,完整取数后再提交正式分区。"""
     staging_base = repo.store.data_dir / ".daily_sync_staging"
     _sweep_stale_daily_staging(staging_base)
@@ -380,34 +413,39 @@ def _persist_daily_chunks(chunks, repo: KlineRepository) -> int:
                 month_df.drop("_staging_month").write_parquet(out)
                 written += month_df.height
 
-        for month_dir in sorted(root.glob("month=*")):
-            files = sorted(month_dir.glob("*.parquet"))
-            if not files:
-                continue
-            incoming_month = (
-                pl.concat([pl.scan_parquet(path, glob=False) for path in files], how="diagonal_relaxed")
-                .collect(engine="streaming")
-                .sort("date", maintain_order=True)
-            )
-            for incoming in incoming_month.partition_by("date"):
-                dt = incoming["date"][0]
-                ds = dt.isoformat() if hasattr(dt, "isoformat") else str(dt)
-                target_dir = repo.store.data_dir / "kline_daily" / f"date={ds}"
-                existing = sorted(target_dir.glob("*.parquet"))
-                if existing:
-                    # 当天分区可能混有实时快照的 quote_ts 列，按存储 schema 合并。
-                    base = scan_daily_parquet(existing, glob=False).collect(engine="streaming")
-                    incoming = pl.concat([base, incoming], how="diagonal_relaxed")
-                merged = incoming.unique(subset=["symbol", "date"], keep="last")
-                repo.append_daily(merged)
-                for part in target_dir.glob("part-stream-*.parquet"):
-                    part.unlink(missing_ok=True)
+        with source.publication() if source else contextlib.nullcontext():
+            _publish_daily_chunks(root, repo)
     finally:
         shutil.rmtree(root, ignore_errors=True)
         with contextlib.suppress(OSError):
             root.parent.rmdir()
 
     return written
+
+
+def _publish_daily_chunks(root: Path, repo: KlineRepository) -> None:
+    for month_dir in sorted(root.glob("month=*")):
+        files = sorted(month_dir.glob("*.parquet"))
+        if not files:
+            continue
+        incoming_month = (
+            pl.concat([pl.scan_parquet(path, glob=False) for path in files], how="diagonal_relaxed")
+            .collect(engine="streaming")
+            .sort("date", maintain_order=True)
+        )
+        for incoming in incoming_month.partition_by("date"):
+            dt = incoming["date"][0]
+            ds = dt.isoformat() if hasattr(dt, "isoformat") else str(dt)
+            target_dir = repo.store.data_dir / "kline_daily" / f"date={ds}"
+            existing = sorted(target_dir.glob("*.parquet"))
+            if existing:
+                # 当天分区可能混有实时快照的 quote_ts 列，按存储 schema 合并。
+                base = scan_daily_parquet(existing, glob=False).collect(engine="streaming")
+                incoming = pl.concat([base, incoming], how="diagonal_relaxed")
+            merged = incoming.unique(subset=["symbol", "date"], keep="last")
+            repo.append_daily(merged)
+            for part in target_dir.glob("part-stream-*.parquet"):
+                part.unlink(missing_ok=True)
 
 
 def _sweep_stale_daily_staging(staging_base, max_age_s: int = 24 * 60 * 60) -> None:
@@ -559,15 +597,13 @@ def sync_adj_factor(symbols: list[str], repo: KlineRepository,
     if not symbols:
         return 0, []
 
-    provider_name = preferences.get_adj_factor_provider()
-    from app.data_providers import custom as custom_sources
-    if not provider_name or not custom_sources.provider_has_dataset(provider_name, "adj_factor"):
+    source = pin_history_source("adj_factor")
+    provider_name, provider = source.name, source.provider
+    if provider is None:
         _log_cap_unavailable("adj_factor", "除权因子同步")
         return 0, []
     if asset_type not in {"stock", "etf"}:
         raise ProviderRequestError("不支持该资产类型的复权因子")
-    provider = custom_sources.get_provider(provider_name)
-    stamp = preferences.data_source_stamp()
     factor_dir = "adj_factor_etf" if asset_type == "etf" else "adj_factor"
     out = repo.store.data_dir / factor_dir / "all.parquet"
     if (asset_type == "stock" and start_time is not None
@@ -583,14 +619,7 @@ def sync_adj_factor(symbols: list[str], repo: KlineRepository,
         symbols, start_time=start_time, end_time=end_time,
         asset_type=asset_type, on_chunk_done=on_chunk_done,
     )
-    from app.services.provider_routing import routing_lock
-
-    with routing_lock, preferences.mutation():
-        if (provider_name != preferences.get_adj_factor_provider()
-                or stamp != preferences.data_source_stamp()
-                or not custom_sources.provider_has_dataset(provider_name, "adj_factor")
-                or provider is not custom_sources.get_provider(provider_name)):
-            raise ProviderRequestError("复权因子数据源已变化，请重新同步")
+    with source.publication(), preferences.mutation():
         if new_data.is_empty():
             if not out.exists() or adj_factor_store.matches_provider(out, provider_name):
                 return 0, []

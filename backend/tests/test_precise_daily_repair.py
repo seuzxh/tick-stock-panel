@@ -65,6 +65,24 @@ def test_self_check_identifies_only_the_bad_symbol(env):
     assert report["issues"][0]["symbol_count"] == 1
 
 
+def test_repair_discards_staged_rows_if_source_changes(env, monkeypatch):
+    from app.data_providers.base import ProviderRequestError
+    from app.services import preferences
+
+    report = integrity_check.run_check(env.root, asset_types=["stock"])
+    path = env.root / f"kline_daily/date={BAD_DAY}/part.parquet"
+    before = path.read_bytes()
+
+    def fetch(*args, **kwargs):
+        yield frame(BAD_DAY, (A,), (10.0,))
+        monkeypatch.setattr(preferences, "get_daily_data_provider", lambda: "changed")
+
+    monkeypatch.setattr(kline_sync, "iter_daily_frames", fetch)
+    with pytest.raises(ProviderRequestError, match="变化"):
+        integrity_check.run_repair(env.repo, env.caps, report["id"])
+    assert path.read_bytes() == before
+
+
 def test_repair_fetches_only_bad_symbol_and_day_and_preserves_other_rows(env):
     report = integrity_check.run_check(env.root, asset_types=["stock"])
     next_day = env.root / "kline_daily" / f"date={BAD_DAY + timedelta(days=1)}" / "part.parquet"
@@ -200,7 +218,8 @@ def test_repair_requests_full_beijing_day_through_selected_adapter(env, monkeypa
     monkeypatch.setattr("app.services.preferences.get_daily_data_provider", lambda: "gxquotes")
     monkeypatch.setattr(kline_sync, "iter_daily_frames", REAL_ITER_DAILY_FRAMES)
     monkeypatch.setattr(custom, "provider_has_dataset", lambda *a: True)
-    monkeypatch.setattr(custom, "get_provider", lambda _: SimpleNamespace(get_daily=batch))
+    provider = SimpleNamespace(get_daily=batch)
+    monkeypatch.setattr(custom, "get_provider", lambda _: provider)
     report = integrity_check.run_check(env.root, asset_types=["stock"])
     caps = CapabilitySet({Cap.KLINE_DAILY_BATCH: CapabilityLimits()})
     assert integrity_check.run_repair(env.repo, caps, report["id"])["status"] == "clean"

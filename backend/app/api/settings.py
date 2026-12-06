@@ -693,8 +693,8 @@ def uninstall_plugin(name: str) -> dict:
     """卸载未被能力路由引用的内置插件依赖。"""
     from app.data_providers import custom as custom_sources
     from app.data_providers.custom import packages
-    from app.services import preferences
-    with packages.mutation(), preferences.mutation():
+    from app.services import preferences, provider_routing
+    with provider_routing.routing_lock, packages.mutation(), preferences.mutation():
         if not custom_sources.is_builtin(name):
             raise HTTPException(status_code=404, detail=f"插件 '{name}' 不存在")
         refs = packages.referenced_by(name.lower())
@@ -754,8 +754,8 @@ def delete_data_source(name: str, request: Request) -> dict:
     """删除未被能力路由引用的自定义数据源，保存后自动 reload。"""
     from app.data_providers import custom as custom_sources
     from app.data_providers.custom import packages
-    from app.services import preferences
-    with packages.mutation(), preferences.mutation():
+    from app.services import preferences, provider_routing
+    with provider_routing.routing_lock, packages.mutation(), preferences.mutation():
         refs = packages.referenced_by(name.lower())
         if refs:
             raise HTTPException(409, f"请先切换这些能力的数据源：{'、'.join(refs)}")
@@ -863,9 +863,7 @@ def update_data_providers(req: DataProvidersIn, request: Request) -> dict:
                     if provider_routing.needs_minute_migration(settings.data_dir):
                         raise HTTPException(409, "旧分钟库需要先完成原价迁移")
                     minute_adjust.mark_minute_basis_raw(settings.data_dir)
-            if ("adj_factor_provider" in updates
-                    and updates["adj_factor_provider"] != current["adj_factor_provider"]
-                    and provider_routing.factor_history_present(settings.data_dir)):
+            if provider_routing.factor_switch_requires_migration(settings.data_dir, updates):
                 revision = provider_routing.migration_preview(settings.data_dir)["revision"]
             else:
                 preferences.save({**updates, "last_fetch_ms": 0})

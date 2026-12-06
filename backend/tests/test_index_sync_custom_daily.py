@@ -109,6 +109,22 @@ def _etf_df() -> pl.DataFrame:
     return pl.DataFrame({"symbol": ["510300.SH"], "date": ["2026-10-20"], "close": [4.236]})
 
 
+@pytest.mark.parametrize("asset", ["index", "etf"])
+def test_inflight_route_change_discards_daily_frame(harness, asset):
+    from app.data_providers.base import ProviderRequestError
+
+    def fetch(*args, **kwargs):
+        harness.monkeypatch.setattr(preferences, "get_daily_data_provider", lambda: "changed")
+        yield _index_df() if asset == "index" else _etf_df()
+
+    _route(harness, SimpleNamespace(iter_daily=fetch))
+    repo = _FakeRepo(harness.tmp_path)
+    sync = index_sync.sync_and_persist_index_daily if asset == "index" else index_sync.sync_and_persist_etf_daily
+    with pytest.raises(ProviderRequestError, match="变化"):
+        sync(repo, _Caps(ok=True))
+    assert not repo.index_rows and not repo.etf_rows
+
+
 # ---------------------------------------------------------------- 指数日K
 def test_custom_provider_takes_over_index_daily(harness):
     provider = _FakeProvider(frames=[_index_df()])

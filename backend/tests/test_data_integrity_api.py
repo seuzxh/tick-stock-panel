@@ -31,6 +31,8 @@ def app_env(tmp_path, monkeypatch):
     monkeypatch.setattr(heavy_job_limiter, "shared_heavy_job_limiter", heavy_job_limiter.HeavyJobLimiter())
     monkeypatch.setattr(heavy_job_limiter, "_memory_admission_ok", lambda: True)
     monkeypatch.setattr("app.data_providers.custom.provider_has_dataset", lambda name, ds: ds == "daily")
+    daily_provider = SimpleNamespace(name="gxquotes")
+    monkeypatch.setattr("app.data_providers.custom.get_provider", lambda name: daily_provider)
     monkeypatch.setattr(preferences, "load", lambda: {"daily_data_provider": "gxquotes"})
     monkeypatch.setattr(integrity_check, "cn_today", lambda: date(2026, 10, 30))
     monkeypatch.setattr(data_integrity, "_trading_calendar", lambda: {date(2026, 10, 29)})

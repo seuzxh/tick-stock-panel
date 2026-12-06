@@ -163,20 +163,20 @@ def _sync_custom_daily(
     persist_frame: Callable[[pl.DataFrame], int],
 ) -> int:
     """指数和 ETF 仅使用选中的日 K 来源，缺数时保留本地数据。"""
-    provider_name = preferences.get_daily_data_provider()
-    from app.data_providers import custom as custom_sources
-    if not custom_sources.provider_has_dataset(provider_name, "daily"):
+    source = kline_sync.pin_history_source("daily")
+    if source.provider is None:
         kline_sync._log_cap_unavailable("daily", f"{asset_label}日K同步")
         return 0
 
-    provider = custom_sources.get_provider(provider_name)
+    provider_name, provider = source.name, source.provider
     total_rows = 0
     for raw in _iter_custom_daily_frames(
         provider, symbols, asset_type, start_time, end_time, on_chunk_done,
     ):
         if raw is None or raw.is_empty():
             continue
-        total_rows += persist_frame(raw.with_columns(pl.lit(provider_name).alias("source")))
+        with source.publication():
+            total_rows += persist_frame(raw.with_columns(pl.lit(provider_name).alias("source")))
         logger.info("%s daily synced (custom %s): +%d rows", asset_label, provider_name, raw.height)
         del raw
         gc.collect()

@@ -872,3 +872,27 @@ def test_backup_cannot_skip_minute_migration(src_env):
     with pytest.raises(config_backup.ConfigBackupError, match="迁移"):
         config_backup.apply_archive(data)
     assert preferences.get_minute_data_provider() == ""
+
+
+@pytest.mark.parametrize("table", ["adj_factor", "kline_etf_enriched"])
+def test_backup_cannot_switch_factor_history_before_any_writes(src_env, table):
+    from app.services import preferences
+
+    preferences.save({"provider_routes_version": 3, "adj_factor_provider": ""})
+    data, _ = config_backup.build_backup(categories=["preferences", "watchlist", "secrets"])
+    preferences.save({"adj_factor_provider": "baostock", "quote_interval": 27})
+    history = _write(src_env / table / "part.parquet", b"history")
+    groups = _write(src_env / "user_data/watchlist_groups.json", "[]")
+    secrets = _write(src_env / "user_data/secrets.json", "{}")
+    with pytest.raises(config_backup.ConfigBackupError, match="数据源设置"):
+        config_backup.apply_archive(data, allow_overwrite=True)
+    assert preferences.get_adj_factor_provider() == "baostock"
+    assert preferences.load()["quote_interval"] == 27
+    assert groups.read_text() == "[]" and secrets.read_text() == "{}"
+    assert history.read_bytes() == b"history"
+
+    # Restoring the same route or omitting preferences needs no conversion.
+    config_backup.apply_archive(data, categories=["watchlist"], allow_overwrite=True)
+    assert groups.read_text() != "[]"
+    data, _ = config_backup.build_backup(categories=["preferences"])
+    assert config_backup.apply_archive(data)["preferences_merged"]

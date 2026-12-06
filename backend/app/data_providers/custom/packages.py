@@ -315,12 +315,12 @@ def referenced_by(name: str) -> list[str]:
 
 def manage(name: str, action: str, *, reset_routes: bool = False) -> dict:
     from app.data_providers.capabilities import CAPABILITY_REGISTRY
-    from app.services import preferences
+    from app.services import preferences, provider_routing
 
     from . import loader
     if NAME.fullmatch(name) and (loader.plugins_dir() / name / "plugin.yaml").is_file():
         raise ValueError("内置插件不能通过外部插件管理")
-    with mutation(), preferences.mutation():
+    with provider_routing.routing_lock, mutation(), preferences.mutation():
         state = read_state(name)
         if not state:
             raise ValueError("外部插件不存在")
@@ -340,6 +340,8 @@ def manage(name: str, action: str, *, reset_routes: bool = False) -> dict:
                 if field and str(prefs.get(field, "")).lower() == name:
                     original_routes[field] = prefs[field]
                     route_updates[field] = cap["default"]
+            if provider_routing.factor_switch_requires_migration(settings.data_dir, route_updates):
+                raise ValueError("本机已有复权历史，请先在数据源设置中切换复权因子来源，再卸载插件")
         if action == "rollback":
             if not state.get("previous"):
                 raise ValueError("没有可回退版本")

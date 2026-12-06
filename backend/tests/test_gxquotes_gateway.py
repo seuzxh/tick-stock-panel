@@ -14,6 +14,20 @@ from app.data_providers.custom import loader, packages
 PATH = "/api/settings/gxquotes/gateway"
 
 
+def _secrets_archive(url):
+    import io
+    import json
+    import zipfile
+
+    from app.services.config_backup import BACKUP_FORMAT
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        archive.writestr("manifest.json", json.dumps({"format": BACKUP_FORMAT, "version": 1}))
+        archive.writestr("user_data/secrets.json", json.dumps({"gxquotes_gateway_url": url}))
+    return buf.getvalue()
+
+
 @pytest.fixture
 def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(packages.settings, "data_dir", tmp_path)
@@ -84,6 +98,42 @@ def test_gateway_lifecycle(api, monkeypatch, caplog):
     monkeypatch.delenv("KLINE_API_BASE_URL")
     assert not api.delete(PATH).json()["available"]
     assert "gxquotes" not in loader.names()
+
+
+@pytest.mark.parametrize("previous", ["", "https://old.invalid"])
+def test_secrets_only_restore_activates_gateway_and_resets_live_state(api, monkeypatch, previous):
+    from types import SimpleNamespace
+
+    from app.api import config_backup
+    from app.data_providers.runtime import Cap
+    from app.services import preferences
+
+    api.app.include_router(config_backup.router)
+    if previous:
+        monkeypatch.setenv("KLINE_API_BASE_URL", previous)
+        loader.refresh_plugin("gxquotes")
+    preferences.save({"provider_routes_version": 3, "realtime_data_provider": "gxquotes", "last_fetch_ms": 123})
+    live = {"old": 1}
+    refreshed = []
+    api.app.state.quote_service = SimpleNamespace(reset_source_cache=live.clear)
+    api.app.state.financial_scheduler = SimpleNamespace(update_capabilities=refreshed.append)
+    restored = "https://new.invalid/private"
+    response = api.post("/api/config-backup/apply", data={"categories": "secrets"},
+                        files={"file": ("backup.zip", _secrets_archive(restored))})
+    assert response.status_code == 200 and restored not in response.text
+    assert loader.get_provider("gxquotes")._client._url == restored + "/reqxml"
+    assert not live and preferences.load()["last_fetch_ms"] == 0
+    assert api.app.state.capabilities.has(Cap.KLINE_DAILY_BATCH)
+    assert refreshed == [api.app.state.capabilities]
+
+
+@pytest.mark.parametrize("url", [None, 123, "https://user:private@new.invalid", "https://api.tickflow.org"])
+def test_bad_gateway_restore_keeps_local_selection(isolated, url):
+    from app.services import config_backup
+
+    secrets_store.save({"gxquotes_gateway_url": "https://old.invalid"})
+    config_backup.apply_archive(_secrets_archive(url))
+    assert secrets_store.load()["gxquotes_gateway_url"] == "https://old.invalid"
 
 
 @pytest.mark.parametrize(

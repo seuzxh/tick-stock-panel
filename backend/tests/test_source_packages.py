@@ -283,6 +283,20 @@ def test_confirmed_uninstall_resets_only_its_routes_and_preserves_keys(isolated)
     assert secrets_store.load()["demo_source_api_key"] == "keep-me"
 
 
+def test_uninstall_cannot_switch_factor_history_by_resetting_routes(isolated):
+    install(bundle())
+    preferences.save({"provider_routes_version": 3, "adj_factor_provider": "demo_source"})
+    history = isolated / "adj_factor/all.parquet"
+    history.parent.mkdir()
+    history.write_bytes(b"history")
+    before = packages.read_state("demo_source")
+    with pytest.raises(ValueError, match="数据源设置"):
+        packages.manage("demo_source", "remove", reset_routes=True)
+    assert packages.read_state("demo_source") == before
+    assert preferences.get_adj_factor_provider() == "demo_source"
+    assert history.read_bytes() == b"history"
+
+
 def test_uninstall_restores_installation_when_routing_write_fails(isolated, monkeypatch):
     install(bundle())
     preferences.save({"realtime_data_provider": "demo_source"})

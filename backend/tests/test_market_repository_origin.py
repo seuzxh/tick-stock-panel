@@ -77,7 +77,8 @@ def test_first_sourced_row_after_legacy_view_created(tmp_path, monkeypatch):
 
         monkeypatch.setattr(preferences, "get_daily_data_provider", lambda: "desk")
         monkeypatch.setattr(custom, "provider_has_dataset", lambda *_: True)
-        monkeypatch.setattr(custom, "get_provider", lambda *_: Source())
+        provider = Source()
+        monkeypatch.setattr(custom, "get_provider", lambda *_: provider)
         assert kline_sync.sync_and_persist_daily_batch(["000001.SZ"], repo, None) == 1
         assert repo.execute_one("SELECT source FROM kline_daily_all ORDER BY date DESC LIMIT 1") == ("desk",)
     finally:

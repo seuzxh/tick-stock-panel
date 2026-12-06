@@ -53,8 +53,11 @@ def test_gateway(body: object = Body(default_factory=dict)):
 
 
 def _update(request, url):
-    from app.services import preferences
-    from app.services.provider_routing import invalidate_market_caches, routing_lock
+    from app.services.provider_routing import (
+        invalidate_market_caches,
+        refresh_gxquotes_gateway,
+        routing_lock,
+    )
 
     with routing_lock:
         try:
@@ -64,11 +67,9 @@ def _update(request, url):
                 secrets_store.clear(gateway.SECRET)
         except OSError:
             raise HTTPException(500, "无法写入网关配置，请检查目录权限") from None
-        custom.refresh_plugin("gxquotes")
+        refresh_gxquotes_gateway()
         state = request.app.state
         invalidate_market_caches(state)
-        if preferences.load().get("last_fetch_ms") and preferences.get_realtime_data_provider() == "gxquotes":
-            preferences.save({"last_fetch_ms": 0})
         state.capabilities = detect_capabilities()
         _sync_financial_scheduler_caps(state, state.capabilities)
         return gateway_status()

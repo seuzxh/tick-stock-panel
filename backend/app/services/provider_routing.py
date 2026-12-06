@@ -43,6 +43,15 @@ def needs_minute_migration(root: Path) -> bool:
     )
 
 
+def refresh_gxquotes_gateway() -> None:
+    """Reload the saved gateway under routing_lock before publishing runtime capabilities."""
+    from app.data_providers import custom
+
+    custom.refresh_plugin("gxquotes")
+    if preferences.load().get("last_fetch_ms") and preferences.get_realtime_data_provider() == "gxquotes":
+        preferences.save({"last_fetch_ms": 0})
+
+
 def invalidate_market_caches(state) -> None:
     """Drop live frames and status, retaining historical data and the user's polling switches."""
     from app.api import indices
@@ -312,6 +321,12 @@ def _stage_raw_history(root: Path, job: Path) -> list[str]:
 
 def factor_history_present(root: Path) -> bool:
     return any(next((root / name).rglob("*.parquet"), None) for name in (*_FACTORS, *_HISTORY))
+
+
+def factor_switch_requires_migration(root: Path, updates: dict) -> bool:
+    return ("adj_factor_provider" in updates
+            and updates["adj_factor_provider"].lower() != preferences.get_adj_factor_provider()
+            and factor_history_present(root))
 
 
 def migrate_routes(state, expected_revision: str, *, route_updates: dict | None = None) -> dict[str, str]:

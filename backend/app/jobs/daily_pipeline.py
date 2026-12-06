@@ -396,12 +396,16 @@ def run_now(
     #     首次会覆盖整个日K区间内的历史除权事件; 补缺口天然只增量(起点=latest_daily≈昨天)
     #   日K实时增量/跳过(分支2/分支1) → 除权兜底拉最近 30 天, 补可能遗漏的新除权
     #     (这两类分支不拉历史日K, 除权不能用日K范围, 只能兜底最近几日)
-    written_adj = 0
     affected_symbols: list[str] = []
     can_sync_adj = kline_sync.adj_factor_available(capset)
+    adj_factor_gaps: dict[str, list[str]] = {}
     if can_sync_adj:
+        factor_symbols, gaps = kline_sync.adj_factor_symbols(universe, "stock")
+        if gaps:
+            adj_factor_gaps["stock"] = gaps
+            emit("sync_adj", 50, f"除权因子未覆盖 {len(gaps)} 只股票，保留原价")
         from datetime import datetime, timedelta
-        adj_end = datetime.now()
+        adj_end = datetime.combine(today, datetime.max.time())
         if daily_range_start is not None:
             adj_start = datetime.combine(daily_range_start, datetime.min.time())
         else:
@@ -416,8 +420,8 @@ def run_now(
         def _adj_chunk_progress(cur: int, tot: int) -> None:
             emit("sync_adj", 50 + int(10 * cur / tot),
                  f"除权因子批次 {cur}/{tot}", stage_pct=int(100 * cur / tot), skip_log=True)
-        written_adj, affected_symbols = kline_sync.sync_adj_factor(
-            universe, repo, capset,
+        _, affected_symbols = kline_sync.sync_adj_factor(
+            factor_symbols, repo, capset,
             start_time=adj_start, end_time=adj_end,
             on_chunk_done=_adj_chunk_progress,
         )
@@ -590,10 +594,15 @@ def run_now(
                 if not etf_inst.is_empty() and "symbol" in etf_inst.columns:
                     etf_symbols = sorted(set(etf_inst["symbol"].to_list()))
                 if etf_symbols and can_sync_adj:
+                    etf_symbols, gaps = kline_sync.adj_factor_symbols(etf_symbols, "etf")
+                    if gaps:
+                        adj_factor_gaps["etf"] = gaps
+                        emit("sync_index", 88, f"除权因子未覆盖 {len(gaps)} 只 ETF，保留原价")
+                if etf_symbols and can_sync_adj:
                     try:
                         emit("sync_index", 88, "同步 ETF 除权因子…")
                         from datetime import datetime, timedelta
-                        adj_end = datetime.now()
+                        adj_end = datetime.combine(today, datetime.max.time())
                         adj_path = repo.store.data_dir / "adj_factor_etf" / "all.parquet"
                         # 首次无文件时与 ETF 日K 默认一年窗口对齐, 不要只拉 30 天。
                         history_start = adj_end - timedelta(days=365)
@@ -791,6 +800,7 @@ def run_now(
         "universe_size": len(universe),
         "daily_days": new_daily_days,
         "adj_factor_symbols": len(affected_symbols),
+        "adj_factor_gaps": adj_factor_gaps,
         "enriched_days": written_enriched,
         "index_count": index_count,
         "index_daily_rows": written_index_daily,
@@ -890,9 +900,12 @@ def run_adj_factor_sync(
         len(universe), window_label,
     )
     emit("sync_adj", 10, f"获取除权因子 [{window_label}, {len(universe)} 只]…")
+    factor_symbols, gaps = kline_sync.adj_factor_symbols(universe, "stock")
+    if gaps:
+        emit("sync_adj", 10, f"除权因子未覆盖 {len(gaps)} 只股票，保留原价")
     written_adj, affected = kline_sync.sync_adj_factor(
-        universe, repo, capset,
-        start_time=start, end_time=datetime.now(),
+        factor_symbols, repo, capset,
+        start_time=start, end_time=datetime.combine(cn_today(), datetime.max.time()),
         on_chunk_done=_adj_chunk_progress,
     )
     affected = sorted(set(affected))
@@ -924,6 +937,7 @@ def run_adj_factor_sync(
         "universe_size": len(universe),
         "adj_written": written_adj,
         "adj_factor_symbols": len(affected),
+        "adj_factor_gaps": {"stock": gaps} if gaps else {},
         "enriched_days": written_enriched,
         "skipped_stages": [],
     }

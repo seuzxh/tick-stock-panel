@@ -2001,9 +2001,12 @@ class QuoteService:
             today = cn_today()
             t0 = time.perf_counter()
 
-            from app.services import preferences
+            from app.services import adj_factor_store, preferences
 
-            use_factors = bool(preferences.get_adj_factor_provider())
+            provider = preferences.get_adj_factor_provider()
+            factor_dir = {"stock": "adj_factor", "etf": "adj_factor_etf"}.get(asset_type)
+            factor_path = self._repo.store.data_dir / factor_dir / "all.parquet" if factor_dir and provider else None
+            use_factors = factor_path is not None and adj_factor_store.matches_provider(factor_path, provider)
             # ---- 尝试增量路径 ----
             live_agg = self._repo.get_live_agg() if asset_type == "stock" else pl.DataFrame()
             prev_enriched, prev_date = (
@@ -2085,19 +2088,9 @@ class QuoteService:
                 full_df = pl.concat([hist_df, daily_ohlcv], how="diagonal_relaxed")
                 full_df = full_df.sort(["symbol", "date"])
 
-                factor_dir = {"stock": "adj_factor", "etf": "adj_factor_etf"}.get(asset_type)
-                factor_path = self._repo.store.data_dir / factor_dir / "all.parquet" if factor_dir else None
-                factors = pl.DataFrame()
-                if use_factors and factor_path and factor_path.exists():
-                    try:
-                        factors = pl.read_parquet(factor_path, glob=False)
-                    except Exception as e:  # noqa: BLE001
-                        # fail-visible: 复权因子读失败继续算会让本轮 enriched 以
-                        # 不复权口径落盘并进缓存, 后续增量轮以此为基准 — 必须留痕
-                        logger.warning(
-                            "%s 复权因子读取失败, 本轮 enriched 退化为不复权口径: %s",
-                            asset_type, e,
-                        )
+                factors = (
+                    adj_factor_store.load_selected_factors(factor_path, provider) if use_factors else pl.DataFrame()
+                )
                 instruments = self._repo.get_instruments() if asset_type == "stock" else None
 
                 enriched_full = compute_enriched(

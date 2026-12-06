@@ -5,6 +5,8 @@ from importlib.util import find_spec
 from threading import Event
 from types import SimpleNamespace
 
+import polars as pl
+
 
 def availability() -> tuple[bool, str]:
     try:
@@ -20,7 +22,7 @@ class Provider:
     name = "baostock"
 
     def __init__(self):
-        self.config = SimpleNamespace(datasets={})
+        self.config = SimpleNamespace(datasets={"adj_factor": None})
         self._closed = Event()
 
     def close(self) -> None:
@@ -40,3 +42,13 @@ class Provider:
         from .reference import quarter_shares
 
         return quarter_shares(symbol, year, quarter, cancel=self._closed)
+
+    def supports_adj_factor(self, symbol: str, asset_type: str) -> bool:
+        from .factors import supports_adj_factor
+
+        return supports_adj_factor(symbol, asset_type)
+
+    def get_adj_factors(self, symbols, start_time, end_time, asset_type="stock", on_chunk_done=None) -> pl.DataFrame:
+        from .factors import get_adj_factors
+
+        return get_adj_factors(symbols, start_time, end_time, asset_type, on_chunk_done, cancel=self._closed)

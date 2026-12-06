@@ -1989,15 +1989,9 @@ def _run_pipeline_impl(data_dir: Path | None = None,
 
 def _load_factors(factor_path: Path) -> pl.DataFrame:
     """未配置复权源时保留旧文件，重算只使用原价。"""
-    from app.services import preferences
+    from app.services.adj_factor_store import load_selected_factors
 
-    if not preferences.get_adj_factor_provider() or not factor_path.exists():
-        return pl.DataFrame()
-    try:
-        return pl.read_parquet(factor_path, glob=False)
-    except Exception as e:  # noqa: BLE001
-        logger.warning("复权因子读取失败: %s", e)
-        return pl.DataFrame()
+    return load_selected_factors(factor_path)
 
 
 def _load_recent_history(enriched_base: Path, symbols: list[str], days: int) -> pl.DataFrame:
@@ -2024,9 +2018,11 @@ def _load_recent_history(enriched_base: Path, symbols: list[str], days: int) -> 
         hist_cols = [c for c in ["symbol", "date", "open", "high", "low", "close",
                                  "volume", "amount", "raw_close", "raw_high", "raw_low"]
                     if c in lf.schema]
-        from app.services import preferences
+        from app.services import adj_factor_store, preferences
 
-        if not preferences.get_adj_factor_provider() and {"raw_close", "raw_high", "raw_low"} <= set(hist_cols):
+        factor_path = enriched_base.parent / "adj_factor" / "all.parquet"
+        if (not adj_factor_store.matches_provider(factor_path, preferences.get_adj_factor_provider())
+                and {"raw_close", "raw_high", "raw_low"} <= set(hist_cols)):
             # 切换到原价后，旧 enriched 前缀仍可能有复权价。开盘价与收盘价用同一日系数。
             lf = lf.with_columns(
                 pl.when((pl.col("close") > 0) & (pl.col("raw_close") > 0))

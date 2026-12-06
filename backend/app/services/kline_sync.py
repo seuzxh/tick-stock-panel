@@ -30,14 +30,14 @@ from app.data_providers.minute_normalizer import (
     _timestamp_to_beijing_datetime,
 )
 from app.data_providers.minute_stream import iter_minute_frames
+from app.data_providers.rate_limits import resolve_limit
+from app.data_providers.runtime import Cap, CapabilitySet
 from app.indicators.pipeline import filter_halt_days
+from app.market_repository import KlineRepository, replace_with_retry
 from app.market_time import CN_TZ, cn_now
 from app.parquet import parquet_glob, scan_daily_parquet
-from app.services import minute_adjust, preferences
+from app.services import adj_factor_store, minute_adjust, preferences
 from app.services.shared_work import SharedWork, WorkBusyError
-from app.data_providers.runtime import Cap, CapabilitySet
-from app.data_providers.rate_limits import resolve_limit
-from app.market_repository import KlineRepository, replace_with_retry
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +58,7 @@ def _log_cap_unavailable(cap_id: str, action: str) -> None:
         label = cap_id
     logger.info("%s 跳过: %s 不可用", action, label)
 
-def _atomic_write_parquet(df: pl.DataFrame, out) -> None:
+def _atomic_write_parquet(df: pl.DataFrame, out, *, metadata: dict | None = None) -> None:
     """先写临时文件再原子替换, 避免进程中断留下损坏的 parquet。
 
     与 repository._atomic_write_parquet 同语义。adj_factor 的 all.parquet 是全市场
@@ -71,8 +71,11 @@ def _atomic_write_parquet(df: pl.DataFrame, out) -> None:
     # 唯一后缀: 两个写入者共用固定名 tmp 并发写同一文件会交错损坏 (被 rename
     # 定版后分区报废)。崩溃残留的孤儿 tmp 不匹配 *.parquet glob, 读侧无影响。
     tmp = out.with_name(f"{out.name}.{uuid.uuid4().hex[:8]}.tmp")
-    df.write_parquet(tmp)
-    replace_with_retry(tmp, out)
+    try:
+        df.write_parquet(tmp, metadata=metadata)
+        replace_with_retry(tmp, out)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 # 标准列(无论 SDK 返回什么形状,我们把它规范成这套)
@@ -219,6 +222,22 @@ def adj_factor_available(capset: CapabilitySet) -> bool:
 
     name = preferences.get_adj_factor_provider()
     return bool(name) and custom.provider_has_dataset(name, "adj_factor")
+
+
+def adj_factor_symbols(symbols: list[str], asset_type: str) -> tuple[list[str], list[str]]:
+    """Split a scheduled universe only when a provider declares its coverage."""
+    from app.data_providers import custom
+
+    name = preferences.get_adj_factor_provider()
+    supports = getattr(custom.get_provider(name), "supports_adj_factor", None)
+    if not callable(supports):
+        return symbols, []
+    covered, gaps = [], []
+    for symbol in symbols:
+        (covered if supports(symbol, asset_type) else gaps).append(symbol)
+    if gaps:
+        logger.warning("除权因子 %s 未覆盖 %d 只 %s，保留原价，示例 %s", name, len(gaps), asset_type, gaps[:5])
+    return covered, gaps
 
 
 def iter_daily_frames(
@@ -478,7 +497,9 @@ def _align_adj_factor_frame(df: pl.DataFrame) -> pl.DataFrame:
     return df.select(["symbol", "trade_date", "ex_factor", *ADJ_DETAIL_COLS])
 
 
-def _merge_adj_factor_store(out: Path, new_data: pl.DataFrame) -> tuple[int, list[str]]:
+def _merge_adj_factor_store(
+    out: Path, new_data: pl.DataFrame, *, provider: str | None = None,
+) -> tuple[int, list[str]]:
     """合并写入 adj_factor 的 all.parquet, 返回 (新增行数, 因子发生变化的 symbol 列表)。
 
     how="diagonal" 兼容存量三列 schema (旧行明细自动为 null);
@@ -491,9 +512,18 @@ def _merge_adj_factor_store(out: Path, new_data: pl.DataFrame) -> tuple[int, lis
     """
     out.parent.mkdir(parents=True, exist_ok=True)
     new_data = _align_adj_factor_frame(new_data)
-    if not out.exists():
-        _atomic_write_parquet(new_data.sort(["symbol", "trade_date"]), out)
-        return new_data.height, sorted(new_data["symbol"].unique().to_list())
+    metadata = {adj_factor_store.PROVIDER_KEY: provider} if provider else None
+    if not out.exists() or (provider and not adj_factor_store.matches_provider(out, provider)):
+        affected = set(new_data["symbol"].to_list())
+        if out.exists():
+            # Keep the old store outside all workbench Parquet globs. Until the
+            # replacement succeeds the original remains the active file.
+            affected.update(pl.read_parquet(out, columns=["symbol"], glob=False)["symbol"].to_list())
+            backup = out.parents[1] / ".factor-history" / out.parent.name / uuid.uuid4().hex
+            backup.mkdir(parents=True)
+            shutil.copy2(out, backup / out.name)
+        _atomic_write_parquet(new_data.sort(["symbol", "trade_date"]), out, metadata=metadata)
+        return new_data.height, sorted(affected)
     existing = pl.read_parquet(out, glob=False)
     before = existing.height
     # ex_factor 变化判定 (明细回填不算): 与存量按 (symbol, trade_date) 对齐,
@@ -509,7 +539,7 @@ def _merge_adj_factor_store(out: Path, new_data: pl.DataFrame) -> tuple[int, lis
     merged = pl.concat([existing, new_data], how="diagonal").unique(
         subset=["symbol", "trade_date"], keep="last",
     ).sort(["symbol", "trade_date"])
-    _atomic_write_parquet(merged, out)
+    _atomic_write_parquet(merged, out, metadata=metadata)
     return merged.height - before, changed_symbols
 
 
@@ -534,15 +564,29 @@ def sync_adj_factor(symbols: list[str], repo: KlineRepository,
     if not provider_name or not custom_sources.provider_has_dataset(provider_name, "adj_factor"):
         _log_cap_unavailable("adj_factor", "除权因子同步")
         return 0, []
+    if asset_type not in {"stock", "etf"}:
+        raise ProviderRequestError("不支持该资产类型的复权因子")
     provider = custom_sources.get_provider(provider_name)
+    stamp = preferences.data_source_stamp()
     new_data = provider.get_adj_factors(
         symbols, start_time=start_time, end_time=end_time,
         asset_type=asset_type, on_chunk_done=on_chunk_done,
     )
-    if new_data.is_empty():
-        return 0, []
+    from app.services.provider_routing import routing_lock
+
     factor_dir = "adj_factor_etf" if asset_type == "etf" else "adj_factor"
-    return _merge_adj_factor_store(repo.store.data_dir / factor_dir / "all.parquet", new_data)
+    out = repo.store.data_dir / factor_dir / "all.parquet"
+    with routing_lock, preferences.mutation():
+        if (provider_name != preferences.get_adj_factor_provider()
+                or stamp != preferences.data_source_stamp()
+                or not custom_sources.provider_has_dataset(provider_name, "adj_factor")
+                or provider is not custom_sources.get_provider(provider_name)):
+            raise ProviderRequestError("复权因子数据源已变化，请重新同步")
+        if new_data.is_empty():
+            if not out.exists() or adj_factor_store.matches_provider(out, provider_name):
+                return 0, []
+            new_data = pl.DataFrame(schema={"symbol": pl.String, "trade_date": pl.Date, "ex_factor": pl.Float64})
+        return _merge_adj_factor_store(out, new_data, provider=provider_name)
 
 
 # ===== 分钟 K 同步 =====
@@ -607,8 +651,8 @@ class MinuteSourceStamp(NamedTuple):
 
 def minute_source_stamp() -> MinuteSourceStamp:
     """分钟请求只随当前分钟源、该源的配置和凭据失效。"""
-    from app.data_providers import custom
     from app.config import settings
+    from app.data_providers import custom
 
     name = _selected_minute_provider_name()
     fingerprint = custom.minute_config_fingerprint(name)
@@ -922,16 +966,19 @@ def fetch_adj_factor_single(
 ) -> pl.DataFrame:
     """按已配置的数据源获取单标的除权因子，不写入本地。
 
-    返回结构: symbol, trade_date, ex_factor (空 DataFrame 表示无除权事件或拉取失败)。
+    返回结构: symbol, trade_date, ex_factor。未覆盖或无事件时使用原价，查询失败向上抛出。
     与 _apply_adj_factor / compute_enriched 的 factors 参数格式一致。
     """
     provider_name = preferences.get_adj_factor_provider()
     from app.data_providers import custom
 
     if provider_name and custom.provider_has_dataset(provider_name, "adj_factor"):
-        return custom.get_provider(provider_name).get_adj_factors(
-            [symbol], start_time=None, end_time=None, asset_type=asset_type,
-        )
+        provider = custom.get_provider(provider_name)
+        supports = getattr(provider, "supports_adj_factor", None)
+        if callable(supports) and not supports(symbol, asset_type):
+            logger.warning("除权因子 %s 未覆盖 %s %s，保留原价", provider_name, asset_type, symbol)
+            return pl.DataFrame()
+        return provider.get_adj_factors([symbol], start_time=None, end_time=None, asset_type=asset_type)
     return pl.DataFrame()
 
 

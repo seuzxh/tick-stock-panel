@@ -905,9 +905,11 @@ def _index_close(data_dir: Path, day: str) -> float | None:
 
 def _factor_on(data_dir: Path, symbol: str, asset_type: str, day: str) -> float | None:
     """symbol 在 day 的除权因子 (无因子文件/无当日事件返回 None)。"""
+    from app.services import adj_factor_store, preferences
+
     sub = "adj_factor_etf" if asset_type == "etf" else "adj_factor"
     p = data_dir / sub / "all.parquet"
-    if not p.exists():
+    if not adj_factor_store.matches_provider(p, preferences.get_adj_factor_provider()):
         return None
     try:
         df = (

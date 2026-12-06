@@ -154,6 +154,7 @@ def run_extend_history(
 
     # 4. 拉除权因子 (新范围)
     written_adj = 0
+    gaps = []
     adj_start = datetime.combine(new_start, datetime.min.time())
     adj_end = datetime.combine(today, datetime.min.time())
     adj_start_str = new_start.strftime("%Y-%m-%d")
@@ -168,8 +169,11 @@ def run_extend_history(
             emit("extend_history", 48 + int(10 * cur / tot),
                  f"除权因子批次 {cur}/{tot}", stage_pct=int(100 * cur / tot), skip_log=True)
 
+        factor_symbols, gaps = kline_sync.adj_factor_symbols(universe, "stock")
+        if gaps:
+            emit("extend_history", 48, f"除权因子未覆盖 {len(gaps)} 只股票，保留原价")
         written_adj, _affected = kline_sync.sync_adj_factor(
-            universe, repo, capset,
+            factor_symbols, repo, capset,
             start_time=adj_start, end_time=adj_end,
             on_chunk_done=_adj_chunk,
         )
@@ -214,6 +218,7 @@ def run_extend_history(
         "daily_rows": written_daily,
         "daily_days": daily_days,
         "adj_factor_rows": written_adj,
+        "adj_factor_gaps": {"stock": gaps} if gaps else {},
         "enriched_days": enriched_days,
         "universe_size": len(universe),
     }

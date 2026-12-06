@@ -13,11 +13,11 @@ from datetime import datetime, timedelta
 
 import polars as pl
 
-from app.indicators.pipeline import compute_enriched
-from app.parquet import parquet_glob, scan_daily_parquet
-from app.services import kline_sync, preferences
 from app.data_providers.runtime import CapabilitySet
+from app.indicators.pipeline import compute_enriched
 from app.market_repository import KlineRepository
+from app.parquet import parquet_glob, scan_daily_parquet
+from app.services import adj_factor_store, kline_sync, preferences
 
 logger = logging.getLogger(__name__)
 
@@ -241,13 +241,7 @@ def sync_and_persist_index_daily(
 
 def _load_etf_factors(repo: KlineRepository) -> pl.DataFrame:
     factor_path = repo.store.data_dir / "adj_factor_etf" / "all.parquet"
-    if not preferences.get_adj_factor_provider() or not factor_path.exists():
-        return pl.DataFrame()
-    try:
-        return pl.read_parquet(factor_path, glob=False)
-    except Exception as e:  # noqa: BLE001
-        logger.warning("ETF 复权因子读取失败: %s", e)
-        return pl.DataFrame()
+    return adj_factor_store.load_selected_factors(factor_path)
 
 
 def etf_adj_factor_window_start(adj_path, history_start: datetime) -> datetime:
@@ -257,7 +251,7 @@ def etf_adj_factor_window_start(adj_path, history_start: datetime) -> datetime:
     不要只拉最近 30 天: 拆分落在窗口外则全年日K都不复权。已有文件则从最新
     事件日续拉。
     """
-    if not adj_path.exists():
+    if not adj_factor_store.matches_provider(adj_path, preferences.get_adj_factor_provider()):
         return history_start
     try:
         max_date = pl.scan_parquet(adj_path, glob=False).select(pl.col("trade_date").max()).collect().item()

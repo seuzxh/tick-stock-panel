@@ -37,14 +37,16 @@ from tivelo_data.legacy.minute_prices import (
     minute_dir as minute_dir,
 )
 
+from app.services.adj_factor_store import load_selected_factors
+
 logger = logging.getLogger(__name__)
 
 PRICE_COLS = ("open", "high", "low", "close")
 ADJUSTED_COLS = ("open", "high", "low", "close", "amount")
 
-# 因子表内存缓存: (data_dir, 表名, 是否忽略无效因子) -> (mtime, fs帧, total帧)。
+# 因子表内存缓存: (data_dir, 表名, 是否忽略无效因子, 工作台来源) -> (mtime, fs帧, total帧)。
 # 因子表仅数千行 (全市场一年 ~5000 事件), 读盘 ~10ms, 按 mtime 失效。
-_factor_cache: dict[tuple[str, str, bool], tuple[float, pl.DataFrame, pl.DataFrame]] = {}
+_factor_cache: dict[tuple[str, str, bool, str | None], tuple[tuple, pl.DataFrame, pl.DataFrame]] = {}
 _factor_cache_lock = threading.Lock()
 
 
@@ -65,24 +67,32 @@ def _factor_table_dir(data_dir: Path, asset_type: str) -> Path:
 
 
 def _load_factor_frames(
-    data_dir: Path, asset_type: str, *, positive_only: bool = False,
+    data_dir: Path, asset_type: str, *, positive_only: bool = False, provider: str | None = None,
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
     """读因子表并构建 (symbol, trade_date, cum) 与 (symbol, total) 两帧, 按 mtime 缓存。
 
     返回空帧表示该资产类型无因子数据 (调用方按恒等处理)。
     """
     table_dir = _factor_table_dir(data_dir, asset_type)
-    files = sorted(table_dir.glob("*.parquet")) if table_dir.exists() else []
+    # Offline replay uses its own archived files, independent of live routing.
+    if provider is None:
+        files = sorted(table_dir.glob("*.parquet"))
+    else:
+        path = table_dir / "all.parquet"
+        files = [path] if path.is_file() else []
     if not files:
         return (pl.DataFrame(), pl.DataFrame())
-    newest = max(f.stat().st_mtime for f in files)
-    key = (str(data_dir), table_dir.name, positive_only)
+    newest = tuple((st.st_ino, st.st_mtime_ns, st.st_size) for st in (f.stat() for f in files))
+    key = (str(data_dir), table_dir.name, positive_only, provider)
     with _factor_cache_lock:
         cached = _factor_cache.get(key)
         if cached is not None and cached[0] == newest:
             return cached[1], cached[2]
 
-    factors = pl.read_parquet([str(f) for f in files], glob=False)
+    factors = (
+        load_selected_factors(files[0], provider) if provider is not None
+        else pl.read_parquet([str(f) for f in files], glob=False)
+    )
     if factors.is_empty() or not {"symbol", "trade_date", "ex_factor"}.issubset(factors.columns):
         frames = (pl.DataFrame(), pl.DataFrame())
     else:
@@ -127,9 +137,10 @@ def compute_ratio_pairs(
     pairs = df.select(pl.col("symbol"), pl.col("datetime").dt.date().alias("_d")).unique()
     # Provider selection controls the workbench projection. Offline replay of a
     # verified archive must still read the archive's own corporate actions.
-    if not preferences.get_adj_factor_provider():
+    provider = preferences.get_adj_factor_provider()
+    if not provider:
         return pairs.with_columns(pl.lit(1.0).alias("_ratio"))
-    fs, total = _load_factor_frames(Path(data_dir), asset_type)
+    fs, total = _load_factor_frames(Path(data_dir), asset_type, provider=provider)
     if fs.is_empty():
         return pairs.with_columns(pl.lit(1.0).alias("_ratio"))
     pairs = (

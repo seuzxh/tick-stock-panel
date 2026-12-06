@@ -40,6 +40,7 @@ class CapabilitySet:
 
     def __init__(self, caps: dict[Cap, CapabilityLimits] | None = None) -> None:
         self._caps: dict[Cap, CapabilityLimits] = dict(caps or {})
+        self.label = ""
 
     def has(self, cap: Cap) -> bool:
         return cap in self._caps
@@ -93,13 +94,21 @@ _DATASET_CAPS = {
 }
 
 
-def detect_capabilities() -> CapabilitySet:
+def detect_capabilities(force: bool = False) -> CapabilitySet:
     from app.data_providers.capabilities import resolve_capability_sources
     from app.services.provider_routing import migration_pending
 
+    if force:
+        from app.data_providers import custom
+        from app.services.provider_routing import routing_lock
+
+        with routing_lock:
+            custom.load_all()
     result = CapabilitySet()
+    rows = resolve_capability_sources()
+    result.label = _readiness_label(rows)
     if not migration_pending():
-        for row in resolve_capability_sources():
+        for row in rows:
             if row["usable"]:
                 for cap in _DATASET_CAPS[row["id"]]:
                     result.grant(cap)
@@ -109,5 +118,8 @@ def detect_capabilities() -> CapabilitySet:
 def readiness_label() -> str:
     from app.data_providers.capabilities import resolve_capability_sources
 
-    rows = resolve_capability_sources()
+    return _readiness_label(resolve_capability_sources())
+
+
+def _readiness_label(rows: list[dict]) -> str:
     return f"已就绪 {sum(bool(row['usable']) for row in rows)}/{len(rows)}"

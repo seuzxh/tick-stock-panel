@@ -590,7 +590,12 @@ def get_capability_matrix() -> dict:
     from app.data_providers.capabilities import build_capability_matrix, current_routing
     from app.services.provider_routing import migration_preview
 
-    return {**build_capability_matrix(current_routing()), "migration": migration_preview(settings.data_dir)}
+    matrix = build_capability_matrix(current_routing())
+    migration = migration_preview(settings.data_dir)
+    if migration["pending"]:
+        for row in matrix["capabilities"]:
+            row["usable"] = False
+    return {**matrix, "migration": migration}
 
 
 @router.post("/plugin-key")

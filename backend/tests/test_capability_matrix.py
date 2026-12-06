@@ -59,3 +59,32 @@ def test_matrix_and_runtime_grant_only_selected_declared_source(monkeypatch, spe
     assert bool(detect_capabilities().all()) == usable
     assert sum(c["usable"] for c in resolve_capability_sources()) == int(usable)
     assert all(not v["candidates"] for k, v in rows.items() if k != capability)
+
+
+def test_no_legacy_settings_routes():
+    removed = {"tickflow-key", "switch_endpoint", "endpoints", "test_endpoint"}
+    assert not {route.path.split("/")[-1] for route in api.router.routes} & removed
+
+
+def test_redetection_reloads_only_local_readiness(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api import routes
+
+    plugins = []
+    monkeypatch.setattr(custom, "list_plugins", lambda: plugins)
+    monkeypatch.setattr(custom, "load_all", lambda: plugins.append({
+        "name": "gxquotes", "datasets": ["daily"], "available": True,
+    }))
+    assert routes.capabilities() == {"label": "已就绪 0/9", "capabilities": {}}
+    state = SimpleNamespace()
+    result = routes.redetect(SimpleNamespace(app=SimpleNamespace(state=state)))
+    assert result["label"] == "已就绪 1/9"
+    assert set(result) == {"label", "capabilities"}
+    assert result["capabilities"] == state.capabilities.to_dict()
+    assert "kline.daily.batch" in result["capabilities"]
+    preferences.save({"provider_routes_version": 2})
+    matrix = api.get_capability_matrix()
+    assert matrix["migration"]["pending"]
+    assert not any(row["usable"] for row in matrix["capabilities"])
+    assert routes.capabilities()["capabilities"] == {}

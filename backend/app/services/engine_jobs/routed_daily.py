@@ -10,6 +10,7 @@ from app.data_providers.capabilities import resolve_capability_sources
 from app.data_providers.custom import provider as custom_http
 from app.data_providers.custom.config import CustomSourceConfig
 from app.services import preferences
+from app.services.legacy_market import is_retired
 
 
 class DailySourceError(TiveloError):
@@ -75,6 +76,8 @@ def check_workspace(store):
 
 
 def open_minute_source(store, source):
+    if is_retired(source.expected_provider):
+        raise TiveloError(ErrorCode.SOURCE_UNAVAILABLE, "研究任务的原行情来源已停用，请重新选择来源")
     check_workspace(store)
     if preferences.configured_minute_data_provider() != source.expected_provider:
         raise TiveloError(ErrorCode.DATA_CONFLICT, "The selected minute source changed")
@@ -98,6 +101,8 @@ def open_minute_source(store, source):
 def open_factor_source(store, source):
     from tivelo_data.adapters import cn_daily
 
+    if is_retired(source.expected_provider):
+        raise TiveloError(ErrorCode.SOURCE_UNAVAILABLE, "研究任务的原行情来源已停用，请重新选择来源")
     check_workspace(store)
     if preferences.configured_adj_factor_provider() != source.expected_provider:
         raise TiveloError(ErrorCode.DATA_CONFLICT, "The selected factor source changed")
@@ -117,6 +122,8 @@ def open_factor_source(store, source):
 
 
 def open_daily_source(store, source):
+    if is_retired(source.expected_provider):
+        raise TiveloError(ErrorCode.SOURCE_UNAVAILABLE, "研究任务的原行情来源已停用，请重新选择来源")
     check_workspace(store)
     # Research requires an explicit source even when the workbench has a default.
     selected = preferences.load().get("daily_data_provider")

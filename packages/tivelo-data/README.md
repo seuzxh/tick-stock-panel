@@ -229,20 +229,6 @@ CLI 在请求时读取 `auth.token_env` 指定的环境变量。库调用可构�
 
 `plan`、`sync`、`import-jsonl` 支持可选 `--coverage coverage.json`，内容为公共 `Coverage` 模型；库入口为 `JSONLinesProvider(..., coverage=coverage)`。声明进入来源配置摘要，并核对查询标的、行数及完整状态，改变声明会改变计划。明确的空公司行为报告必须记录对应标的和 `no_events`；不提供报告时，空文件保持未证明覆盖的状态。导入声明不构成平台对供应商历史真实性的认证，`source_response` 也不等于交易日历完整性验证。
 
-### 通过 TickFlow SDK 采集原始日线
-
-安装 `tivelo-data[cn-tickflow]` 和相容版本的 Contracts、Market CN。沿用上一节的 `capture.json`，把 `expected_provider` 设为 `tickflow`。按北京时间午夜设置请求范围。下面三条命令使用供应商免费历史日线端点。
-
-```sh
-echo '{"mode":"free"}' > tickflow-source.json
-tivelo-data --root ./research-data plan-tickflow --capture capture.json --source tickflow-source.json > plan.json
-tivelo-data --root ./research-data import-tickflow --capture capture.json --source tickflow-source.json --locked-plan plan.json
-```
-
-分步发布时，使用 `sync-tickflow` 保存候选清单，再执行 `validate`、`publish`、`snapshot`。付费接入的配置示例是 `{"mode":"paid","credential_ref":"MY_TICKFLOW_KEY","rpm":24,"batch":100}`。运行进程从指定的环境变量读取 Key。配置可提供 HTTPS 服务地址 `endpoint`，本机联调支持回环 HTTP。配置、映射、日历或 SDK 版本变化时需要重新生成计划。免费通道使用独立的无凭据客户端。
-
-适配器使用官方 Python SDK 0.1.25。每次请求覆盖最多 32 个交易日和 100 个证券，显式请求 `period=1d` 与 `adjust=none`。每页单次请求，超过限制的任务由引擎分页，供应商错误会终止本次同步。成交量沿用 TSP 已核对的沪深股票手数，一手转为 100 股；人民币元成交额原值保留。时间戳仅用于定位北京时间交易日期。快照按完整自然日标记 `cn.equity.tickflow.beijing-date`，可知时间为本次收到响应的时刻。缺日与停牌填值均报告覆盖缺口。供应商返回的当前观察可用于事后研究，严格历史回测需要另有当时可知的版本证据。[官方 SDK](https://github.com/tickflow-org/tickflow) · [上游接口定义](https://docs.tickflow.org/zh-Hans/api-reference/openapi.json) · [TSP 插件计量契约](../../docs/plugin-development.md#单位制)
-
 ### 扶摇和通达信的独立日线接入
 
 沿用上文的 `capture.json`，将 `expected_provider` 设为 `fuyao` 或 `tdxquant`。使用沪深股票代码、对应交易所、明确的日历版本及完整北京时间自然日。以下两种来源可以各自安装。现场凭据由操作者配置在指定环境变量中，计划和样例只使用变量名。
@@ -392,7 +378,7 @@ with PortableSnapshotReader(bundle_dir) as reader:
 
 ### 从数据源直接采集沪深除权因子
 
-独立 Data 支持四种沪深股票因子来源。TickFlow 和声明事件口径的 HTTP 源提供逐次比率。扶摇和通达信提供分红送配明细，引擎用同源的不复权日线推导逐次比率。四种来源都支持 `event_ratio` 和固定基准的 `cumulative_forward`。请求中的 `expected_provider` 和每只股票的代码映射会锁入计划。直接采集省去中间的旧仓库文件。
+独立 Data 支持三类沪深股票因子来源。声明事件口径的 HTTP 源提供逐次比率，扶摇和通达信提供分红送配明细，引擎用同源的不复权日线推导逐次比率。
 
 使用 `tivelo-data[cn-http]` 时，在示例目录启动本地合成行情服务，然后在另一终端的同一目录执行采集。端口可通过 `serve.py --port` 调整，同时修改 YAML 中的地址。[本地服务](examples/cn-stock-factors/serve.py) · [数据源 YAML](examples/cn-stock-factors/source.yaml) · [采集请求](examples/cn-stock-factors/capture.json)
 
@@ -408,8 +394,6 @@ tivelo-data --root ./research-data import-http-factors --source source.yaml --ca
 示例返回三只股票的覆盖情况。A 的累计因子依次为 1、2、2.5。B 明确无事件，期初因子为 1。C 未在响应出现，因此覆盖率为 2/3，C 没有因子记录。将 `representation` 改成 `event_ratio`，删除 `baseline_date` 并重新生成计划，可得到 A 的两个原始除权比率。供免费前后复权投影使用的累计因子基准标识为 `http:sample_dividends:ex-factors:2025-07-01`。
 
 HTTP 口径 `cn.equity.ex-factor.events.v1` 要求每次请求完整返回所给区间内的事件。响应中的每行映射为 `symbol`、北京时间 `trade_date`（`YYYY-MM-DD`）和正数 `ex_factor`（单次除权前价除以除权后价）。源直接给出这些值。供应商能确认某只股票在整个请求区间无事件时，可再映射 `event_status`，返回一行 `no_events` 并留空日期和比率。漏回标的、成功返回空数组都记为缺少来源证据。任何时间段漏回该股票，整只股票的累计基准均视为未知。HTTP 429 通过错误中的 `retry_after` 传递有效的等待时间。
-
-使用 `tivelo-data[cn-tickflow]` 时，将请求中的 `expected_provider` 改为 `tickflow`。将连接声明保存为 `tickflow.json`，例如 `{"mode":"paid","credential_ref":"MY_TICKFLOW_KEY","batch":50,"rpm":24}`。在环境中配置相应凭据，使用 `plan-tickflow-factors` 和 `import-tickflow-factors` 替换上例命令，`--source` 指向该 JSON。单独生成候选版本时，按来源使用 `sync-http-factors` 或 `sync-tickflow-factors`。TickFlow 从 `/v1/klines/ex-factors` 取得逐标的事件，由供应商授予该接口权限。Tivelo 免费价格视图可以使用任一来源的合格累计因子。TickFlow 基准标识为 `tickflow:ex-factors:<固定日期>`。[TickFlow 官方 API](https://docs.tickflow.org/llms.txt) · [官方复权说明](https://docs.tickflow.org/zh-Hans/faq)
 
 快照将这些结果记为 `latest_reconstruction`。因子从完成覆盖该股票的请求时起可见。再次采集供应商修订值会生成新版本，已发布的快照保留原观察。用严格历史策略重现当时决策时，需要提供带历史可知时间与修订记录的来源。[工作台组合快照](../../docs/engine-platform/workbench-research-jobs.md#分别选择日线和除权因子来源)
 

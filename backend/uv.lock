@@ -2408,27 +2408,7 @@ wheels = [
 ]
 
 [[package]]
-name = "tickflow"
-version = "0.1.25"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "httpx" },
-    { name = "typing-extensions" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/d1/c9/facd0cd7568ea3c7dcfb0d52ded7d0b52ad871ca45fa97d7df0925b26091/tickflow-0.1.25.tar.gz", hash = "sha256:a86929bc99167014567c3d8b99af1c2f498922ad476bb4507edb57164c576d04", size = 37357, upload-time = "2026-08-29T04:43:27.255Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/ea/37/f80b8f6e435f1825ea8384b1605a01c323998f00b1c112c59e72a9d7dd9a/tickflow-0.1.25-py3-none-any.whl", hash = "sha256:69687235e85b44eae077262325ddef15e82d5adafda075945612f8cf0815a44c", size = 43510, upload-time = "2026-08-29T04:43:25.785Z" },
-]
-
-[package.optional-dependencies]
-all = [
-    { name = "pandas" },
-    { name = "tqdm" },
-    { name = "websockets" },
-]
-
-[[package]]
-name = "tickflow-stock-panel-backend"
+name = "tick-stock-panel-backend"
 version = "0.4.4"
 source = { editable = "." }
 dependencies = [
@@ -2456,10 +2436,9 @@ dependencies = [
     { name = "pyyaml" },
     { name = "sse-starlette" },
     { name = "tdxaidata" },
-    { name = "tickflow", extra = ["all"] },
     { name = "tivelo-backtest" },
     { name = "tivelo-contracts", extra = ["signatures"] },
-    { name = "tivelo-data", extra = ["cn-fuyao", "cn-tdxquant", "cn-tickflow"] },
+    { name = "tivelo-data", extra = ["cn-fuyao", "cn-http", "cn-tdxquant"] },
     { name = "tivelo-extensions" },
     { name = "tivelo-market-cn" },
     { name = "uvicorn", extra = ["standard"] },
@@ -2519,10 +2498,9 @@ requires-dist = [
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.5" },
     { name = "sse-starlette", specifier = ">=2.0" },
     { name = "tdxaidata", specifier = ">=1.2.2" },
-    { name = "tickflow", extras = ["all"], specifier = ">=0.1.23" },
     { name = "tivelo-backtest", editable = "../packages/tivelo-backtest" },
     { name = "tivelo-contracts", extras = ["signatures"], editable = "../packages/tivelo-contracts" },
-    { name = "tivelo-data", extras = ["cn-fuyao", "cn-tdxquant", "cn-tickflow"], editable = "../packages/tivelo-data" },
+    { name = "tivelo-data", extras = ["cn-http", "cn-fuyao", "cn-tdxquant"], editable = "../packages/tivelo-data" },
     { name = "tivelo-extensions", editable = "../packages/tivelo-extensions" },
     { name = "tivelo-extensions", extras = ["linux-desktop"], marker = "sys_platform == 'linux' and extra == 'desktop'", editable = "../packages/tivelo-extensions" },
     { name = "tivelo-market-cn", editable = "../packages/tivelo-market-cn" },
@@ -2597,13 +2575,13 @@ cn-fuyao = [
     { name = "httpx" },
     { name = "tivelo-market-cn" },
 ]
-cn-tdxquant = [
-    { name = "tdxaidata" },
+cn-http = [
+    { name = "httpx" },
+    { name = "pyyaml" },
     { name = "tivelo-market-cn" },
 ]
-cn-tickflow = [
-    { name = "httpx" },
-    { name = "tickflow" },
+cn-tdxquant = [
+    { name = "tdxaidata" },
     { name = "tivelo-market-cn" },
 ]
 
@@ -2612,22 +2590,19 @@ requires-dist = [
     { name = "duckdb", specifier = ">=1.5,<2" },
     { name = "httpx", marker = "extra == 'cn-fuyao'", specifier = ">=0.27,<1" },
     { name = "httpx", marker = "extra == 'cn-http'", specifier = ">=0.27,<1" },
-    { name = "httpx", marker = "extra == 'cn-tickflow'", specifier = ">=0.27,<1" },
     { name = "polars", specifier = ">=1.44,<1.45" },
     { name = "pyarrow", specifier = ">=24,<25" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8,<10" },
     { name = "pyyaml", marker = "extra == 'cn-http'", specifier = ">=6,<7" },
     { name = "tdxaidata", marker = "extra == 'cn-tdxquant'", specifier = "==1.2.2" },
-    { name = "tickflow", marker = "extra == 'cn-tickflow'", specifier = "==0.1.25" },
     { name = "tivelo-contracts", editable = "../packages/tivelo-contracts" },
     { name = "tivelo-extensions", marker = "extra == 'extensions'", editable = "../packages/tivelo-extensions" },
     { name = "tivelo-market-cn", marker = "extra == 'cn-fuyao'", editable = "../packages/tivelo-market-cn" },
     { name = "tivelo-market-cn", marker = "extra == 'cn-http'", editable = "../packages/tivelo-market-cn" },
     { name = "tivelo-market-cn", marker = "extra == 'cn-repository'", editable = "../packages/tivelo-market-cn" },
     { name = "tivelo-market-cn", marker = "extra == 'cn-tdxquant'", editable = "../packages/tivelo-market-cn" },
-    { name = "tivelo-market-cn", marker = "extra == 'cn-tickflow'", editable = "../packages/tivelo-market-cn" },
 ]
-provides-extras = ["extensions", "cn-repository", "cn-http", "cn-fuyao", "cn-tdxquant", "cn-tickflow", "test"]
+provides-extras = ["extensions", "cn-repository", "cn-http", "cn-fuyao", "cn-tdxquant", "test"]
 
 [[package]]
 name = "tivelo-extensions"

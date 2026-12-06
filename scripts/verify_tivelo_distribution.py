@@ -140,7 +140,7 @@ def main() -> None:
     profiles = parser.add_mutually_exclusive_group()
     profiles.add_argument("--extensions", action="store_const", dest="profile", const="extensions")
     profiles.add_argument("--cn-http", action="store_const", dest="profile", const="cn-http")
-    for vendor in ("tickflow", "fuyao", "tdxquant"):
+    for vendor in ("fuyao", "tdxquant"):
         profiles.add_argument(f"--cn-{vendor}", action="store_const", dest="profile", const=f"cn-{vendor}")
     profiles.add_argument("--cn-repository", action="store_const", dest="profile", const="cn-repository")
     args = parser.parse_args()
@@ -205,14 +205,12 @@ def main() -> None:
     if name == "tivelo_data":
         if args.profile in {None, "extensions"}:
             supported[name].add("tivelo_market_cn")
-        if args.profile not in {"cn-http", "cn-tickflow", "cn-fuyao"}:
+        if args.profile not in {"cn-http", "cn-fuyao"}:
             supported[name].add("httpx")
         if args.profile != "cn-http":
             supported[name].add("yaml")
         if args.profile != "cn-tdxquant":
             supported[name].add("tdxaidata")
-        if args.profile != "cn-tickflow":
-            supported[name].add("tickflow")
     dependency_options = []
     if args.minimum_pydantic:
         if name != "tivelo_contracts":
@@ -304,12 +302,6 @@ def main() -> None:
             run(
                 "installed_cn_http_profile",
                 [*prefix, "-c", "import httpx, yaml, tivelo_market_cn, tivelo_data.http.cn_daily, tivelo_data.http.cn_factors"],
-                directory,
-            )
-        if args.profile == "cn-tickflow":
-            run(
-                "installed_cn_tickflow_profile",
-                [*prefix, "-c", "import tickflow, tivelo_market_cn, tivelo_data.tickflow_daily, tivelo_data.tickflow_factors"],
                 directory,
             )
         if args.profile == "cn-fuyao":

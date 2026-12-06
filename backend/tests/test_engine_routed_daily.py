@@ -252,7 +252,7 @@ def factor_input(bars):
     request.update(dataset_id="factors", record_type="adjustment_factor")
     return RoutedFactorInput(
         kind="tsp_factors",
-        expected_provider="tickflow",
+        expected_provider="dividends",
         symbols=bars.symbols,
         representation="cumulative_forward",
         baseline_date="2025-07-01",
@@ -262,15 +262,12 @@ def factor_input(bars):
 
 def test_routed_factor_permission_and_source_change(feed):
     from app.services.engine_jobs.preparation import source_provider
-    from app.tickflow import policy
-    from app.data_providers.runtime import Cap, CapabilityLimits, CapabilitySet
 
     spec = factor_input(routed())
-    preferences.save({"adj_factor_provider": "tickflow"})
-    policy._persist(CapabilitySet({Cap.KLINE_DAILY_BATCH: CapabilityLimits(batch=10)}), "Free")
+    old = spec.model_copy(update={"expected_provider": "tickflow"})
     with pytest.raises(TiveloError) as denied:
-        source_provider(feed.store, spec)
-    assert denied.value.code == ErrorCode.UNSUPPORTED_CAPABILITY
+        source_provider(feed.store, old)
+    assert denied.value.code == ErrorCode.SOURCE_UNAVAILABLE
     preferences.save({"adj_factor_provider": "missing_plugin"})
     assert preferences.get_adj_factor_provider() == "missing_plugin"
     with pytest.raises(TiveloError) as changed:
@@ -313,7 +310,7 @@ def test_prior_data_release_keeps_bundled_daily_if_factor_adapter_is_missing(
         daily.close()
 
 
-@pytest.mark.parametrize("factor_source", ["tickflow", "dividends", "fuyao", "tdxquant"])
+@pytest.mark.parametrize("factor_source", ["dividends", "fuyao", "tdxquant"])
 def test_different_daily_and_factor_sources_reach_both_free_views_through_workers(
     feed, monkeypatch, factor_source
 ):
@@ -322,10 +319,7 @@ def test_different_daily_and_factor_sources_reach_both_free_views_through_worker
     from tivelo_contracts.data import HistoryQuery
     from tivelo_contracts.execution import PriceViewSpec
 
-    from app import secrets_store
     from app.services import heavy_job_limiter
-    from app.tickflow import policy
-    from app.data_providers.runtime import Cap, CapabilityLimits, CapabilitySet
 
     monkeypatch.setattr(heavy_job_limiter, "_memory_admission_ok", lambda: True)
     bars = routed(end="2025-07-03T16:00:00Z")
@@ -368,15 +362,6 @@ def test_different_daily_and_factor_sources_reach_both_free_views_through_worker
             log, data = install_tdx_transport(feed.store.data_dir, monkeypatch, {})
             data.write_text(json.dumps(tdx_replies()))
         load_bundled_manifest(factor_source)
-    elif factor_source == "tickflow":
-        # An explicitly granted capability also works below the standard tier label.
-        policy._persist(
-            CapabilitySet({Cap.ADJ_FACTOR: CapabilityLimits(rpm=30, batch=50)}), "Free + adj_factor"
-        )
-        secrets_store.save(
-            {"tickflow_base_url": endpoint, "tickflow_api_key": "fixture-factor-key"}
-        )
-        paths_expected.append("/v1/klines/ex-factors")
     else:
         from app.api.settings import CustomSourceIn
 
@@ -438,16 +423,6 @@ def test_different_daily_and_factor_sources_reach_both_free_views_through_worker
                         "item": raw_bars(),
                     },
                 }
-        if path == "/v1/klines/ex-factors":
-            assert headers.get("x-api-key") == "fixture-factor-key"
-            return 200, {
-                "data": {
-                    "600000.SH": [
-                        {"timestamp": 1751385600000, "ex_factor": 2},
-                        {"timestamp": 1751472000000, "ex_factor": 1.25},
-                    ]
-                }
-            }
         if path == "/events":
             assert not headers.get("x-api-key")
             return 200, {
@@ -563,11 +538,12 @@ def test_different_daily_and_factor_sources_reach_both_free_views_through_worker
         assert manager.shutdown()
 
 
-def test_missing_plugin_cannot_be_replaced_by_tickflow_in_a_frozen_capture(feed):
+def test_missing_plugin_and_retired_input_never_open_in_a_frozen_capture(feed):
     preferences.save({"daily_data_provider": "temporarily_missing_plugin"})
     assert preferences.get_daily_data_provider() == "temporarily_missing_plugin"
     for expected, code in (
-        ("tickflow", ErrorCode.DATA_CONFLICT),
+        ("tickflow", ErrorCode.SOURCE_UNAVAILABLE),
+        ("other", ErrorCode.DATA_CONFLICT),
         ("temporarily_missing_plugin", ErrorCode.SOURCE_UNAVAILABLE),
     ):
         with pytest.raises(TiveloError) as error:
@@ -585,28 +561,26 @@ def test_daily_requires_explicit_source_before_default_adapter(feed, monkeypatch
     preferences._path().write_text(json.dumps({"daily_data_provider": selection}))
     preferences._invalidate_cache()
     calls = []
-    monkeypatch.setattr(routed_daily, "_tickflow_source", lambda source: calls.append(source))
+    monkeypatch.setattr(routed_daily.custom_sources, "get_provider", lambda source: calls.append(source))
     with pytest.raises(TiveloError) as error:
-        open_daily_source(feed.store, routed().model_copy(update={"expected_provider": "tickflow"}))
+        open_daily_source(feed.store, routed().model_copy(update={"expected_provider": "gxquotes"}))
     assert error.value.code == ErrorCode.SOURCE_UNAVAILABLE
     assert not calls and not feed.calls
 
 
 @pytest.mark.parametrize("mode", ["missing_selection", "external", "gxquotes", "missing_plugin", "changed"])
 def test_daily_gate_api_explains_failure_without_fetch_or_cache(feed, monkeypatch, mode):
-    from app.services.engine_jobs import routed_daily
 
     def forbidden(*args, **kwargs):
         pytest.fail("Rejected daily input must not open another source or local cache")
 
-    monkeypatch.setattr(routed_daily, "_tickflow_source", forbidden)
     monkeypatch.setattr("tivelo_data.repository_daily.RepositoryDailyProvider", forbidden)
     spec = routed()
     expected_code = "SOURCE_UNAVAILABLE"
     if mode == "missing_selection":
         preferences._path().write_text("{}")
         preferences._invalidate_cache()
-        spec = spec.model_copy(update={"expected_provider": "tickflow"})
+        spec = spec.model_copy(update={"expected_provider": "gxquotes"})
         message = "请先在数据源设置中明确选择日 K 来源"
     elif mode == "gxquotes":
         monkeypatch.setenv("KLINE_API_BASE_URL", "https://sample.invalid")
@@ -628,7 +602,7 @@ def test_daily_gate_api_explains_failure_without_fetch_or_cache(feed, monkeypatc
         spec = spec.model_copy(update={"expected_provider": "missing_plugin"})
         message = "所选日 K 来源不可用"
     else:
-        preferences.save({"daily_data_provider": "tickflow"})
+        preferences.save({"daily_data_provider": "other"})
         expected_code = "DATA_CONFLICT"
         message = "日 K 来源已变更"
     request = JobRequest(
@@ -772,7 +746,7 @@ def test_source_change_and_cancellation_before_network(feed):
     with pytest.raises(TiveloError) as error:
         open_daily_source(feed.store, spec)
     assert error.value.code == ErrorCode.PRICE_BASIS_UNPROVEN
-    preferences.save({"daily_data_provider": "tickflow"})
+    preferences.save({"daily_data_provider": "other"})
     with pytest.raises(TiveloError) as error:
         open_daily_source(feed.store, spec)
     assert error.value.code == ErrorCode.DATA_CONFLICT
@@ -797,7 +771,7 @@ def _loopback_fuyao_worker(task, events, cancel):
         _worker_entry(task, events, cancel)
 
 
-@pytest.mark.parametrize("source_name", ["desk", "tickflow", "fuyao", "tdxquant"])
+@pytest.mark.parametrize("source_name", ["desk", "fuyao", "tdxquant"])
 def test_capture_through_api_spawn_and_export(feed, monkeypatch, source_name):
     import app.services.heavy_job_limiter as limiter
 
@@ -809,35 +783,9 @@ def test_capture_through_api_spawn_and_export(feed, monkeypatch, source_name):
     app.state.engine_job_manager = manager
     spec = routed()
     expected_volume = Decimal("1250")
-    if source_name == "tickflow":
+    if source_name == "desk":
         from test_source_packages import CODE, bundle, install
-        from tivelo_data.tickflow_daily import TickFlowDailyConfig, TickFlowDailyProvider
-
         from app.data_providers.custom import packages
-        from app.services.engine_jobs.preparation import source_provider
-
-        preferences.save({"daily_data_provider": source_name})
-        endpoint = feed.cfg["url"].removesuffix("/bars")
-        monkeypatch.setattr(settings, "tickflow_api_key", "")
-        monkeypatch.setenv("TICKFLOW_API_KEY", "")
-        monkeypatch.setenv("TICKFLOW_FREE_BASE_URL", endpoint)
-        spec = spec.model_copy(update={"expected_provider": source_name})
-        standalone = TickFlowDailyProvider(spec, TickFlowDailyConfig(endpoint=endpoint))
-        hosted = source_provider(feed.store, spec)
-        assert standalone.configuration_digest == hosted.configuration_digest
-        assert standalone.describe() == hosted.describe()
-        feed.sdk_data = {
-            "600000.SH": {
-                "timestamp": [1751299200000],
-                "open": [10.01],
-                "high": [11],
-                "low": [10],
-                "close": [10.5],
-                "volume": [12],
-                "amount": [12600],
-            }
-        }
-        expected_volume = Decimal("1200")
         # A separate, already-installed v1 plugin has an upgrade pending a TSP restart.
         load_log = feed.store.data_dir / "provider-imports.txt"
         tracked = (
@@ -966,7 +914,7 @@ def test_capture_through_api_spawn_and_export(feed, monkeypatch, source_name):
                 == info["snapshot_id"]
             )
             assert api.get(job_url + "/reports/prices").status_code == 404
-            if source_name == "tickflow":
+            if source_name == "desk":
                 assert packages.read_state("demo_source") == installed
                 assert load_log.read_text() == previous_loads
             assert api.get(job_url + "/snapshots/impostor").status_code == 404

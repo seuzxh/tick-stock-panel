@@ -33,7 +33,7 @@ def to_polars(data) -> pl.DataFrame:
 
 
 def normalize_daily(
-    data, default_symbol: str | None = None, source: str = "tickflow"
+    data, default_symbol: str | None = None, source: str = "unknown"
 ) -> pl.DataFrame:  # noqa: ARG001
     df = to_polars(data)
     if df.is_empty():
@@ -62,7 +62,7 @@ def normalize_daily(
     return df.select(keep) if keep else pl.DataFrame()
 
 
-def normalize_adj_factors(data, source: str = "tickflow") -> pl.DataFrame:  # noqa: ARG001
+def normalize_adj_factors(data, source: str = "unknown") -> pl.DataFrame:  # noqa: ARG001
     df = to_polars(data)
     if df.is_empty():
         return df
@@ -100,7 +100,7 @@ def normalize_adj_factors(data, source: str = "tickflow") -> pl.DataFrame:  # no
 
 
 def normalize_instruments(
-    rows: list[dict], asset_type: str, source: str = "tickflow"
+    rows: list[dict], asset_type: str, source: str = "unknown"
 ) -> pl.DataFrame:
     if not rows:
         return pl.DataFrame()

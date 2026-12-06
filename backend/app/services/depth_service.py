@@ -28,7 +28,6 @@ import time
 from datetime import date, time as dt_time
 
 from app.market_time import cn_now, cn_today
-from pathlib import Path
 
 import polars as pl
 
@@ -43,12 +42,6 @@ from app.data_providers.rate_limits import (
 logger = logging.getLogger(__name__)
 
 
-# 套餐 → (轮询间隔下限s, 上限s)
-TIER_INTERVAL_RANGE: dict[str, tuple[float, float]] = {
-    "pro": (10.0, 120.0),
-    "expert": (3.0, 120.0),
-}
-# 兜底: 其他有 DEPTH5_BATCH 的套餐按 pro 范围
 DEFAULT_RANGE = (10.0, 120.0)
 
 # 限速余量: 只用 rpm 的 80%, 给系统其他 depth 调用留空间
@@ -318,21 +311,16 @@ class DepthService:
         from app.services import preferences
 
         provider_name = preferences.get_depth5_data_provider()
-        if provider_name == "tickflow":
-            from app.data_providers.registry import get_provider
+        from app.data_providers import custom as custom_sources
 
-            provider = get_provider("tickflow")
-        else:
-            from app.data_providers import custom as custom_sources
-
-            try:
-                if not custom_sources.provider_has_dataset(provider_name, "depth5"):
-                    logger.warning("depth provider %s 未声明 depth5, 跳过本轮", provider_name)
-                    return {}
-                provider = custom_sources.get_provider(provider_name)
-            except Exception as e:
-                logger.warning("depth provider %s 解析失败, 跳过本轮: %s", provider_name, e)
+        try:
+            if not custom_sources.provider_has_dataset(provider_name, "depth5"):
+                logger.warning("depth provider %s 未声明 depth5, 跳过本轮", provider_name)
                 return {}
+            provider = custom_sources.get_provider(provider_name)
+        except Exception as e:
+            logger.warning("depth provider %s 解析失败, 跳过本轮: %s", provider_name, e)
+            return {}
 
         fetch_depth = getattr(provider, "get_depth_batch", None)
         if not callable(fetch_depth):
@@ -564,16 +552,13 @@ class DepthService:
         - user_interval: 用户设置(经套餐 clamp 后)的间隔
         """
         from app.services import preferences
-        from app.tickflow.policy import tier_label
 
         capset = self._get_capset()
         lim = capset.limits(__import__("app.data_providers.runtime", fromlist=["Cap"]).Cap.DEPTH5_BATCH)
         batch_size = (lim.batch if lim and lim.batch else 100)
         rpm = (lim.rpm if lim and lim.rpm else 30)
 
-        # ① 套餐范围 clamp
-        tier = tier_label().split()[0].split("+")[0].strip().lower()
-        lo, hi = TIER_INTERVAL_RANGE.get(tier, DEFAULT_RANGE)
+        lo, hi = DEFAULT_RANGE
         raw_user = preferences.get_depth_polling_interval()
         user_interval = max(lo, min(hi, raw_user))
 
@@ -645,12 +630,7 @@ class DepthService:
     # ================================================================
 
     def _has_capability(self) -> bool:
-        """五档能力是否可用 — 以【生效源】为准, 与取数路径 (_call_depth_batch) 同口径。
-
-        不能只看 TickFlow 档位: 五档路由到声明了 depth5 的插件 (如 tdxquant) 时,
-        TickFlow 档位无关; 反之路由到 TickFlow 但档位不足时, 插件声明不该算数。
-        本轮修复前此处只查 capset, 导致「五档已切到插件但启动补跑被跳过」。
-        """
+        """以当前选择的五档来源及能力声明为准。"""
         from app.data_providers.capabilities import capability_gate
         ok, _ = capability_gate("depth5")
         return ok
@@ -667,7 +647,7 @@ class DepthService:
             cs = getattr(self._app_state, "capabilities", None)
             if cs:
                 return cs
-        from app.tickflow.policy import detect_capabilities
+        from app.data_providers.runtime import detect_capabilities
         return detect_capabilities()
 
     @staticmethod

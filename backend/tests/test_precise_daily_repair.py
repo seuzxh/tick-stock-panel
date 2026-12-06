@@ -188,27 +188,24 @@ def test_nontrading_cleanup_waits_for_all_required_source_rows(env, monkeypatch)
     assert path.read_bytes() == before
 
 
-def test_repair_requests_full_beijing_day_through_tickflow_adapter(env, monkeypatch):
-    monkeypatch.setattr("app.services.preferences.get_daily_data_provider", lambda: "tickflow")
+def test_repair_requests_full_beijing_day_through_selected_adapter(env, monkeypatch):
+    from app.data_providers import custom
     from app.data_providers.runtime import Cap, CapabilityLimits, CapabilitySet
 
     requested = []
     def batch(symbols, **kwargs):
         requested.append(kwargs)
-        ts = int(datetime.combine(BAD_DAY, time(15), tzinfo=CN_TZ).timestamp() * 1000)
-        if not kwargs["start_time"] <= ts <= kwargs["end_time"]:
-            return {}
-        return {A: {"timestamp": [ts], "open": [10.0], "high": [11.0], "low": [9.0],
-                    "close": [10.0], "volume": [100.0], "amount": [1000.0]}}
+        return frame(BAD_DAY, (A,), (10.0,))
 
+    monkeypatch.setattr("app.services.preferences.get_daily_data_provider", lambda: "gxquotes")
     monkeypatch.setattr(kline_sync, "iter_daily_frames", REAL_ITER_DAILY_FRAMES)
-    monkeypatch.setattr(kline_sync, "get_client", lambda: SimpleNamespace(klines=SimpleNamespace(batch=batch)))
-    monkeypatch.setattr(kline_sync, "resolve_limit", lambda *a, **kw: SimpleNamespace(batch=100, rpm=None))
+    monkeypatch.setattr(custom, "provider_has_dataset", lambda *a: True)
+    monkeypatch.setattr(custom, "get_provider", lambda _: SimpleNamespace(get_daily=batch))
     report = integrity_check.run_check(env.root, asset_types=["stock"])
     caps = CapabilitySet({Cap.KLINE_DAILY_BATCH: CapabilityLimits()})
     assert integrity_check.run_repair(env.repo, caps, report["id"])["status"] == "clean"
-    start = datetime.fromtimestamp(requested[0]["start_time"] / 1000, CN_TZ)
-    end = datetime.fromtimestamp(requested[0]["end_time"] / 1000, CN_TZ)
+    start = requested[0]["start_time"]
+    end = requested[0]["end_time"]
     assert start == datetime.combine(BAD_DAY, time.min, tzinfo=CN_TZ)
     assert end.date() == BAD_DAY and end.hour == 23 and end.minute == 59 and end.second == 59
 
@@ -294,7 +291,7 @@ def test_index_zero_activity_cannot_be_pruned_as_stock_residue(env):
     assert pl.read_parquet(path).equals(original) and not backup.exists()
 
 
-def test_empty_custom_stock_daily_does_not_silently_switch_to_tickflow(env, monkeypatch, caplog):
+def test_empty_custom_stock_daily_does_not_switch_sources(env, monkeypatch, caplog):
     from app.data_providers import custom
     from app.services import preferences
 
@@ -306,9 +303,7 @@ def test_empty_custom_stock_daily_does_not_silently_switch_to_tickflow(env, monk
     monkeypatch.setattr(custom, "provider_has_dataset", lambda *a: True)
     monkeypatch.setattr(custom, "get_provider", lambda _: SimpleNamespace(get_daily=fetch))
     monkeypatch.setattr(kline_sync, "iter_daily_frames", REAL_ITER_DAILY_FRAMES)
-    def wrong_source():
-        raise AssertionError("must not switch the selected stock daily source")
-    monkeypatch.setattr(kline_sync, "get_client", wrong_source)
+    monkeypatch.setattr(custom, "get_provider", lambda name: SimpleNamespace(get_daily=fetch) if name == "test_source" else pytest.fail(name))
     report = integrity_check.run_check(env.root, asset_types=["stock"])
     with caplog.at_level("INFO"), pytest.raises(ValueError, match="数据源未返回"):
         integrity_check.run_repair(env.repo, env.caps, report["id"])

@@ -1,42 +1,7 @@
-"""盘中分钟K增量落盘服务 (全量分钟能力, 按能力路由)。
+"""盘中全量分钟归档。冷启动、覆盖落后或连续空轮时按当日窗口修复。
 
-两段式拉取 (见 feat/minute-strategy 方案):
-- 全天修复轮: 全市场日内分时批量并发脉冲一次拉当日全部分钟K — 冷启动
-  (如 10 点才开服务, 补 9:30 起缺口) / 覆盖滞后超阈值 / 连续空轮自愈时触发。
-- 稳态增量轮: 传标的池/universe 单请求返回全市场每只最新 3 根, 靠
-  _write_minute_partition 的 unique(symbol,datetime) 幂等合并滚出全天。
-
-单轮合并写入当日 kline_minute 分区, 供分钟策略 (minute_filter) 读到新鲜数据。
-
-数据源路由 (像其他能力一样可接入):
-- 生效源由偏好 full_minute_data_provider 决定 (设置 → 数据源 → 全量分钟):
-  TickFlow (Expert 档, intraday.batch + intraday.universe) 或声明 full_minute
-  数据集的插件/自定义源。
-- 自定义源契约 (docs/plugin-development.md): get_intraday_batch(symbols) 修复轮
-  (未实现自动回退 get_minute 当日窗口); get_intraday_latest(count) 稳态增量
-  (可选, 未实现自动降级为仅修复轮并放慢节奏至 >=60s)。
-- 能力门控 Cap.INTRADAY_UNIVERSE: TickFlow 按档位探测, 自定义源声明数据集且
-  被路由时由 policy._augment_custom_sources 补授 — 门控口径对两类源统一。
-
-设计约束:
-- 修复轮并发脉冲: TickFlow 路径全市场按 batch_size 分块 (5546/200 = 28 块)
-  一次打出。任何 60s 滑动窗口至多一个脉冲 (28 < 48 安全 rpm); 单块失败不拖垮
-  整轮, 失败块单独重试一次 (见 fetch_intraday_full_market_burst)。自定义源
-  由 provider 自管批量与限速 (rpm 配置/内部并发), 服务不代限。
-- 稳态轮单请求: 无脉冲并发, 间隔可低至 3s; 实际节奏 = max(间隔, 单轮完成),
-  服务端响应 ~5s 时自动退化为响应节奏, 不会重叠请求。
-- 固定节奏: 默认 6s 一轮 (clamp [3, 120]), 不补跑 (missed 轮次直接跳过);
-  仅修复轮的自定义源下限抬到 60s (全天批量打不住 6s 节奏)。
-- 仅连续竞价时段运行 (9:30-11:30 / 13:00-15:00), 午休/收盘自动暂停与恢复;
-  午休后恢复因覆盖滞后会多跑一次修复轮, 幂等无害。
-- 不与其他分钟能力冲突: 与 盘后分钟同步 (kline.minute.batch) / 分时监控路径
-  分属不同限流池; 落盘走 _write_minute_partition 的 unique(symbol,datetime)
-  合并, 与盘后同步写同一分区安全幂等。
-
-分层: 本模块只做调度/落盘/状态; 取数全部经 kline_sync 边界层
-(TickFlow: fetch_intraday_full_market_burst / fetch_intraday_universe_increment;
-自定义: fetch_intraday_custom_batch / fetch_intraday_custom_latest),
-保持插件化边界不泄漏。
+插件可选实现 get_intraday_latest 增量更新。仅支持批量修复的源至少间隔
+一分钟。服务在落盘前复核来源及价格基准，按标的和时间幂等合并。
 """
 from __future__ import annotations
 
@@ -140,13 +105,7 @@ class MinuteRefreshService:
     # ------------------------------------------------------------------
 
     def capability_ok(self) -> bool:
-        """Cap.INTRADAY_UNIVERSE (全量分钟) 存在。能力探测结果缓存在 app.state。
-
-        门控挂在稳态增量的主能力上; TickFlow 路径全天修复轮用的 intraday.batch
-        与其同属 Expert 档 (tiers.yaml), 两者必然同时持有。自定义源声明
-        full_minute 数据集且被路由时, 由 policy._augment_custom_sources 补授
-        同一能力键 — 门控口径对两类源统一。
-        """
+        """检查独立的全量分钟能力。"""
         capset = getattr(self._app_state, "capabilities", None) if self._app_state else None
         if capset is None:
             return False
@@ -161,36 +120,18 @@ class MinuteRefreshService:
             return False
 
     def active_provider(self) -> str:
-        """全量分钟生效源名；失效的自定义源不得静默伪装成 TickFlow。"""
-        try:
-            saved = str(preferences.load().get("full_minute_data_provider", "tickflow") or "tickflow").lower()
-            selected = preferences.get_full_minute_data_provider()
-            if saved != "tickflow" and selected == "tickflow":
-                return f"unavailable:{saved}"
-            return selected
-        except Exception:  # noqa: BLE001
-            return "unavailable:unknown"
+        return preferences.get_full_minute_data_provider()
 
     def _resolve_custom(self) -> tuple[object | None, str]:
-        """解析自定义源。返回 (provider_or_None, effective_name):
+        """仅解析指定的全量分钟源。"""
 
-        - 明确偏好 tickflow → (None, "tickflow")
-        - 自定义源失效或缺少 full_minute → (None, "unavailable:<name>")
-        - 成功 → (provider, name)
-        """
         from app.services import kline_sync
 
         name = self.active_provider()
-        if name == "tickflow":
-            return (None, "tickflow")
-        if name.startswith("unavailable:"):
-            logger.warning("full_minute provider %s unavailable; not falling back to TickFlow",
-                           name.removeprefix("unavailable:"))
-            return (None, name)
-        provider, _use_tickflow, err = kline_sync._resolve_full_minute_provider(name)
+        provider, err = kline_sync._resolve_full_minute_provider(name)
         if err is not None or provider is None:
             logger.warning(
-                "full_minute provider %s unavailable; not falling back to TickFlow: %s",
+                "full_minute provider %s unavailable: %s",
                 name, err,
             )
             return (None, f"unavailable:{name}")
@@ -310,13 +251,13 @@ class MinuteRefreshService:
         except WorkBusyError as exc:
             state.last_error = str(exc)
             return
-        if provider_name.startswith("unavailable:"):
+        if custom is None or provider_name.startswith("unavailable:"):
             state.last_error = f"full_minute provider unavailable: {provider_name.removeprefix('unavailable:')}"
             state.last_requests = 0
             state.last_symbols = 0
             return
         mode = self._select_mode()
-        if mode == "increment" and custom is not None and not self._custom_supports_increment(custom):
+        if mode == "increment" and not self._custom_supports_increment(custom):
             # 无廉价增量端点的源: 增量轮退化为修复轮 (全天批量幂等覆盖, 数据不丢)
             mode = "full"
         mode_label = "增量" if mode == "increment" else "全天修复"
@@ -324,11 +265,8 @@ class MinuteRefreshService:
             if mode == "increment":
                 # fetch 计时只覆盖网络取数; full 分支的 universe 维表读取不计入
                 fetch_started = time.perf_counter()
-                if custom is not None:
-                    latest = kline_sync.fetch_intraday_custom_latest(custom, provider_name)
-                    df, requests = latest if latest is not None else (pl.DataFrame(), 0)
-                else:
-                    df, requests = kline_sync.fetch_intraday_universe_increment()
+                latest = kline_sync.fetch_intraday_custom_latest(custom, provider_name)
+                df, requests = latest if latest is not None else (pl.DataFrame(), 0)
                 state.last_symbols = (
                     df["symbol"].n_unique() if not df.is_empty() else 0
                 )
@@ -340,13 +278,9 @@ class MinuteRefreshService:
                     logger.warning("全量分钟[%s] 本轮中止: 标的池为空 (instruments 未加载)", mode_label)
                     return
                 fetch_started = time.perf_counter()
-                if custom is not None:
-                    df, requests = kline_sync.fetch_intraday_custom_batch(
-                        custom, provider_name, symbols,
-                    )
-                else:
-                    capset = getattr(self._app_state, "capabilities", None) if self._app_state else None
-                    df, requests = kline_sync.fetch_intraday_full_market_burst(symbols, capset)
+                df, requests = kline_sync.fetch_intraday_custom_batch(
+                    custom, provider_name, symbols,
+                )
             fetch_ms = (time.perf_counter() - fetch_started) * 1000
             state.last_requests = requests
             if df.is_empty():

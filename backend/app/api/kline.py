@@ -166,14 +166,11 @@ def _batch_frames_json(parts, dt_col: str, dt_fmt: str, extra=None) -> bytes:
 
 def _minute_allowed(capset) -> bool:
     """仅当前分钟数据源确实可用时开放分钟 K 接口。"""
-    from app.data_providers.runtime import Cap
     provider = kline_sync._selected_minute_provider_name()
-    if provider == "tickflow":
-        return capset.has(Cap.KLINE_MINUTE_BATCH)
-    _, fallback, error = kline_sync._resolve_minute_provider(provider)
+    _, error = kline_sync._resolve_minute_provider(provider)
     if error is not None:
         logger.warning("minute provider resolution failed while checking access: %s", error)
-    return error is None and not fallback
+    return error is None
 
 
 @lru_cache(maxsize=8192)
@@ -1009,7 +1006,7 @@ def get_minute_batch(request: Request, body: dict):
     # Step 2: 补拉并落盘 (取到即写, upsert 语义; 下一轮命中本地, 请求量骤降)。
     # 落盘失败只降级 (log 后继续返回本轮数据), 不影响响应 —— 持久化是优化而非正确性前提。
     # 契约: 本端点只接受 stock/ETF (指数分钟K走 /api/index/minute 独立路径),
-    # 按 asset_type 拆分调用 (自定义源 / TickFlow 路由均依赖 asset_type 正确传递)。
+    # 按 asset_type 拆分调用 (行情插件均依赖 asset_type 正确传递)。
     day_start = datetime(trade_date.year, trade_date.month, trade_date.day, 9, 25, 0)
     session_end = datetime(trade_date.year, trade_date.month, trade_date.day, 15, 5, 0)
     from app.data_providers.rate_limits import resolve_limit
@@ -1525,7 +1522,7 @@ async def trigger_minute_sync(
         try_acquire_run_slot,
     )
     from app.services.preferences import get_minute_sync_days
-    from app.tickflow.pools import get_pool
+    from app.services.market_pools import get_pool
 
     targeted = repair_symbols is not None or reload_target is not None
     explicit_request = targeted or date_range is not None

@@ -3,7 +3,7 @@
 集中管理全市场行情拉取 + enriched 缓存，供盘中策略、自选等所有模块复用。
 
 架构:
-  - 后台线程轮询 TickFlow get_by_universes(["CN_Equity_A", "CN_ETF"]) + 核心指数按码拉取
+  - 按实时路由轮询全市场快照，补拉订阅标的与核心指数。
     (自定义源走 provider.get_realtime() + 可选 get_realtime_indices() 指数补充)
   - 拉取行情 → 写 kline_daily (不复权) + 增量计算 enriched → 写盘 + 更新缓存
   - _enriched_cache 是唯一的盘中数据源 (OHLCV + 全套技术指标)
@@ -271,14 +271,6 @@ def _monitor_name_map(repo) -> dict[str, str]:
 class QuoteService:
     """全局实时行情服务 — 单例。"""
 
-    # 档位 → 最小轮询间隔 (秒) — TickFlow 档位限速保护, 仅实时源为 tickflow 时适用
-    TIER_MIN_INTERVAL = {
-        "expert": 1.0,
-        "pro": 3.0,
-        "starter": 6.0,
-        "free": 6.0,
-    }
-    # 插件/自定义源: 不受 TickFlow 档位保护约束, 通用下限 1s (默认间隔仍为 DEFAULT_INTERVAL)
     CUSTOM_PROVIDER_MIN_INTERVAL = 1.0
     DEFAULT_INTERVAL = 6.0
     MAX_INTERVAL = 60.0
@@ -483,7 +475,6 @@ class QuoteService:
         if not self.is_realtime_allowed():
             if preferences.get_realtime_quotes_enabled():
                 self._save_enabled(False)
-            # 带生效源: 便于判断「该切哪个源」, 而不是只看到 TickFlow 档位
             from app.data_providers.capabilities import capability_gate
             _, label = capability_gate("realtime")
             logger.info("实时行情未启动: %s 不可用", label)
@@ -511,7 +502,7 @@ class QuoteService:
 
     def get_min_interval(self) -> float:
         """返回当前档位允许的最小间隔。"""
-        return self._tier_min_interval()
+        return self.CUSTOM_PROVIDER_MIN_INTERVAL
 
     # ================================================================
     # SSE 订阅管理 — 每个 /stream 连接一个订阅者, 事件广播
@@ -617,51 +608,27 @@ class QuoteService:
             sub.push_review(event_json)
 
     # ================================================================
-    # 档位感知间隔限制
+    # 实时轮询间隔
     # ================================================================
-
-    @staticmethod
-    def _current_tier() -> str:
-        """获取当前档位名（小写）。"""
-        from app.tickflow.policy import tier_label
-        return tier_label().split()[0].split("+")[0].strip().lower()
 
     @classmethod
     def realtime_mode(cls) -> str:
-        """当前实时行情模式: none / full_market。
+        from app.data_providers import custom
+        from app.services import preferences, provider_routing
 
-        TickFlow 免费档不再提供"自选前 5 只"降级实时(自定义源 fuyao 的全市场
-        快照已全面覆盖且免费); TickFlow 免费档 = 无实时, 接入自定义实时源
-        (如 fuyao)或升级 TickFlow 后恢复全市场模式。
-        """
-        from app.services import preferences
         provider = preferences.get_realtime_data_provider()
-        if provider != "tickflow":
-            from app.data_providers import custom
-
-            return "full_market" if provider and custom.provider_has_dataset(provider, "realtime") else "none"
-        tier = cls._current_tier()
-        if tier in ("none", "free"):
+        if provider_routing.migration_pending() or not provider:
             return "none"
-        return "full_market"
+        return "full_market" if custom.provider_has_dataset(provider, "realtime") else "none"
 
     @classmethod
     def is_realtime_allowed(cls) -> bool:
-        """当前档位是否允许使用实时行情。"""
+        """当前选择是否支持实时行情。"""
         return cls.realtime_mode() != "none"
 
-    @classmethod
-    def _tier_min_interval(cls) -> float:
-        # 实时源路由到插件/自定义源时, TickFlow 档位限速不适用 (中立能力原则):
-        # 下限放宽到通用 1s, 默认/已保存间隔不变
-        from app.services import preferences
-        if preferences.get_realtime_data_provider() != "tickflow":
-            return cls.CUSTOM_PROVIDER_MIN_INTERVAL
-        tier = cls._current_tier()
-        return cls.TIER_MIN_INTERVAL.get(tier, cls.DEFAULT_INTERVAL)
 
     def _clamp_interval(self, interval: float) -> float:
-        return max(self._tier_min_interval(), min(self.MAX_INTERVAL, interval))
+        return max(self.CUSTOM_PROVIDER_MIN_INTERVAL, min(self.MAX_INTERVAL, interval))
 
     # ================================================================
     # 行情数据访问
@@ -699,7 +666,7 @@ class QuoteService:
         return df
 
     def get_index_quotes(self, symbols: list[str] | None = None) -> pl.DataFrame:
-        """返回实时指数行情缓存。不会触发 TickFlow 请求。"""
+        """返回实时指数行情缓存。不会触发网络请求。"""
         with self._lock:
             df = self._index_quotes_cache.clone() if self._index_quotes_cache is not None else pl.DataFrame()
         if df.is_empty():
@@ -883,202 +850,80 @@ class QuoteService:
 
         source_stamp = preferences.data_source_stamp()
         provider_name = preferences.get_realtime_data_provider()
-        configured = str(preferences.load().get("realtime_data_provider") or "").strip().lower()
-        if configured and configured != "tickflow" and provider_name == "tickflow":
-            provider_name = configured
         demand = self._wanted_quotes()
-        if provider_name != "tickflow":
-            from app.data_providers import custom as custom_sources
-            if custom_sources.provider_has_dataset(provider_name, "realtime"):
-                try:
-                    t0 = time.perf_counter()
-                    now_ts = time.perf_counter()
-                    provider = custom_sources.get_provider(provider_name)
-                    records = provider.get_realtime()
-                    partial_assets = set()
-                    fetch_symbols = getattr(provider, "get_realtime_symbols", None)
-                    if callable(fetch_symbols):
-                        received = {r.get("symbol") for r in records}
-                        for asset in ("stock", "etf"):
-                            missing = sorted(demand[asset] - received)
-                            if missing:
-                                try:
-                                    supplement = fetch_symbols(missing, asset_type=asset)
-                                    if supplement:
-                                        records = records + supplement
-                                        partial_assets.add(asset)
-                                except Exception as exc:  # noqa: BLE001 -- no cross-source fallback
-                                    logger.warning("自定义源订阅行情补拉失败，保留已有数据: %s", exc)
-                    # 指数补充: A 股快照通常不含指数。插件可选实现
-                    # get_realtime_indices(symbols) 用独立端点补拉 (如 fuyao 指数快照);
-                    # 未实现的源指数缓存为空, 由日K兜底接管。
-                    replace_index_cache = True
-                    fetch_indices = getattr(provider, "get_realtime_indices", None)
-                    if callable(fetch_indices):
-                        # 偏离值基准指数 (科创50/创业板综指等) 一并拉取, 供盘中
-                        # attach_deviation_columns_today 实时外推; 展示层仍按核心
-                        # 四只过滤, 多拉的指数不进侧栏。
-                        from app.indicators.pipeline import BENCHMARK_INDEX_SYMBOLS
-                        wanted = sorted(
-                            set(CORE_INDEX_SYMBOLS)
-                            | BENCHMARK_INDEX_SYMBOLS
-                            | self._collect_monitor_index_symbols()
-                            | demand["index"]
-                        )
-                        try:
-                            fetched_indices = fetch_indices(wanted)
-                            if fetched_indices is None:
-                                replace_index_cache = False
-                            else:
-                                records = records + fetched_indices
-                        except Exception as e:  # noqa: BLE001
-                            logger.warning("自定义源指数行情拉取失败: %s", e)
-                            replace_index_cache = False
-                except Exception as e:  # noqa: BLE001
-                    logger.warning("自定义实时行情拉取失败: %s", e)
-                    return
-                if preferences.data_source_stamp() != source_stamp:
-                    logger.info("行情数据源配置已变化，跳过旧轮次发布")
-                    return None
-                return self._process_full_market_records(
-                    records,
-                    t0=t0,
-                    now_ts=now_ts,
-                    replace_index_cache=replace_index_cache,
-                    final_boundary_ms=final_boundary_ms,
-                    **({"partial_assets": partial_assets} if partial_assets else {}),
-                )
-            logger.warning("所选实时数据源不可用或未声明 realtime，保留已有行情")
-            return None
-
-        from app.tickflow.client import get_paid_realtime_client
-
-        tf = get_paid_realtime_client()
-        if tf is None:
-            logger.warning("实时行情拉取失败:未配置付费服务器 API Key")
-            return
-        t0 = time.perf_counter()
-        now_ts = time.perf_counter()
-        replace_index_cache = True
-
-        try:
-            from app.services import preferences
-            all_index_symbols = set(self._repo.get_index_symbol_set()) if self._repo else set()
-            core_index_symbols = set(CORE_INDEX_SYMBOLS)
-            all_index_symbols.update(core_index_symbols)
-            # 指数监控规则标的并入显式拉取 (quotes.get 按码覆盖)
-            monitor_index_symbols = self._collect_monitor_index_symbols()
-            all_index_symbols.update(monitor_index_symbols)
-            all_etf_symbols = set()
-            if self._repo:
-                etf_inst = self._repo.get_etf_instruments()
-                if not etf_inst.is_empty() and "symbol" in etf_inst.columns:
-                    all_etf_symbols = set(etf_inst["symbol"].cast(pl.Utf8).to_list())
-
-            universes: list[str] = []
-            if preferences.get_realtime_pull_stock():
-                universes.append("CN_Equity_A")
-            if preferences.get_realtime_pull_etf() and all_etf_symbols:
-                universes.append("CN_ETF")
-
-            resp = []
-            if universes:
-                _u0 = time.perf_counter()
-                logger.info("拉取全市场行情 (universes=%s, SDK超时=30s×重试3)", universes)
-                try:
-                    resp.extend(tf.quotes.get_by_universes(universes=universes) or [])
-                except Exception as exc:  # noqa: BLE001 -- preserve targeted demand on universe failure
-                    logger.warning("全市场行情获取失败，本轮尝试已订阅标的: %s", exc)
-                logger.info("全市场行情拉取完成: %d 条 (%.2fs)", len(resp), time.perf_counter() - _u0)
-            # Demand supplements the existing universes; a watchlist/detail must not
-            # require enabling a full-market ETF pull, nor issue duplicate stock pulls.
-            from app.indicators.pipeline import BENCHMARK_INDEX_SYMBOLS
-            base_indices = core_index_symbols | BENCHMARK_INDEX_SYMBOLS | monitor_index_symbols
-            _core_syms = sorted(base_indices | demand["index"])
-            partial_assets = set()
-            received = {q.get("symbol") for q in resp}
-            for asset in ("stock", "etf"):
-                missing = demand[asset] - received
-                _core_syms.extend(sorted(missing))
-                if missing:
-                    partial_assets.add(asset)
-            _core_syms = sorted(set(_core_syms))
-            if _core_syms:
-                from app.data_providers.runtime import Cap, CapabilitySet
-                from app.data_providers.rate_limits import chunked, resolve_limit, sleep_between_batches
-
-                capset = getattr(self._app_state, "capabilities", None) if self._app_state else None
-                limit = resolve_limit(capset or CapabilitySet(), Cap.QUOTE_BATCH, default_batch=200)
-                _i0 = time.perf_counter()
-                failed = False
-                batches = chunked(_core_syms, limit.batch)
-                for i, batch in enumerate(batches):
-                    sleep_between_batches(i, limit.rpm)
+        from app.data_providers import custom as custom_sources
+        if custom_sources.provider_has_dataset(provider_name, "realtime"):
+            try:
+                t0 = time.perf_counter()
+                now_ts = time.perf_counter()
+                provider = custom_sources.get_provider(provider_name)
+                pull_bulk = preferences.get_realtime_pull_stock() or preferences.get_realtime_pull_etf()
+                records = provider.get_realtime() if pull_bulk else []
+                partial_assets = set()
+                fetch_symbols = getattr(provider, "get_realtime_symbols", None)
+                if callable(fetch_symbols):
+                    received = {r.get("symbol") for r in records}
+                    for asset in ("stock", "etf"):
+                        missing = sorted(demand[asset] - received)
+                        if missing:
+                            try:
+                                supplement = fetch_symbols(missing, asset_type=asset)
+                                if supplement:
+                                    records = records + supplement
+                                    partial_assets.add(asset)
+                            except Exception as exc:  # noqa: BLE001 -- no cross-source fallback
+                                logger.warning("自定义源订阅行情补拉失败，保留已有数据: %s", exc)
+                # 指数补充: A 股快照通常不含指数。插件可选实现
+                # get_realtime_indices(symbols) 用独立端点补拉 (如 fuyao 指数快照);
+                # 未实现的源指数缓存为空, 由日K兜底接管。
+                replace_index_cache = True
+                fetch_indices = getattr(provider, "get_realtime_indices", None)
+                if callable(fetch_indices):
+                    # 偏离值基准指数 (科创50/创业板综指等) 一并拉取, 供盘中
+                    # attach_deviation_columns_today 实时外推; 展示层仍按核心
+                    # 四只过滤, 多拉的指数不进侧栏。
+                    from app.indicators.pipeline import BENCHMARK_INDEX_SYMBOLS
+                    wanted = sorted(
+                        set(CORE_INDEX_SYMBOLS)
+                        | BENCHMARK_INDEX_SYMBOLS
+                        | self._collect_monitor_index_symbols()
+                        | demand["index"]
+                    )
                     try:
-                        resp.extend(tf.quotes.get(symbols=batch) or [])
-                    except Exception as exc:  # noqa: BLE001 -- isolate supplementary failures
-                        logger.warning("订阅行情批次拉取失败，保留已有数据: %s", exc)
-                        failed = True
-                if failed:
-                    received = {q.get("symbol") for q in resp}
-                    missing_core = sorted(base_indices - received)
-                    replace_index_cache = bool(base_indices & received)
-                    for i, batch in enumerate(chunked(missing_core, limit.batch), len(batches)):
-                        sleep_between_batches(i, limit.rpm)
-                        try:
-                            resp.extend(tf.quotes.get(symbols=batch) or [])
-                            replace_index_cache = True
-                        except Exception as core_exc:  # noqa: BLE001
-                            logger.warning("核心指数行情拉取失败，保留上一轮数据: %s", core_exc)
-                logger.info("指数及订阅行情拉取完成: %d 只 (%.2fs)", len(_core_syms), time.perf_counter() - _i0)
-        except Exception as e:  # noqa: BLE001
-            logger.warning("行情拉取失败 (%.2fs): %s", time.perf_counter() - t0, e)
-            return
-
-        if not resp:
-            logger.warning("行情数据为空")
-            return
-
-        # ---- 解析 API 响应 (临时变量, 用完丢弃) ----
-        records = []
-        for q in resp:
-            ext = q.get("ext") or {}
-            last_price = q.get("last_price")
-            prev_close = q.get("prev_close")
-            change_amount = ext.get("change_amount")
-            change_pct = ext.get("change_pct")
-            if change_amount is None and last_price is not None and prev_close is not None:
-                change_amount = float(last_price) - float(prev_close)
-            if change_pct is None and change_amount is not None and prev_close not in (None, 0):
-                # 与 API ext.change_pct 同为小数制 (0.0366 = 3.66%),
-                # enriched 全项目约定小数 (见 pipeline.py), 此处不可乘 100
-                change_pct = float(change_amount) / float(prev_close)
-            records.append({
-                "symbol": q.get("symbol"),
-                "name": q.get("name") or ext.get("name"),
-                "last_price": last_price,
-                "prev_close": prev_close,
-                "open": q.get("open"),
-                "high": q.get("high"),
-                "low": q.get("low"),
-                "volume": q.get("volume"),
-                "amount": q.get("amount"),
-                "change_pct": change_pct,
-                "change_amount": change_amount,
-                "amplitude": ext.get("amplitude"),
-                "turnover_rate": ext.get("turnover_rate"),
-                "timestamp": q.get("timestamp"),
-                "session": q.get("session"),
-            })
-
-        if preferences.data_source_stamp() != source_stamp:
-            logger.info("行情数据源配置已变化，跳过旧轮次发布")
-            return None
-        return self._process_full_market_records(
-            records, t0=t0, now_ts=now_ts, final_boundary_ms=final_boundary_ms,
-            **({"partial_assets": partial_assets} if partial_assets else {}),
-            **({"replace_index_cache": False} if not replace_index_cache else {}),
-        )
+                        from app.data_providers.runtime import Cap
+                        caps = getattr(self._app_state, "capabilities", None)
+                        limits = caps.limits(Cap.QUOTE_BATCH) if caps else None
+                        size = getattr(limits, "batch", None) or len(wanted) or 1
+                        fetched_indices = []
+                        for pos in range(0, len(wanted), size):
+                            batch = fetch_indices(wanted[pos:pos + size])
+                            if batch is None:
+                                fetched_indices = None
+                                break
+                            fetched_indices.extend(batch)
+                        if fetched_indices is None:
+                            replace_index_cache = False
+                        else:
+                            records = records + fetched_indices
+                    except Exception as e:  # noqa: BLE001
+                        logger.warning("自定义源指数行情拉取失败: %s", e)
+                        replace_index_cache = False
+            except Exception as e:  # noqa: BLE001
+                logger.warning("自定义实时行情拉取失败: %s", e)
+                return
+            if preferences.data_source_stamp() != source_stamp:
+                logger.info("行情数据源配置已变化，跳过旧轮次发布")
+                return None
+            return self._process_full_market_records(
+                records,
+                t0=t0,
+                now_ts=now_ts,
+                replace_index_cache=replace_index_cache,
+                final_boundary_ms=final_boundary_ms,
+                **({"partial_assets": partial_assets} if partial_assets else {}),
+            )
+        logger.warning("所选实时数据源不可用或未声明 realtime，保留已有行情")
+        return None
 
     def _process_full_market_records(
         self,
@@ -1096,7 +941,6 @@ class QuoteService:
         只更新展示缓存, 不写 daily/enriched、不评估监控 —— 防止收盘后数据源仍
         返回竞价前旧价时把陈旧收盘价固化到当日分区。
         """
-        from app.services import preferences
         all_index_symbols = set(self._repo.get_index_symbol_set()) if self._repo else set()
         core_index_symbols = set(CORE_INDEX_SYMBOLS)
         all_index_symbols.update(core_index_symbols)
@@ -1232,7 +1076,6 @@ class QuoteService:
         return out
 
     @staticmethod
-    @staticmethod
     def _build_daily(records: list[dict]) -> pl.DataFrame:
         """将 API records 转为日K格式 DataFrame (OHLCV + quote_ts, 写 kline_daily 用)。"""
         if not records:
@@ -1332,7 +1175,6 @@ class QuoteService:
             return pl.DataFrame()
         df = df.select(keep)
         # 自定义源可能不提供 change_pct/change_amount, 按 last_price/prev_close 补算
-        # (TickFlow 路径在 _fetch_full_market_quotes 已算好, 此处只补缺失的)
         if "change_pct" not in df.columns and "last_price" in df.columns and "prev_close" in df.columns:
             # prev_close=0 → inf (非合法 JSON), prev_close=null → null; 用 when 守护
             df = df.with_columns(
@@ -2076,7 +1918,7 @@ class QuoteService:
                 # 补上触发时的现价/涨跌幅 (日期提醒无行情, 自然为空)
                 body = _body_with_quote(body, ev)
 
-                title = f"TickFlow · {source_label}"
+                title = f"Tick Stock · {source_label}"
                 _SYSNOTIFY_EXECUTOR.submit(_deliver_system_notify, title, body)
         except Exception as e:  # noqa: BLE001
             logger.debug("系统通知发送异常 (不影响告警主流程): %s", e)

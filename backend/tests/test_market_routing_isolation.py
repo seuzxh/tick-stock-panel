@@ -10,23 +10,20 @@ from app.api import financials, indices
 from app.data_providers import custom
 from app.indicators import pipeline
 from app.services import financial_sync, kline_sync, minute_adjust, preferences
-from app.tickflow import client
+
 
 SYMBOL = "600000.SH"
 
 
 @pytest.fixture
 def isolated(monkeypatch):
-    forbidden = Mock(side_effect=AssertionError("unexpected TickFlow call"))
-    monkeypatch.setattr(client, "get_client", forbidden)
-    monkeypatch.setattr(kline_sync, "get_client", forbidden)
     monkeypatch.setattr(preferences, "get_daily_data_provider", lambda: "gxquotes")
     monkeypatch.setattr(preferences, "get_full_minute_data_provider", lambda: "gxquotes")
     monkeypatch.setattr(preferences, "get_adj_factor_provider", lambda: "")
     monkeypatch.setattr(preferences, "get_financial_provider", lambda: "")
     monkeypatch.setattr(custom, "provider_has_dataset", lambda *_: False)
     yield SimpleNamespace(has=lambda _: True, limits=lambda _: None)
-    forbidden.assert_not_called()
+
 
 
 def test_unconfigured_extras_ignore_old_permissions(isolated):
@@ -37,8 +34,8 @@ def test_unconfigured_extras_ignore_old_permissions(isolated):
 
 
 def test_no_legacy_minute_burst(isolated):
-    assert kline_sync.fetch_intraday_full_market_burst([SYMBOL], isolated)[1] == 0
-    assert kline_sync.fetch_intraday_universe_increment()[1] == 0
+    assert not hasattr(kline_sync, "fetch_intraday_full_market_burst")
+    assert not hasattr(kline_sync, "fetch_intraday_universe_increment")
 
 
 def test_missing_daily_does_not_fetch_or_write(isolated, tmp_path):
@@ -151,7 +148,7 @@ def test_legacy_watchlist_cannot_open_an_unselected_client(isolated, monkeypatch
     from app.services import watchlist
 
     monkeypatch.setattr(preferences, "get_realtime_data_provider", lambda: "gxquotes")
-    monkeypatch.setattr(watchlist, "get_client", client.get_client)
+    monkeypatch.setattr(custom, "get_provider", Mock(side_effect=AssertionError("unexpected provider")))
     assert watchlist.fetch_quotes([SYMBOL], isolated) == []
 
 
@@ -164,3 +161,28 @@ def test_raw_incremental_history_removes_old_adjustments(isolated, tmp_path):
                   "raw_low": [16.0], "volume": [10.0], "amount": [200.0]}).write_parquet(folder / "part.parquet")
     frame = pipeline._load_recent_history(folder.parent, [SYMBOL], 60)
     assert frame.select("open", "high", "low", "close").row(0) == (18., 22., 16., 20.)
+
+
+@pytest.mark.parametrize("dataset", ["instruments","daily","adj_factor","financial","minute",
+                                     "realtime","full_minute","depth5","trade_detail"])
+def test_unavailable_provider_never_opens(monkeypatch, dataset):
+    from unittest.mock import Mock
+
+    from app.data_providers import custom
+    from app.data_providers.base import ProviderRequestError
+    from app.data_providers.registry import require_provider
+
+    opened = Mock(side_effect=AssertionError)
+    monkeypatch.setattr(custom, "provider_has_dataset", lambda *args: False)
+    monkeypatch.setattr(custom, "get_provider", opened)
+    with pytest.raises(ProviderRequestError):
+        require_provider(dataset)
+    opened.assert_not_called()
+
+
+def test_watchlist_stays_local(tmp_path, monkeypatch):
+    from app.config import settings
+    from app.services.market_pools import get_pool
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    assert get_pool("watchlist") == []

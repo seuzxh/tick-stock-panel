@@ -45,12 +45,14 @@ def test_invalid_selection_survives_reads_and_restart(client, value):
     assert all(c['effective'] == expected and not c['usable'] for c in caps)
 
 
-def test_fresh_defaults_and_explicit_tickflow_are_distinct(client):
-    assert set(_current_routing().values()) == {'gxquotes', ''}
+def test_fresh_defaults_and_pending_legacy_routes_are_distinct(client):
+    from app.data_providers.capabilities import DEFAULT_ROUTES
+
+    assert _current_routing() == DEFAULT_ROUTES
     preferences.save({'provider_routes_version': 1})
-    assert set(_current_routing().values()) == {'tickflow'}
+    assert set(_current_routing().values()) == {''}
     preferences.save(dict.fromkeys(FIELDS, 'tickflow'))
-    assert set(_current_routing().values()) == {'tickflow'}
+    assert set(_current_routing().values()) == {''}
 
 
 @pytest.mark.parametrize('field', FIELDS)

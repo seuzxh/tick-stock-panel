@@ -65,14 +65,12 @@ def _validate_rows(rows: Any, symbol: str, max_count: int) -> list[dict]:
 def get_trade_details(symbol: str, count: int = 100) -> dict:
     """Return bounded current-session L1 aggregates from the explicitly selected source.
 
-    This route intentionally has no TickFlow implementation and never falls back to a
-    different source when the selected external provider is unavailable.
     """
     if type(count) is not int or not 1 <= count <= 1500:
         raise ValueError("count must be between 1 and 1500")
 
     provider_name = preferences.get_trade_detail_provider()
-    if provider_name == "tickflow":
+    if not provider_name:
         raise TradeDetailUnavailableError("L1 聚合成交明细尚未配置可用数据源")
     try:
         has_dataset = custom.provider_has_dataset(provider_name, "trade_detail")

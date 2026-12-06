@@ -733,7 +733,7 @@ def reject_concept_trend(plate_code: str) -> None:
     _validate_plate_code(plate_code)
     raise GXQuotesUnsupportedError(
         "中焯概念分时（Action=10001, market=44）在 QUANT-120 中未经网关实测核验，"
-        "当前明确不可用；禁止使用概念分钟 K 伪装分时，且不回退 TickFlow"
+        "当前明确不可用；禁止使用概念分钟 K 伪装分时"
     )
 
 

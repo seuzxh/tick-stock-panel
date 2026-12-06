@@ -12,7 +12,7 @@
   - kline_sync.sync_and_persist_daily_batch / sync_adj_factor
   - indicators.pipeline.run_pipeline
   - pipeline_jobs.JobStore
-  - tickflow.repository.KlineRepository
+  - app.market_repository.KlineRepository
 """
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ def _resolve_universe(capset: CapabilitySet, repo=None) -> list[str]:
     import polars as pl
 
     from app.config import settings
-    from app.tickflow.pools import get_pool
+    from app.services.market_pools import get_pool
 
     base: set[str] = set(get_pool("watchlist"))
     inst_path = Path(settings.data_dir) / "instruments" / "instruments.parquet"

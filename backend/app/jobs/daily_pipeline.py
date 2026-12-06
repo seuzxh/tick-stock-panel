@@ -11,6 +11,8 @@
 """
 from __future__ import annotations
 
+from datetime import date as _date
+
 import logging
 from collections.abc import Callable
 from pathlib import Path
@@ -18,7 +20,6 @@ from pathlib import Path
 import polars as pl
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
-from apscheduler.triggers.interval import IntervalTrigger
 
 from app.config import settings
 from app.indicators.pipeline import filter_halt_days, run_pipeline
@@ -26,8 +27,8 @@ from app.market_time import cn_today
 from app.parquet import parquet_glob
 from app.services import index_sync, instrument_sync, kline_sync
 from app.services import preferences as _prefs
-from app.data_providers.runtime import Cap, CapabilitySet
-from app.tickflow.pools import get_pool
+from app.data_providers.runtime import CapabilitySet
+from app.services.market_pools import get_pool
 from app.market_repository import KlineRepository
 
 logger = logging.getLogger(__name__)
@@ -80,7 +81,7 @@ def _prune_stale_price_partitions(
     """删除收盘价与官方日线不一致的 enriched 日期分区。
 
     实时 flush 写入的当日分区行数与 daily 相同, 但收盘价可能停留在收盘集合
-    竞价前的快照 (实测: TickFlow 实时端点收盘后仍长期返回旧价, 3392/5554 只
+    竞价前的快照 (实测: 实时快照收盘后仍长期返回旧价, 3392/5554 只
     股票当日收盘价与官方日线不符), #223 的行数校验识别不到。对最近若干交易日
     做值级比对: enriched.raw_close 与 daily.close 任一标的差超过半个最小报价
     单位即删分区, 由后续增量重算按官方日线全市场重建。
@@ -231,7 +232,6 @@ def run_now(
     #   付费档 + 今天有数据 → 实时行情接口拉一次覆写（1请求全市场）
     #   有历史数据 → batch K-line API 补齐缺口
     #   无任何数据 → batch K-line API 拉首次 1 年
-    from datetime import date as _date
     from datetime import datetime as _dt
     from datetime import timedelta as _td
     latest_daily = repo.latest_daily_date()
@@ -314,22 +314,6 @@ def run_now(
             preview = ", ".join(repair_failed_symbols[:10])
             more = "" if len(repair_failed_symbols) <= 10 else f" 等 {len(repair_failed_symbols)} 只"
             stage_errors.append(f"日K修复有 {len(repair_failed_symbols)} 只标的拉取失败: {preview}{more}")
-    elif (
-        today_exists
-        and stale_day is None
-        and capset.has(Cap.QUOTE_POOL)
-        and _prefs.get_daily_data_provider() == "tickflow"
-    ):
-        # 付费档:今天有数据(QuoteService 已落盘)→ 实时行情覆写,确保最新。
-        # stale_day 非空时禁用本分支: "只刷今天"会让停机日的盘中快照永久留存,
-        # 降级到下方 batch 路径从坏日起重拉。
-        # free/none 档无 quote.pool 能力,即便今天已有数据(如从 expert 降级),
-        # 也降级到下方 batch 路径刷新,避免调用无权限的实时行情接口。
-        emit("sync_daily", 12, f"获取日K [{today} ~ {today}] 实时行情…")
-        written_daily = kline_sync.sync_daily_by_quotes(repo)
-        new_daily_days = 1
-        emit("sync_daily", 45, f"日K 完成,{written_daily} 只标的")
-        logger.info("sync_daily: [%s ~ %s] live quotes, %d symbols", today, today, written_daily)
     elif latest_daily or stale_day:
         # 有历史 → batch 补齐缺口。
         # 也覆盖"今天已有数据但无实时行情权限(free/none)"的降级场景:
@@ -673,12 +657,10 @@ def run_now(
     minute_on = preferences.get_minute_sync_enabled()
     minute_days = preferences.get_minute_sync_days()
     written_minute = 0
-    # 门控口径与 api/kline._minute_allowed 一致: TickFlow 需 KLINE_MINUTE_BATCH
-    # 能力; 自定义源声明 minute 数据集即放行 (解析失败时跳过)。
-    _, minute_fallback, _minute_resolve_err = kline_sync._resolve_minute_provider(
+    _, _minute_resolve_err = kline_sync._resolve_minute_provider(
         kline_sync._selected_minute_provider_name()
     )
-    minute_allowed = _minute_resolve_err is None and (not minute_fallback or capset.has(Cap.KLINE_MINUTE_BATCH))
+    minute_allowed = _minute_resolve_err is None
     if minute_on and minute_allowed:
         minute_start = today - _td(days=minute_days)
         emit("sync_minute", 90, f"获取分钟K [{minute_start} ~ {today}]…")
@@ -1403,39 +1385,6 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
                             timezone="Asia/Shanghai"),
         id="depth_finalize",
         misfire_grace_time=3600,
-        replace_existing=True,
-    )
-
-    # 周期性能力重探: 付费 Key 中途过期/续费无需重启即可被发现。
-    # 只热更新 app.state.capabilities(API 端点、盘后管道 _pipeline_then_refresh 均读它);
-    # 档位变化记 WARNING, 让「Key 失效」在日志/前端可见, 不再静默按旧档位打 403 端点。
-    def _reprobe_capabilities():
-        from app.tickflow.policy import detect_capabilities, tickflow_selected, tier_label
-
-        if not tickflow_selected():
-            return
-        app_state = _get_app_state()
-        if app_state is None:
-            return
-        try:
-            old = getattr(app_state, "capabilities", None)
-            old_n = len(old.all()) if old else -1
-            new_capset = detect_capabilities(force=True)
-            app_state.capabilities = new_capset
-            new_n = len(new_capset.all())
-            if old_n != new_n:
-                logger.warning(
-                    "能力集变化: %d → %d capabilities (档位=%s)。Key 过期/续费或端点波动, "
-                    "已热更新 app.state.capabilities。", old_n, new_n, tier_label(),
-                )
-        except Exception as e:  # noqa: BLE001
-            logger.warning("周期能力重探失败(保留现有能力集): %s", e)
-
-    scheduler.add_job(
-        _reprobe_capabilities,
-        trigger=IntervalTrigger(minutes=60),
-        id="reprobe_capabilities",
-        misfire_grace_time=600,
         replace_existing=True,
     )
 

@@ -20,22 +20,28 @@ from app.market_repository import DataStore, KlineRepository
 def isolated_settings(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     preferences._invalidate_cache()
-    preferences.save({"minute_data_provider": "tickflow"})
+    preferences.save({"minute_data_provider": "gxquotes", "provider_routes_version": 3})
+    monkeypatch.setitem(loader._PROVIDERS, "gxquotes", SimpleNamespace(config=SimpleNamespace(datasets={"minute": {}})))
+    monkeypatch.setitem(loader._PLUGIN_STATUS, "gxquotes", {
+        "origin": "builtin", "available": True, "datasets": ["minute"], "version": "1"
+    })
     monkeypatch.setattr(secrets_store, "_cache", None)
     monkeypatch.setattr(secrets_store, "_cache_sig", None)
     yield
     preferences._invalidate_cache()
 
 
-@pytest.mark.parametrize("change", ["unrelated", "route", "key", "endpoint", "basis"])
+@pytest.mark.parametrize("change", ["unrelated", "route", "version", "endpoint", "basis"])
 def test_backward_sync_checks_only_active_source_before_each_write(tmp_path, monkeypatch, change):
     repo = KlineRepository(DataStore(tmp_path))
     caps = CapabilitySet()
     caps.grant(Cap.KLINE_MINUTE_BATCH)
     symbol = "600000.SH"
+    if change != "basis":
+        kline_sync.minute_adjust.mark_minute_basis_raw(tmp_path)
     first = datetime(2026, 11, 2, 9, 31)
     second = first.replace(minute=32)
-    secrets_store.save({"tickflow_api_key": "fixture-key"})
+    secrets_store.save({"gxquotes_gateway_url": "https://quotes.example"})
 
     def fetch(_symbols, *, on_segment, **_):
         def persist(dt):
@@ -46,13 +52,13 @@ def test_backward_sync_checks_only_active_source_before_each_write(tmp_path, mon
             preferences.set_ui_prefs({"theme": "dark"})
             preferences.set_financial_sync_time("metrics", "2026-11-02T20:00:00")
             preferences.save({"daily_data_provider": "other", "minute_sync_days": 10})
-            secrets_store.save({"ai_model": "fixture", "tickflow_api_key": "fixture-key"})
+            secrets_store.save({"ai_model": "fixture", "gxquotes_gateway_url": "https://quotes.example"})
         elif change == "route":
             preferences.save({"minute_data_provider": "other"})
-        elif change == "key":
-            secrets_store.save({"tickflow_api_key": "fixture-key-2"})
+        elif change == "version":
+            loader._PLUGIN_STATUS["gxquotes"]["version"] = "2"
         elif change == "endpoint":
-            secrets_store.save({"tickflow_base_url": "https://other.example"})
+            secrets_store.save({"gxquotes_gateway_url": "https://other.example"})
         else:
             kline_sync.minute_adjust.mark_minute_basis_raw(tmp_path)
         persist(second)
@@ -80,7 +86,7 @@ def test_plugin_stamp_tracks_selected_key_and_running_version(monkeypatch):
     monkeypatch.setenv("FIXTURE_MINUTE_KEY", "fixture-env-value")
     preferences.save({"minute_data_provider": name})
     first = kline_sync.minute_source_stamp()
-    secrets_store.save({"tickflow_api_key": "other", "ai_model": "other"})
+    secrets_store.save({"other_api_key": "other", "ai_model": "other"})
     assert kline_sync.minute_source_stamp() == first
     secrets_store.save({f"{name}_api_key": "fixture-local-value"})
     second = kline_sync.minute_source_stamp()
@@ -136,7 +142,7 @@ def test_mixed_assets_cannot_restart_with_new_source_between_groups(tmp_path, mo
     def fetch(symbols, *, on_segment, **_):
         fetched.extend(symbols)
         on_segment(pl.DataFrame({"symbol": symbols, "datetime": datetime(2026, 11, 2, 9, 31), "close": 1.0}))
-        secrets_store.save({"tickflow_api_key": "fixture-replacement"})
+        secrets_store.save({"gxquotes_gateway_url": "https://new.example"})
 
     monkeypatch.setattr(kline_sync, "sync_minute_batch", fetch)
     with pytest.raises(WorkBusyError, match="分钟数据源配置已变化"):

@@ -8,8 +8,6 @@
 from __future__ import annotations
 
 import contextlib
-import hashlib
-import json
 import logging
 import shutil
 import time
@@ -27,28 +25,19 @@ from app.data_providers.minute_normalizer import (
     CANONICAL_MINUTE_COLS as CANONICAL_MINUTE_COLS,
 )
 from app.data_providers.minute_normalizer import (
-    _compact_klines_to_df,
-    _datetime_to_ms,
     _enforce_minute_beijing_wallclock,
     _normalize_minute,
     _timestamp_to_beijing_datetime,
 )
 from app.data_providers.minute_stream import iter_minute_frames
 from app.indicators.pipeline import filter_halt_days
-from app.market_time import CN_TZ, cn_now, cn_today
+from app.market_time import CN_TZ, cn_now
 from app.parquet import parquet_glob, scan_daily_parquet
 from app.services import minute_adjust, preferences
 from app.services.shared_work import SharedWork, WorkBusyError
 from app.data_providers.runtime import Cap, CapabilitySet
-from app.tickflow.client import get_client
-from app.data_providers.rate_limits import chunked, resolve_limit, sleep_between_batches
+from app.data_providers.rate_limits import resolve_limit
 from app.market_repository import KlineRepository, replace_with_retry
-from app.tickflow.request_guard import (
-    SDKCallTimeoutError as SDKCallTimeoutError,
-)
-from app.tickflow.request_guard import (
-    _sdk_call_with_deadline,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +49,7 @@ def _log_cap_unavailable(cap_id: str, action: str) -> None:
     """门禁未通过时记一条带生效源的日志。
 
     原实现是静默 return —— 切换数据源后「什么都没发生」且无迹可循。
-    带源标签后可一眼看出是路由到不可用源, 还是 TickFlow 档位不足。
+    标注当前来源和不可用能力。
     """
     try:
         from app.data_providers.capabilities import capability_gate
@@ -201,82 +190,6 @@ def _normalize_bare_symbols(
     return out, resolved, skipped
 
 
-def sync_daily_batch(symbols: list[str],
-                     count: int | None = None,
-                     batch_size: int | None = None,
-                     rpm: int | None = None,
-                     start_time: datetime | None = None,
-                     end_time: datetime | None = None,
-                     on_chunk_done: Callable[[int, int], None] | None = None,
-                     failed_out: list[str] | None = None) -> pl.DataFrame:
-    """批量拉取多股日 K。
-
-    优先使用 start_time / end_time 区间 + count=10000,确保覆盖完整时间段。
-    仅传 count 时按条数回溯。
-
-    failed_out: 可选出参。拉取失败的分块标的会追加进该 list, 供上层判定「部分失败」
-                而非静默当成功(某分块断网 → 这些标的本轮未更新, 保持旧数据)。
-    """
-    if preferences.get_daily_data_provider() != "tickflow":
-        raise DailySourceUnavailableError("日K数据源已变化，请重试")
-    tf = get_client()
-    out: list[pl.DataFrame] = []
-    chunks = chunked(symbols, batch_size)
-    failed_syms: list[str] = []
-
-    for i, chunk in enumerate(chunks):
-        sleep_between_batches(i, rpm)
-        try:
-            if start_time and end_time:
-                raw = _sdk_call_with_deadline(lambda: tf.klines.batch(
-                    chunk, period="1d", adjust="none",
-                    start_time=_datetime_to_ms(start_time),
-                    end_time=_datetime_to_ms(end_time),
-                    count=10000,
-                    as_dataframe=False, show_progress=False,
-                ))
-            else:
-                raw = _sdk_call_with_deadline(lambda: tf.klines.batch(
-                    chunk, period="1d", count=count or 250, adjust="none",
-                    as_dataframe=False, show_progress=False))
-        except SDKCallTimeoutError as e:
-            logger.warning("batch fetch timed out for %d symbols (chunk %d/%d): %s",
-                           len(chunk), i + 1, len(chunks), e)
-            failed_syms.extend(chunk)
-            if on_chunk_done:
-                # 心跳: 分块失败也推进进度/取消检查点, 防持续超时的同步
-                # 长时间无上报(reap 误判)且协作取消无边界可退出。
-                on_chunk_done(i + 1, len(chunks))
-            continue
-        except Exception as e:  # noqa: BLE001
-            logger.warning("batch fetch failed for %d symbols (chunk %d/%d): %s",
-                           len(chunk), i + 1, len(chunks), e)
-            failed_syms.extend(chunk)
-            continue
-
-        # False 直转: timestamp(UTC 毫秒) → 北京墙钟 datetime 列,
-        # _normalize_daily 将 datetime 映射为 date — 与 SDK True 路径的
-        # trade_date 字符串列同口径 (fromtimestamp(ts/1000, Asia/Shanghai))。
-        seg = _compact_klines_to_df(raw)
-        if not seg.is_empty():
-            seg = seg.with_columns(_timestamp_to_beijing_datetime(pl.col("timestamp")).alias("datetime")).drop("timestamp")
-            out.append(_normalize_daily(seg))
-
-        if on_chunk_done:
-            on_chunk_done(i + 1, len(chunks))
-
-    # 部分失败可见化: 聚合一条 WARNING(而非只有逐块 debug/warning), 并回传出参。
-    if failed_syms:
-        logger.warning("日K批量同步部分失败: %d/%d 标的未获取, 本轮保持旧数据 (样例: %s)",
-                       len(failed_syms), len(symbols), failed_syms[:10])
-        if failed_out is not None:
-            failed_out.extend(failed_syms)
-
-    if not out:
-        return pl.DataFrame()
-    return pl.concat(out, how="diagonal_relaxed")
-
-
 def iter_custom_daily_frames(provider, symbols, *, asset_type="stock", **kwargs):
     """复用流式/单帧插件契约; 旧股票插件可继续省略 asset_type 参数。"""
     if asset_type != "stock":
@@ -298,8 +211,6 @@ def daily_available(capset: CapabilitySet) -> bool:
     from app.data_providers import custom
 
     name = preferences.get_daily_data_provider()
-    if name == "tickflow":
-        return capset.has(Cap.KLINE_DAILY_BATCH)
     return bool(name) and custom.provider_has_dataset(name, "daily")
 
 
@@ -307,8 +218,6 @@ def adj_factor_available(capset: CapabilitySet) -> bool:
     from app.data_providers import custom
 
     name = preferences.get_adj_factor_provider()
-    if name == "tickflow":
-        return capset.has(Cap.ADJ_FACTOR)
     return bool(name) and custom.provider_has_dataset(name, "adj_factor")
 
 
@@ -324,28 +233,14 @@ def iter_daily_frames(
     provider_name = preferences.get_daily_data_provider()
     logger.info("日K修补取数: provider=%s asset=%s symbols=%d start=%s end=%s",
                 provider_name, asset_type, len(symbols), start_time.isoformat(), end_time.isoformat())
-    if provider_name != "tickflow":
-        if not provider_name or not custom.provider_has_dataset(provider_name, "daily"):
-            raise DailySourceUnavailableError("当前日K数据源不可用, 请检查数据源配置")
-        for frame in iter_custom_daily_frames(
-            custom.get_provider(provider_name), symbols, asset_type=asset_type,
-            start_time=start_time, end_time=end_time, on_chunk_done=on_chunk_done,
-        ):
-            if not frame.is_empty():
-                yield frame.with_columns(pl.lit(provider_name).alias("source"))
-        return
-    if not capset.has(Cap.KLINE_DAILY_BATCH):
+    if not provider_name or not custom.provider_has_dataset(provider_name, "daily"):
         raise DailySourceUnavailableError("当前日K数据源不可用, 请检查数据源配置")
-    limit = resolve_limit(capset, Cap.KLINE_DAILY_BATCH, default_batch=100)
-    failures: list[str] = []
-    frame = sync_daily_batch(
-        symbols, start_time=start_time, end_time=end_time,
-        batch_size=limit.batch, rpm=limit.rpm, on_chunk_done=on_chunk_done, failed_out=failures,
-    )
-    if failures:
-        raise RuntimeError(f"日K获取失败: {', '.join(failures[:10])}")
-    if not frame.is_empty():
-        yield frame
+    for frame in iter_custom_daily_frames(
+        custom.get_provider(provider_name), symbols, asset_type=asset_type,
+        start_time=start_time, end_time=end_time, on_chunk_done=on_chunk_done,
+    ):
+        if not frame.is_empty():
+            yield frame.with_columns(pl.lit(provider_name).alias("source"))
 
 
 def sync_and_persist_daily_batch(
@@ -399,79 +294,49 @@ def sync_and_persist_daily_batch(
         return _finalize(0)
 
     provider_name = preferences.get_daily_data_provider()
-    if provider_name != "tickflow":
-        from app.data_providers import custom as custom_sources
-        if custom_sources.provider_has_dataset(provider_name, "daily"):
-            provider = custom_sources.get_provider(provider_name)
-            end_time = end_date or datetime.now()
-            days = count or 365
-            start_time = start_date or (end_time - timedelta(days=days))
-            iter_daily = getattr(provider, "iter_daily", None)
-            if callable(iter_daily):
+    from app.data_providers import custom as custom_sources
+    if custom_sources.provider_has_dataset(provider_name, "daily"):
+        provider = custom_sources.get_provider(provider_name)
+        end_time = end_date or datetime.now()
+        days = count or 365
+        start_time = start_date or (end_time - timedelta(days=days))
+        iter_daily = getattr(provider, "iter_daily", None)
+        if callable(iter_daily):
 
-                def _tracking_chunks(chunks):
-                    for df in chunks:
-                        if not df.is_empty() and "symbol" in df.columns:
-                            seen.update(df["symbol"].cast(pl.Utf8).unique().to_list())
-                        yield df.with_columns(pl.lit(provider_name).alias("source"))
+            def _tracking_chunks(chunks):
+                for df in chunks:
+                    if not df.is_empty() and "symbol" in df.columns:
+                        seen.update(df["symbol"].cast(pl.Utf8).unique().to_list())
+                    yield df.with_columns(pl.lit(provider_name).alias("source"))
 
-                written = _persist_daily_chunks(
-                    _tracking_chunks(iter_daily(
-                        symbols,
-                        start_time=start_time,
-                        end_time=end_time,
-                        on_chunk_done=on_chunk_done,
-                    )),
-                    repo,
-                )
-                if written:
-                    repo.refresh_view("kline_daily", parquet_glob(repo.store.data_dir / "kline_daily"))
-                return _finalize(written)
-            df = provider.get_daily(
-                symbols,
-                start_time=start_time,
-                end_time=end_time,
-                on_chunk_done=on_chunk_done,
+            written = _persist_daily_chunks(
+                _tracking_chunks(iter_daily(
+                    symbols,
+                    start_time=start_time,
+                    end_time=end_time,
+                    on_chunk_done=on_chunk_done,
+                )),
+                repo,
             )
-            if df.is_empty():
-                return _finalize(0)
-            if "symbol" in df.columns:
-                seen.update(df["symbol"].cast(pl.Utf8).unique().to_list())
-            repo.append_daily(df.with_columns(pl.lit(provider_name).alias("source")))
-            d = repo.store.data_dir
-            repo.refresh_view("kline_daily", parquet_glob(d / "kline_daily"))
-            return _finalize(df.height)
-        _log_cap_unavailable("daily", "日K同步")
-        return _finalize(0)
-
-    if not capset.has(Cap.KLINE_DAILY_BATCH):
-        _log_cap_unavailable("daily", "日K同步")
-        return _finalize(0)
-
-    limit = resolve_limit(capset, Cap.KLINE_DAILY_BATCH, default_batch=100)
-
-    end_time = end_date or datetime.now()
-    start_time = start_date or (end_time - timedelta(days=365))
-
-    df = sync_daily_batch(
-        symbols, count=count, batch_size=limit.batch, rpm=limit.rpm,
-        start_time=start_time, end_time=end_time,
-        on_chunk_done=on_chunk_done,
-        failed_out=failed_syms,
-    )
-
-    if not df.is_empty() and "symbol" in df.columns:
-        seen.update(df["symbol"].cast(pl.Utf8).unique().to_list())
-
-    if df.is_empty():
-        return _finalize(0)
-
-    repo.append_daily(df)
-
-    d = repo.store.data_dir
-    repo.refresh_view("kline_daily", parquet_glob(d / "kline_daily"))
-
-    return _finalize(df.height)
+            if written:
+                repo.refresh_view("kline_daily", parquet_glob(repo.store.data_dir / "kline_daily"))
+            return _finalize(written)
+        df = provider.get_daily(
+            symbols,
+            start_time=start_time,
+            end_time=end_time,
+            on_chunk_done=on_chunk_done,
+        )
+        if df.is_empty():
+            return _finalize(0)
+        if "symbol" in df.columns:
+            seen.update(df["symbol"].cast(pl.Utf8).unique().to_list())
+        repo.append_daily(df.with_columns(pl.lit(provider_name).alias("source")))
+        d = repo.store.data_dir
+        repo.refresh_view("kline_daily", parquet_glob(d / "kline_daily"))
+        return _finalize(df.height)
+    _log_cap_unavailable("daily", "日K同步")
+    return _finalize(0)
 
 
 def _persist_daily_chunks(chunks, repo: KlineRepository) -> int:
@@ -535,63 +400,6 @@ def _sweep_stale_daily_staging(staging_base, max_age_s: int = 24 * 60 * 60) -> N
                 shutil.rmtree(run_dir)
         except OSError:
             logger.warning("failed to clean stale daily staging: %s", run_dir)
-
-
-def sync_daily_by_quotes(repo: KlineRepository) -> int:
-    """用实时行情接口拉全市场当日数据,覆写 kline_daily 今天分区。
-
-    一个请求覆盖 ~5500 只股票,比 batch K-line 快几个数量级。
-    返回写入的行数。
-    """
-    from datetime import date as _date
-
-    from app.tickflow.client import get_client
-
-    if preferences.get_daily_data_provider() != "tickflow":
-        return 0
-    tf = get_client()
-    try:
-        resp = tf.quotes.get_by_universes(universes=["CN_Equity_A"])
-    except Exception as e:
-        logger.warning("get_by_universes failed: %s", e)
-        return 0
-
-    if not resp:
-        logger.warning("get_by_universes returned empty")
-        return 0
-
-    records = []
-    for q in resp:
-        ext = q.get("ext") or {}
-        records.append({
-            "symbol": q.get("symbol"),
-            "open": q.get("open"),
-            "high": q.get("high"),
-            "low": q.get("low"),
-            "close": q.get("last_price"),
-            "volume": q.get("volume"),
-            "amount": q.get("amount"),
-            # 快照时刻标记: data_integrity 靠 quote_ts 区分盘中快照与盘后权威历史,
-            # 缺失会让盘中覆写的分区在停机后被当成完整历史, 永远不进修复。
-            "quote_ts": q.get("timestamp"),
-        })
-
-    df = pl.DataFrame(records)
-    if df.is_empty():
-        return 0
-    df = df.with_columns(pl.col("quote_ts").cast(pl.Int64, strict=False))
-
-    # 分区日期用北京交易日 (与 quote_service._build_daily 的 cn_today 一致),
-    # 避免 UTC 服务器在盘中把日分区写成服务器本地日期。
-    today = cn_today()
-    daily_df = df.with_columns(pl.lit(today).cast(pl.Date).alias("date"))
-
-    # 过滤停牌 (open/high 为 0; close 可能被填充为前收盘价, 不能用全零判断)
-    daily_df = filter_halt_days(daily_df)
-
-    repo.flush_live_daily(daily_df)
-    logger.info("sync_daily_by_quotes: %d symbols flushed for %s", daily_df.height, today)
-    return daily_df.height
 
 
 # 除权事件明细列 (可选, 缺省为 null): 等差显示投影 (原始价 - Σ未来每股分红,
@@ -709,7 +517,7 @@ def sync_adj_factor(symbols: list[str], repo: KlineRepository,
                     end_time: datetime | None = None,
                     on_chunk_done: Callable[[int, int], None] | None = None,
                     asset_type: str = "stock") -> tuple[int, list[str]]:
-    """同步除权因子(Starter+)。SDK 接口:`tf.klines.ex_factors(symbols=...)`。
+    """同步所选来源的除权因子。
 
     支持增量: 传 start_time/end_time 只拉取该时间范围内的新除权事件。
     返回 (写入行数, 受影响的 symbol 列表) — 供 enriched 局部重算使用。
@@ -720,80 +528,19 @@ def sync_adj_factor(symbols: list[str], repo: KlineRepository,
         return 0, []
 
     provider_name = preferences.get_adj_factor_provider()
-    if provider_name != "tickflow":
-        from app.data_providers import custom as custom_sources
-        if not provider_name or not custom_sources.provider_has_dataset(provider_name, "adj_factor"):
-            _log_cap_unavailable("adj_factor", "除权因子同步")
-            return 0, []
-        provider = custom_sources.get_provider(provider_name)
-        new_data = provider.get_adj_factors(
-            symbols, start_time=start_time, end_time=end_time,
-            asset_type=asset_type, on_chunk_done=on_chunk_done,
-        )
-        if new_data.is_empty():
-            return 0, []
-        factor_dir = "adj_factor_etf" if asset_type == "etf" else "adj_factor"
-        return _merge_adj_factor_store(repo.store.data_dir / factor_dir / "all.parquet", new_data)
-
-    if not capset.has(Cap.ADJ_FACTOR):
+    from app.data_providers import custom as custom_sources
+    if not provider_name or not custom_sources.provider_has_dataset(provider_name, "adj_factor"):
         _log_cap_unavailable("adj_factor", "除权因子同步")
         return 0, []
-
-    tf = get_client()
-    limit = resolve_limit(
-        capset,
-        Cap.ADJ_FACTOR,
-        default_batch=50,
-        default_rpm=30,
-        default_rpm_when_unset=False,
+    provider = custom_sources.get_provider(provider_name)
+    new_data = provider.get_adj_factors(
+        symbols, start_time=start_time, end_time=end_time,
+        asset_type=asset_type, on_chunk_done=on_chunk_done,
     )
-
-    # 构建 SDK 参数 (False: _normalize_adj_factor 的 dict 分支原生支持)
-    sdk_kwargs: dict = {"as_dataframe": False, "batch_size": limit.batch, "show_progress": False}
-    if start_time:
-        sdk_kwargs["start_time"] = _datetime_to_ms(start_time)
-    if end_time:
-        sdk_kwargs["end_time"] = _datetime_to_ms(end_time)
-
-    chunks = chunked(symbols, limit.batch)
-    all_dfs: list[pl.DataFrame] = []
-    failed_syms: list[str] = []
-
-    for i, chunk in enumerate(chunks):
-        sleep_between_batches(i, limit.rpm)
-        try:
-            raw = _sdk_call_with_deadline(lambda: tf.klines.ex_factors(chunk, **sdk_kwargs))
-            normalized = _normalize_adj_factor(raw)
-            if not normalized.is_empty():
-                all_dfs.append(normalized)
-            logger.debug("adj_factor chunk %d/%d: %d symbols", i + 1, len(chunks), len(chunk))
-        except SDKCallTimeoutError as e:
-            # on_chunk_done 在 try 外, 成败都会走到 → 心跳/取消检查点不缺
-            logger.warning("adj_factor chunk %d/%d timed out: %s", i + 1, len(chunks), e)
-            failed_syms.extend(chunk)
-        except Exception as e:  # noqa: BLE001
-            logger.warning("adj_factor chunk %d/%d failed: %s", i + 1, len(chunks), e)
-            failed_syms.extend(chunk)
-
-        if on_chunk_done:
-            on_chunk_done(i + 1, len(chunks))
-
-    # 部分失败可见化: 失败分块的标的不在 affected 里 → enriched 不会重算它们,
-    # 它们会保持**旧的前复权价**直到下次成功同步。聚合一条 WARNING 让其可见。
-    if failed_syms:
-        logger.warning("adj_factor 同步部分失败: %d/%d 标的未获取复权因子, 将保持旧复权价 (样例: %s)",
-                       len(failed_syms), len(symbols), failed_syms[:10])
-
-    if not all_dfs:
+    if new_data.is_empty():
         return 0, []
-
-    new_data = pl.concat(all_dfs, how="diagonal_relaxed") if len(all_dfs) > 1 else all_dfs[0]
-
     factor_dir = "adj_factor_etf" if asset_type == "etf" else "adj_factor"
-    added, affected = _merge_adj_factor_store(repo.store.data_dir / factor_dir / "all.parquet", new_data)
-    logger.info("adj_factor merged: +%d new rows, %d changed symbols, %d fetched / %d symbols",
-                added, len(affected), new_data.height, len(symbols))
-    return added, affected
+    return _merge_adj_factor_store(repo.store.data_dir / factor_dir / "all.parquet", new_data)
 
 
 # ===== 分钟 K 同步 =====
@@ -838,12 +585,7 @@ def _write_minute_partition(df: pl.DataFrame, minute_dir: Path, *, missing_only:
 
 
 def _selected_minute_provider_name() -> str:
-    """识别偏好 getter 静默回退的失效自定义分钟源。"""
-    saved = str(preferences.load().get("minute_data_provider", "tickflow") or "tickflow").lower()
-    selected = preferences.get_minute_data_provider()
-    if saved != "tickflow" and selected == "tickflow":
-        return f"unavailable:{saved}"
-    return selected
+    return preferences.get_minute_data_provider()
 
 
 def check_minute_write_basis(root: Path, provider: str) -> None:
@@ -863,49 +605,31 @@ class MinuteSourceStamp(NamedTuple):
 
 def minute_source_stamp() -> MinuteSourceStamp:
     """分钟请求只随当前分钟源、该源的配置和凭据失效。"""
-    from app import secrets_store
+    from app.data_providers import custom
     from app.config import settings
 
     name = _selected_minute_provider_name()
-    if name == "tickflow":
-        from app.tickflow.client import PAID_ENDPOINT
-
-        endpoint = secrets_store.load().get("tickflow_base_url") or PAID_ENDPOINT
-        config = (endpoint, secrets_store.get_tickflow_key())
-        fingerprint = hashlib.sha256(json.dumps(config).encode()).digest()
-    else:
-        from app.data_providers import custom
-
-        fingerprint = custom.minute_config_fingerprint(name)
+    fingerprint = custom.minute_config_fingerprint(name)
     return MinuteSourceStamp(settings.data_dir, name, fingerprint)
 
 
 def _resolve_minute_provider(
     provider_name: str,
-) -> tuple[object | None, bool, str | None]:
+) -> tuple[object | None, str | None]:
     """统一解析 custom minute provider, 把所有 resolver 调用纳入同一异常边界。
 
     供分钟拉取和落盘共用，解析失败统一返回错误，不跨源补数据。
 
-    返回 (provider, should_fallback_to_tickflow, error_msg):
-      - provider_name == "tickflow" → (None, True, None)
-      - 自定义源未配置 minute dataset 或解析失败 → (None, False, error_msg)
-      - 自定义源可用 → (provider, False, None)
-
-    只有用户明确选择 TickFlow 时才请求 TickFlow,避免静默跨源。
-    注意: provider.get_minute() 仍由调用方在自身 try 块内调用 (业务异常, 非解析异常)。
     """
-    if provider_name == "tickflow":
-        return (None, True, None)
     from app.data_providers import custom as custom_sources
     try:
         provider = custom_sources.get_provider(provider_name)
         datasets = provider.config.datasets
     except Exception as e:  # noqa: BLE001
-        return (None, False, str(e))
+        return (None, str(e))
     if "minute" not in datasets:
-        return (None, False, f"provider {provider_name} does not configure minute data")
-    return (provider, False, None)
+        return (None, f"provider {provider_name} does not configure minute data")
+    return (provider, None)
 
 
 def _try_custom_minute(
@@ -916,41 +640,13 @@ def _try_custom_minute(
     freq: str = "1m",
     on_chunk_done: Callable[[int, int, str], None] | None = None,
     on_segment: Callable[[pl.DataFrame], None] | None = None,
-) -> tuple[pl.DataFrame | None, bool]:
-    """尝试从自定义分钟源拉取。返回 (df, should_fallback_to_tickflow)。
-
-    返回契约:
-      (None, True)   → 用户明确选择 TickFlow
-      (df, False)    → 自定义源成功(含空 df)或失败 → 直接使用结果, 不回退
-
-    用户明确选择了自定义分钟源后,其请求失败或解析异常均 fail-closed;
-    避免自定义源增广的 batch 能力被误认为 TickFlow 原生权限,造成静默跨源请求。
-
-    resolver 异常边界由 _resolve_minute_provider 统一兜底; 业务调用
-    (provider.get_minute) 仍在本函数 try 块内, 与 resolver 异常分离
-    便于日志区分 ("resolution failed" vs "call failed")。
-
-    on_chunk_done 适配: 上层回调是 3 参 (cur, total, seg_label), provider
-    实现内部以 2 参 (cur, total) 调用。这里包装一层, provider 调 2 参时补
-    默认 seg_label="custom" 转发给上层, 保证进度展示不降级。
-    """
+) -> pl.DataFrame:
+    """从所选来源拉取分钟帧，并传递取消及进度回调。"""
     provider_name = _selected_minute_provider_name()
-    if provider_name.startswith("unavailable:"):
-        logger.warning("custom minute provider %s is unavailable; not falling back to TickFlow",
-                       provider_name.removeprefix("unavailable:"))
-        return (pl.DataFrame(), False)
-    provider, fallback, err = _resolve_minute_provider(provider_name)
-    if fallback:
-        if err is not None:
-            logger.warning(
-                "custom minute provider %s unavailable; not falling back to TickFlow: %s",
-                provider_name, err,
-            )
-            return (pl.DataFrame(), False)
-        return (None, True)
+    provider, err = _resolve_minute_provider(provider_name)
     if err is not None or provider is None:
         logger.warning("custom minute provider %s has no usable minute dataset: %s", provider_name, err)
-        return (pl.DataFrame(), False)
+        return pl.DataFrame()
 
     # 包装 on_chunk_done: provider 调 2 参 → 补 seg_label="custom" → 转发上层 3 参
     wrapped_cb: Callable[[int, int], None] | None = None
@@ -998,7 +694,7 @@ def _try_custom_minute(
                     on_segment(df)
         finally:
             stream.close()
-        return (pl.DataFrame(), False)
+        return pl.DataFrame()
 
     try:
         df = provider.get_minute(
@@ -1011,20 +707,20 @@ def _try_custom_minute(
         if callback_failed:
             raise
         logger.warning(
-            "custom minute provider %s call failed; not falling back to TickFlow: %s",
+            "custom minute provider %s call failed: %s",
             provider_name, e,
         )
-        return (pl.DataFrame(), False)
+        return pl.DataFrame()
     try:
         # 时区契约守卫: 插件/自定义源帧同样收口为北京墙钟 (CONTRIBUTING §3.3)
         df = _normalize_minute(df, source=provider_name)
     except Exception as e:  # noqa: BLE001
         logger.warning(
-            "custom minute provider %s datetime 契约校验失败; not falling back to TickFlow: %s",
+            "custom minute provider %s datetime 契约校验失败: %s",
             provider_name, e,
         )
-        return (pl.DataFrame(), False)
-    return (df, False)
+        return pl.DataFrame()
+    return df
 
 
 def sync_minute_batch(
@@ -1044,91 +740,32 @@ def sync_minute_batch(
 
     核心不拆网络请求。原生 iter_minute 由源管理标的分批、时间分段、限速、
     重试和有界输出;旧 get_minute 仍一次收到完整请求,返回一帧。
-    batch_size / rpm / count / segment_trading_days / raw_basis 为旧 TickFlow
-    调用兼容选项,仅交给 TickFlow Provider,不覆盖第三方源配置。
     on_chunk_done(cur,total,label) 转发源进度;回调异常原样透传以支持取消。
     on_segment 每收到一帧立即调用(并非固定时间段),用于有界流式落盘;
     不传时保持原返回契约,合并帧后返回 DataFrame。
     """
     if not symbols:
         return pl.DataFrame()
-    df, fallback = _try_custom_minute(
+    df = _try_custom_minute(
         symbols, start_time=start_time, end_time=end_time,
         asset_type=asset_type, freq="1m", on_chunk_done=on_chunk_done, on_segment=on_segment,
     )
-    if not fallback:
-        if on_segment is not None:
-            if df is not None and not df.is_empty():
-                on_segment(df)
-            return pl.DataFrame()
-        return df if df is not None else pl.DataFrame()
-
-    # 旧业务入口只转交选项;SDK 请求分批与时间分段由 TickFlow Provider 决定。
-    from app.data_providers.tickflow_provider import TickFlowMinuteOptions, TickFlowProvider
-
-    provider = TickFlowProvider(
-        minute_options=TickFlowMinuteOptions(
-            batch_size=batch_size, rpm=rpm, count=count,
-            segment_trading_days=segment_trading_days, raw_basis=raw_basis,
-        ),
-        minute_client=get_client(), minute_call=_sdk_call_with_deadline,
-        minute_progress=on_chunk_done,
-    )
-    stream = provider.iter_minute(symbols, start_time, end_time, asset_type=asset_type)
-    try:
-        if on_segment is not None:
-            for frame in stream:
-                on_segment(frame)
-            return pl.DataFrame()
-        parts = [frame for frame in stream if not frame.is_empty()]
-        return pl.concat(parts, how="diagonal_relaxed") if parts else pl.DataFrame()
-    finally:
-        stream.close()
+    return df
 
 
 def intraday_monitor_support(capset: CapabilitySet | None) -> dict[str, object]:
     """返回分时信号监控可用的数据能力和单轮标的上限。"""
     provider_name = _selected_minute_provider_name()
-    _, fallback, error = _resolve_minute_provider(provider_name)
+    _, error = _resolve_minute_provider(provider_name)
     if error is not None:
         logger.warning("minute provider resolution failed while checking monitor support: %s", error)
         return {
             "available": False, "source": None, "max_symbols": 0,
             "reason": "当前分钟数据源不可用，请检查数据源配置",
         }
-    if not fallback:
-        return {
-            "available": True, "source": "custom_minute", "max_symbols": 100,
-            "reason": "使用已配置的分钟数据插件",
-        }
-    if capset is None:
-        return {
-            "available": False, "source": None, "max_symbols": 0,
-            "reason": "需要分钟 K 或日内分时数据权限",
-        }
-    for cap, source in (
-        (Cap.INTRADAY_BATCH, "intraday_batch"),
-        (Cap.KLINE_MINUTE_BATCH, "minute_batch"),
-    ):
-        if capset.has(cap):
-            limits = capset.limits(cap)
-            return {
-                "available": True, "source": source,
-                "max_symbols": max(1, int(limits.batch or 100)) if limits else 100,
-                "reason": "日内分时数据可用" if cap == Cap.INTRADAY_BATCH else "分钟 K 数据可用",
-            }
-    for cap, source in (
-        (Cap.INTRADAY, "intraday_single"),
-        (Cap.KLINE_MINUTE_BY_SYMBOL, "minute_single"),
-    ):
-        if capset.has(cap):
-            return {
-                "available": True, "source": source, "max_symbols": 1,
-                "reason": "当前权限仅支持单标的分时监控",
-            }
     return {
-        "available": False, "source": None, "max_symbols": 0,
-        "reason": "需要分钟 K 或日内分时数据权限",
+        "available": True, "source": "custom_minute", "max_symbols": 100,
+        "reason": "使用已配置的分钟数据插件",
     }
 
 
@@ -1144,174 +781,22 @@ def fetch_intraday_monitor_batch(
 
     now = now or cn_now()
     start_time = now.replace(hour=9, minute=25, second=0, microsecond=0)
-    source = support["source"]
-    if source in {"custom_minute", "minute_batch"}:
-        limits = capset.limits(Cap.KLINE_MINUTE_BATCH) if capset and capset.has(Cap.KLINE_MINUTE_BATCH) else None
-        return sync_minute_batch(
-            symbols, start_time=start_time, end_time=now,
-            batch_size=limits.batch if limits else None,
-            rpm=limits.rpm if limits else None,
-        )
-
-    tf = get_client()
-    frames: list[pl.DataFrame] = []
-    try:
-        if source == "intraday_batch":
-            limits = capset.limits(Cap.INTRADAY_BATCH) if capset else None
-            raw = tf.klines.intraday_batch(
-                symbols, count=300, as_dataframe=False, show_progress=False,
-                batch_size=limits.batch if limits and limits.batch else 100,
-            )
-            df = _normalize_minute(_compact_klines_to_df(raw))
-        elif source == "intraday_single":
-            raw = tf.klines.intraday(symbols[0], count=300, as_dataframe=False)
-            df = _normalize_minute(_compact_klines_to_df(raw, default_symbol=symbols[0]))
-        elif source == "minute_single":
-            raw = tf.klines.get(symbols[0], period="1m", count=300, as_dataframe=False)
-            df = _normalize_minute(_compact_klines_to_df(raw, default_symbol=symbols[0]))
-        else:
-            df = pl.DataFrame()
-        if not df.is_empty():
-            frames.append(df)
-    except Exception as e:  # noqa: BLE001
-        logger.warning("intraday monitor fetch failed (%s, %d symbols): %s", source, len(symbols), e)
-        return pl.DataFrame()
-    return pl.concat(frames, how="diagonal_relaxed") if frames else pl.DataFrame()
-
-
-def fetch_intraday_full_market_burst(
-    symbols: list[str],
-    capset: CapabilitySet | None,
-    *,
-    count: int = 300,
-) -> tuple[pl.DataFrame, int]:
-    """全市场当日分钟K并发脉冲拉取 (盘中增量刷新专用, 不落盘)。
-
-    与 fetch_intraday_monitor_batch 的区别:
-    - 监控路径每轮只拉少量标的 (≤ batch 上限, 单请求);
-      本函数按 batch_size 把全市场切块后用线程池一次全部打出
-      (5546/200 = 28 并发), 配合 >=60s 的固定轮节奏, 任何 60s
-      滑动窗口至多一个脉冲 (28 < 48 安全 rpm)。
-    - 单块失败不拖垮整轮: 成功块照常返回落盘; 失败块立即单独重试一次,
-      仍失败则跳过该块 (本函数每轮拉全天, 下一轮天然自愈)。失败块过多
-      (>4, 系统性故障/限流风暴) 时跳过重试, 避免向已过载的服务端加压。
-
-    限流口径: 只用 intraday.batch 独立池 (Cap.INTRADAY_BATCH, Expert 专有),
-    不与 kline.minute.batch (盘后分钟同步) 共享配额。
-    返回 (当日全市场分钟K, 请求数)。
-    """
-    if not symbols or preferences.get_full_minute_data_provider() != "tickflow":
-        return (pl.DataFrame(), 0)
-    limits = capset.limits(Cap.INTRADAY_BATCH) if capset and capset.has(Cap.INTRADAY_BATCH) else None
-    batch_size = max(1, int(limits.batch) if limits and limits.batch else 200)
-    chunks = list(chunked(symbols, batch_size))
-    if not chunks:
-        return (pl.DataFrame(), 0)
-
-    from concurrent.futures import ThreadPoolExecutor
-
-    tf = get_client()
-
-    def _fetch(chunk: list[str]) -> tuple[list[pl.DataFrame], Exception | None]:
-        # 单块独立容错: 异常作为返回值上交而不是抛出, 避免一个块把整轮
-        # 已成功的数据一起拖垮 (pool.map 迭代中抛异常会废弃全部已收 frames)
-        try:
-            raw = tf.klines.intraday_batch(
-                chunk, count=count, as_dataframe=False, show_progress=False,
-                batch_size=len(chunk),
-            )
-            seg = _normalize_minute(_compact_klines_to_df(raw))
-            return ([seg] if not seg.is_empty() else [], None)
-        except Exception as e:
-            return ([], e)
-
-    frames: list[pl.DataFrame] = []
-    failed: list[list[str]] = []
-    with ThreadPoolExecutor(max_workers=min(len(chunks), 32)) as pool:
-        for chunk, (sub, err) in zip(chunks, pool.map(_fetch, chunks), strict=True):
-            if err is not None:
-                failed.append(chunk)
-            else:
-                frames.extend(sub)
-
-    requests = len(chunks)
-    if failed:
-        if len(failed) > 4:
-            missed = sum(len(chunk) for chunk in failed)
-            logger.warning(
-                "intraday burst: %d/%d chunks failed (%d symbols), systemic — skip retry, next round re-pulls full day",
-                len(failed), len(chunks), missed,
-            )
-        else:
-            logger.warning("intraday burst: %d/%d chunks failed, retrying once", len(failed), len(chunks))
-            for chunk in failed:
-                sub, err = _fetch(chunk)
-                requests += 1
-                if err is None:
-                    frames.extend(sub)
-                else:
-                    logger.warning(
-                        "intraday burst: chunk retry still failed, skip %d symbols this round: %s",
-                        len(chunk), err,
-                    )
-    if not frames:
-        return (pl.DataFrame(), requests)
-    return (pl.concat(frames, how="diagonal_relaxed"), requests)
-
-
-def fetch_intraday_universe_increment(
-    universe: str = "CN_Equity_A",
-    *,
-    count: int = 3,
-) -> tuple[pl.DataFrame, int]:
-    """全市场当日分钟K增量拉取 (盘中稳态轮专用, 不落盘)。
-
-    /v1/klines/intraday/universe: 传 universe ID 一次请求返回全市场每只标的
-    最新 count 根分钟K (服务端实测上限 3 根/标的), 替代稳态场景下 28 块并发
-    的 intraday.batch 脉冲 (请求量 28→1, 传输量 ~40 倍降)。缺口回补
-    (冷启动/长时间断档/全天修复) 仍走 fetch_intraday_full_market_burst。
-    返回 (增量分钟K, 请求数); 拉取失败返回空 df 由调用方按失败轮处理。
-
-    as_dataframe=False: raw 的 CompactKlineData 已按列组织 (字段→数组),
-    直接用列数组建 polars 帧 — 无 pandas 中转、无逐行转换、无 _resolve_names
-    名称解析, 全市场单轮本地转换 ~1.1s → ~0.1s。时区/dtype/列序契约
-    复用 _normalize_minute (timestamp→北京墙钟 datetime, 输出 canonical 8 列)。
-    """
-    if preferences.get_full_minute_data_provider() != "tickflow":
-        return (pl.DataFrame(), 0)
-    tf = get_client()
-    try:
-        raw = tf.klines.intraday_universe(universe, count=count, as_dataframe=False)
-    except Exception as e:
-        logger.warning("intraday universe fetch failed (%s): %s", universe, e)
-        return (pl.DataFrame(), 0)
-    seg = _compact_klines_to_df(raw)
-    if seg.is_empty():
-        return (pl.DataFrame(), 0)
-    return (_normalize_minute(seg), 1)
+    return sync_minute_batch(symbols, start_time=start_time, end_time=now)
 
 
 def _resolve_full_minute_provider(
     provider_name: str,
-) -> tuple[object | None, bool, str | None]:
-    """解析全量分钟生效的自定义源。返回 (provider, should_use_tickflow, error_msg):
-返回 (provider, should_use_tickflow, error_msg):
-
-    - 明确选择 tickflow → (None, True, None)
-    - 自定义源缺少 full_minute 或解析失败 → (None, False, error_msg)
-    - 成功 → (provider, False, None)
-    """
-    if provider_name == "tickflow":
-        return (None, True, None)
+) -> tuple[object | None, str | None]:
+    """选择支持盘中全量分钟的数据源。"""
     from app.data_providers import custom as custom_sources
     try:
         provider = custom_sources.get_provider(provider_name)
         datasets = provider.config.datasets
     except Exception as e:  # noqa: BLE001
-        return (None, False, str(e))
+        return (None, str(e))
     if "full_minute" not in datasets:
-        return (None, False, f"provider {provider_name} does not configure full_minute data")
-    return (provider, False, None)
+        return (None, f"provider {provider_name} does not configure full_minute data")
+    return (provider, None)
 
 
 def fetch_intraday_custom_batch(
@@ -1368,7 +853,7 @@ def fetch_intraday_custom_latest(
     """自定义源全量分钟稳态增量轮 (不落盘)。
 
     provider 可选实现 get_intraday_latest(symbols=None, count) → 每只标的最新
-    count 根分钟K, 尽量单请求/低请求量 (TickFlow 的 intraday.universe 同义)。
+    count 根分钟K, 尽量单请求/低请求量。
     未实现返回 None — 调用方降级为仅修复轮模式。失败返回 (空 df, 0) 按空轮处理。
     """
     method = getattr(provider, "get_intraday_latest", None)
@@ -1414,7 +899,6 @@ def _fetch_minute_single(
 ) -> pl.DataFrame:
     """实时拉取单股单日分钟 K(不写入本地)。
 
-    优先使用当前自定义分钟源。只有明确选择 TickFlow 且具备原生权限时才请求 TickFlow；
     已选自定义源缺少能力或请求失败时 fail-closed，不混用来源。
     """
     from datetime import datetime
@@ -1424,32 +908,11 @@ def _fetch_minute_single(
     end_time = datetime(trade_date.year, trade_date.month, trade_date.day, 15, 5, 0, tzinfo=CN_TZ)
 
     # 按用户当前选择的分钟数据源路由，避免无提示跨源。
-    df, fallback = _try_custom_minute(
+    df = _try_custom_minute(
         [symbol], start_time=start_time, end_time=end_time,
         asset_type=asset_type, freq="1m",
     )
-    if not fallback:
-        # 见 sync_minute_batch 同分支注释: df 在此必非 None。
-        return df if df is not None else pl.DataFrame()
-
-    if not capset.has(Cap.KLINE_MINUTE_BY_SYMBOL):
-        return pl.DataFrame()
-
-    tf = get_client()
-    try:
-        raw = tf.klines.batch(
-            [symbol], period="1m",
-            start_time=_datetime_to_ms(start_time),
-            end_time=_datetime_to_ms(end_time),
-            count=10000,
-            adjust="none" if raw_basis else "forward",
-            as_dataframe=False, show_progress=False,
-        )
-    except Exception as e:
-        logger.warning("fetch_minute_single(%s, %s) failed: %s", symbol, trade_date, e)
-        return pl.DataFrame()
-
-    return _normalize_minute(_compact_klines_to_df(raw, default_symbol=symbol))
+    return df
 
 
 def fetch_adj_factor_single(
@@ -1461,25 +924,13 @@ def fetch_adj_factor_single(
     与 _apply_adj_factor / compute_enriched 的 factors 参数格式一致。
     """
     provider_name = preferences.get_adj_factor_provider()
-    if provider_name != "tickflow":
-        from app.data_providers import custom
+    from app.data_providers import custom
 
-        if provider_name and custom.provider_has_dataset(provider_name, "adj_factor"):
-            return custom.get_provider(provider_name).get_adj_factors(
-                [symbol], start_time=None, end_time=None, asset_type=asset_type,
-            )
-        return pl.DataFrame()
-    if capset is not None and not capset.has(Cap.ADJ_FACTOR):
-        return pl.DataFrame()
-    tf = get_client()
-    try:
-        raw = tf.klines.ex_factors([symbol], as_dataframe=False, show_progress=False)
-    except Exception as e:
-        logger.warning("fetch_adj_factor_single(%s) failed: %s", symbol, e)
-        if strict:
-            raise ProviderRequestError("复权因子获取失败") from e
-        return pl.DataFrame()
-    return _normalize_adj_factor(raw)
+    if provider_name and custom.provider_has_dataset(provider_name, "adj_factor"):
+        return custom.get_provider(provider_name).get_adj_factors(
+            [symbol], start_time=None, end_time=None, asset_type=asset_type,
+        )
+    return pl.DataFrame()
 
 
 def _as_beijing(d: datetime) -> datetime:
@@ -1627,14 +1078,12 @@ def sync_and_persist_minute(
     minute_provider = source_stamp.provider
     check_minute_write_basis(repo.store.data_dir, minute_provider)
     # 自定义源的能力和请求失败时都 fail-closed；共享能力集可能包含第三方源增补。
-    _, fallback, resolve_err = _resolve_minute_provider(minute_provider)
+    _, resolve_err = _resolve_minute_provider(minute_provider)
     if resolve_err is not None:
         logger.warning(
             "custom minute provider %s resolution failed at sync_and_persist_minute: %s",
             minute_provider, resolve_err,
         )
-        return 0
-    if fallback and not capset.has(Cap.KLINE_MINUTE_BATCH):
         return 0
 
     # 迁移:旧版 _normalize_minute 未转换 timestamp→datetime,导致全部 datetime 为 null
@@ -1821,8 +1270,8 @@ def reload_minute_day(
 
     source = minute_source_stamp()
     check_minute_write_basis(repo.store.data_dir, source.provider)
-    _, tickflow, error = _resolve_minute_provider(source.provider)
-    if error is not None or (tickflow and not capset.has(Cap.KLINE_MINUTE_BATCH)):
+    _, error = _resolve_minute_provider(source.provider)
+    if error is not None:
         raise ProviderRequestError("当前分钟数据源不可用，请检查数据源配置")
     data_dir = repo.store.data_dir
     raw_basis = minute_adjust.minute_basis_is_raw(data_dir)

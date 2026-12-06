@@ -16,8 +16,7 @@ import polars as pl
 from app.indicators.pipeline import compute_enriched
 from app.parquet import parquet_glob, scan_daily_parquet
 from app.services import kline_sync, preferences
-from app.data_providers.runtime import Cap, CapabilitySet
-from app.data_providers.rate_limits import chunked, min_batch, resolve_limit, sleep_between_batches
+from app.data_providers.runtime import CapabilitySet
 from app.market_repository import KlineRepository
 
 logger = logging.getLogger(__name__)
@@ -163,19 +162,8 @@ def _sync_custom_daily(
     on_chunk_done: Callable[[int, int], None] | None,
     persist_frame: Callable[[pl.DataFrame], int],
 ) -> int:
-    """日K源为自定义 provider 时接管指数/ETF 日K同步 (#502)。
-
-    与个股 sync_and_persist_daily_batch 同一路由语义, 路由判定在 TickFlow 能力
-    检查之前 —— 纯自定义源部署 (未配置 TickFlow) 也能同步指数/ETF。
-
-    仅明确选择 TickFlow 时返回 -1。其他源缺少能力或无数据时保留本地数据。
-
-    persist_frame 接收一帧原始日K并完成 append_*_daily + enriched 落盘,
-    返回行数 —— 指数/ETF 各自复用与 TickFlow 路径相同的落盘逻辑, 不另起一套。
-    """
+    """指数和 ETF 仅使用选中的日 K 来源，缺数时保留本地数据。"""
     provider_name = preferences.get_daily_data_provider()
-    if provider_name == "tickflow":
-        return -1
     from app.data_providers import custom as custom_sources
     if not custom_sources.provider_has_dataset(provider_name, "daily"):
         kline_sync._log_cap_unavailable("daily", f"{asset_label}日K同步")
@@ -242,46 +230,13 @@ def sync_and_persist_index_daily(
         del enriched
         return raw.height
 
-    # 自定义日K源优先接管指数日K (#502): 路由判定在 TickFlow 能力检查之前,
-    # 纯自定义源部署 (未配置 TickFlow) 也能同步。
-    custom_rows = _sync_custom_daily(
+    return _sync_custom_daily(
         repo, symbols,
         asset_type="index", asset_label="指数",
         start_time=start_time, end_time=end_time,
         on_chunk_done=on_chunk_done,
         persist_frame=_persist_index_frame,
     )
-    if custom_rows >= 0:
-        return custom_rows
-
-    if not capset.has(Cap.KLINE_DAILY_BATCH):
-        kline_sync._log_cap_unavailable("daily", "指数/ETF 日K同步")
-        return 0
-    limit = resolve_limit(capset, Cap.KLINE_DAILY_BATCH)
-    batch_size = min_batch(preferences.get_index_daily_batch_size(), limit)
-
-    total_rows = 0
-    chunks = chunked(symbols, batch_size)
-    for i, chunk in enumerate(chunks):
-        sleep_between_batches(i, limit.rpm)
-        raw = kline_sync.sync_daily_batch(
-            chunk,
-            count=count,
-            batch_size=None,
-            start_time=start_time,
-            end_time=end_time,
-        )
-        if raw.is_empty():
-            continue
-
-        total_rows += _persist_index_frame(raw)
-        logger.info("index/etf daily synced: %d/%d chunks, +%d rows", i + 1, len(chunks), raw.height)
-        if on_chunk_done:
-            on_chunk_done(i + 1, len(chunks))
-        del raw
-        gc.collect()
-    repo.refresh_index_views()
-    return total_rows
 
 
 def _load_etf_factors(repo: KlineRepository) -> pl.DataFrame:
@@ -403,42 +358,10 @@ def sync_and_persist_etf_daily(
         del enriched, local, hist
         return raw.height
 
-    # 自定义日K源优先接管 ETF 日K (#502), 语义与上方指数分支一致
-    custom_rows = _sync_custom_daily(
+    return _sync_custom_daily(
         repo, symbols,
         asset_type="etf", asset_label="ETF",
         start_time=start_time, end_time=end_time,
         on_chunk_done=on_chunk_done,
         persist_frame=_persist_etf_frame,
     )
-    if custom_rows >= 0:
-        return custom_rows
-
-    if not capset.has(Cap.KLINE_DAILY_BATCH):
-        kline_sync._log_cap_unavailable("daily", "ETF 日K同步")
-        return 0
-    limit = resolve_limit(capset, Cap.KLINE_DAILY_BATCH)
-    batch_size = min_batch(preferences.get_index_daily_batch_size(), limit)
-
-    total_rows = 0
-    chunks = chunked(symbols, batch_size)
-    for i, chunk in enumerate(chunks):
-        sleep_between_batches(i, limit.rpm)
-        raw = kline_sync.sync_daily_batch(
-            chunk,
-            count=count,
-            batch_size=None,
-            start_time=start_time,
-            end_time=end_time,
-        )
-        if raw.is_empty():
-            continue
-
-        total_rows += _persist_etf_frame(raw)
-        logger.info("etf daily synced: %d/%d chunks, +%d rows", i + 1, len(chunks), raw.height)
-        if on_chunk_done:
-            on_chunk_done(i + 1, len(chunks))
-        del raw
-        gc.collect()
-    repo.refresh_index_views()
-    return total_rows

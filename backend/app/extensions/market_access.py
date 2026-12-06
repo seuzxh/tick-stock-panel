@@ -23,26 +23,6 @@ def _to_finite_float(value: Any) -> float | None:
     return num if math.isfinite(num) else None
 
 
-def _normalize_tickflow_quote(item: Any) -> dict[str, Any] | None:
-    if not isinstance(item, dict):
-        return None
-    symbol = str(item.get("symbol") or "").strip().upper()
-    if not symbol:
-        return None
-    return {
-        "symbol": symbol,
-        "name": item.get("name"),
-        "last_price": _to_finite_float(item.get("last_price")),
-        "prev_close": _to_finite_float(item.get("prev_close")),
-        "open": _to_finite_float(item.get("open")),
-        "high": _to_finite_float(item.get("high")),
-        "low": _to_finite_float(item.get("low")),
-        "volume": _to_finite_float(item.get("volume")),
-        "amount": _to_finite_float(item.get("amount")),
-        "timestamp": item.get("timestamp"),
-    }
-
-
 class CoreMarketAccess:
     """Default ``MarketAccess`` backed by capability routing and local kline store."""
 
@@ -55,49 +35,30 @@ class CoreMarketAccess:
         from app.services import preferences
 
         provider_name = preferences.get_realtime_data_provider()
-        configured = str(preferences.load().get("realtime_data_provider") or "").strip().lower()
-        if configured and configured != "tickflow" and provider_name == "tickflow":
-            provider_name = configured
+        from app.data_providers import custom as custom_sources
 
-        if provider_name != "tickflow":
-            from app.data_providers import custom as custom_sources
-
-            if not custom_sources.provider_has_dataset(provider_name, "realtime"):
-                raise RuntimeError(
-                    f"当前实时数据源 '{provider_name}' 不可用或未声明 realtime 能力"
-                )
-            provider = custom_sources.get_provider(provider_name)
-            records = provider.get_realtime() or []
-            meta = getattr(provider, "last_realtime_meta", None)
-            partial_errors: tuple[str, ...] = ()
-            if isinstance(meta, dict) and meta.get("failed_batches"):
-                raw_errors = [str(e) for e in (meta.get("errors") or []) if e]
-                if not raw_errors:
-                    raw_errors = [
-                        f"{meta['failed_batches']}/{meta.get('total_batches', '?')} 批快照拉取失败"
-                    ]
-                partial_errors = tuple(raw_errors)
-                if not records:
-                    raise RuntimeError(
-                        f"全市场实时快照拉取失败: {'; '.join(partial_errors[:3])}"
-                    )
+        if not custom_sources.provider_has_dataset(provider_name, "realtime"):
+            raise RuntimeError(
+                f"当前实时数据源 '{provider_name}' 不可用或未声明 realtime 能力"
+            )
+        provider = custom_sources.get_provider(provider_name)
+        records = provider.get_realtime() or []
+        meta = getattr(provider, "last_realtime_meta", None)
+        partial_errors: tuple[str, ...] = ()
+        if isinstance(meta, dict) and meta.get("failed_batches"):
+            raw_errors = [str(e) for e in (meta.get("errors") or []) if e]
+            if not raw_errors:
+                raw_errors = [
+                    f"{meta['failed_batches']}/{meta.get('total_batches', '?')} 批快照拉取失败"
+                ]
+            partial_errors = tuple(raw_errors)
             if not records:
-                raise RuntimeError(f"实时数据源 '{provider_name}' 未返回任何行情快照")
-            return records, partial_errors
-
-        from app.tickflow.client import get_paid_realtime_client
-
-        tf = get_paid_realtime_client()
-        if tf is None:
-            raise RuntimeError("当前未配置可用的实时行情数据源")
-        resp = tf.quotes.get_by_universes(universes=["CN_Equity_A"]) or []
-        records = [
-            rec for item in resp
-            if (rec := _normalize_tickflow_quote(item)) is not None
-        ]
+                raise RuntimeError(
+                    f"全市场实时快照拉取失败: {'; '.join(partial_errors[:3])}"
+                )
         if not records:
-            raise RuntimeError("TickFlow 未返回任何 A 股实时行情快照")
-        return records, ()
+            raise RuntimeError(f"实时数据源 '{provider_name}' 未返回任何行情快照")
+        return records, partial_errors
 
     def get_vol_ma5_baseline(
         self, target_date: date, *, lookback_days: int = 5,

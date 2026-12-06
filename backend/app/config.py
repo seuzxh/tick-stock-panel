@@ -158,7 +158,7 @@ _PROJECT_ROOT = _project_root()
 _RESOURCE_ROOT = _resource_root()
 _ENV_FILE = Path(
     os.environ.get(
-        "TICKFLOW_ENV_FILE",
+        "TSP_ENV_FILE",
         str(_RESOURCE_ROOT / ".env") if not _IS_FROZEN else ".env",
     )
 )
@@ -224,7 +224,6 @@ class Settings(BaseSettings):
 
     # Market data providers
     kline_api_base_url: str = Field(default="", repr=False, exclude=True)
-    tickflow_api_key: str = Field(default="", description="留空启用 free 模式")
 
     # AI
     ai_provider: str = "openai_compat"
@@ -300,7 +299,6 @@ class Settings(BaseSettings):
     data_dir: Path = _user_data_root()
 
     # tiers.yaml 路径 — frozen: 资源目录内; 非 frozen: 项目根目录
-    tiers_yaml: Path = _RESOURCE_ROOT / "tiers.yaml" if _IS_FROZEN else _PROJECT_ROOT / "tiers.yaml"
 
     # 静态文件(前端 dist) — frozen: 资源目录的 static/; 非 frozen: frontend/dist
     static_dir: Path = _RESOURCE_ROOT / "static" if _IS_FROZEN else (_PROJECT_ROOT / "frontend" / "dist")
@@ -333,11 +331,6 @@ class Settings(BaseSettings):
             raise ValueError("strategy_run_all_first_return_s must be >= 0")
         return self
 
-    @property
-    def use_free_mode(self) -> bool:
-        """是否走 Free 模式。优先看 secrets.json,其次看 .env。"""
-        from app import secrets_store
-        return not secrets_store.get_tickflow_key()
 
 
 settings = Settings()

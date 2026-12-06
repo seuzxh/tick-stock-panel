@@ -1,9 +1,7 @@
 """Bind workbench stock data capabilities to independent providers."""
 
-import os
 from datetime import UTC, datetime
 
-from pydantic import ValidationError
 from tivelo_contracts.errors import ErrorCode, TiveloError
 
 from app.config import settings
@@ -16,57 +14,6 @@ from app.services import preferences
 
 class DailySourceError(TiveloError):
     """Daily routing failures with safe, user-facing messages."""
-
-
-def _tickflow_source(source, *, factors=False):
-    from tivelo_data.tickflow_daily import TickFlowDailyConfig
-
-    from app import secrets_store
-    from app.tickflow import client, policy
-    from app.data_providers.runtime import Cap, CapabilitySet
-    from app.data_providers.rate_limits import resolve_limit
-
-    # Preview reads only the routed mode and cached limits. Never start an API probe.
-    caps = policy.cached_tickflow_capabilities()
-    capability = Cap.ADJ_FACTOR if factors else Cap.KLINE_DAILY_BATCH
-    if caps is not None and not caps.has(capability):
-        raise TiveloError(
-            ErrorCode.UNSUPPORTED_CAPABILITY, "TickFlow access to this dataset is unavailable"
-        )
-    # A grant for this endpoint can exist on a custom subscription.
-    mode = (
-        "paid" if (factors and caps is not None) or client.current_mode() == "api_key" else "free"
-    )
-    if factors and mode != "paid":
-        raise TiveloError(
-            ErrorCode.UNSUPPORTED_CAPABILITY, "TickFlow factor access requires a paid connection"
-        )
-    endpoint = (
-        (client.paid_endpoint() if factors else client.current_endpoint())
-        if mode == "paid"
-        else os.environ.get("TICKFLOW_FREE_BASE_URL") or client.FREE_ENDPOINT
-    )
-    limit = resolve_limit(
-        caps or CapabilitySet(),
-        capability,
-        default_batch=50 if factors else 100,
-        default_rpm=60 if mode == "free" else 30,
-    )
-    try:
-        config = TickFlowDailyConfig(
-            mode=mode,
-            endpoint=endpoint,
-            credential_ref="TICKFLOW_API_KEY" if mode == "paid" else None,
-            batch=min(limit.batch, 100),
-            rpm=limit.rpm,
-        )
-    except (TypeError, ValidationError):
-        raise TiveloError(ErrorCode.CONTRACT_INVALID, "Invalid TickFlow source settings") from None
-    if factors:
-        from tivelo_data.tickflow_factors import TickFlowFactorProvider as Provider
-    else:
-        from tivelo_data.tickflow_daily import TickFlowDailyProvider as Provider
-    return Provider(source, config, resolve_token=lambda _: secrets_store.get_tickflow_key())
 
 
 def _bundled_source(source, *, factors=False):
@@ -131,7 +78,7 @@ def open_minute_source(store, source):
     check_workspace(store)
     if preferences.configured_minute_data_provider() != source.expected_provider:
         raise TiveloError(ErrorCode.DATA_CONFLICT, "The selected minute source changed")
-    if source.expected_provider == "tickflow" or custom_sources.is_builtin(source.expected_provider):
+    if custom_sources.is_builtin(source.expected_provider):
         raise TiveloError(ErrorCode.UNSUPPORTED_CAPABILITY, "Source has no declared HTTP minute adapter")
     selected = next(row for row in resolve_capability_sources() if row["id"] == "minute")
     if selected["source"] != source.expected_provider or not selected["usable"]:
@@ -156,8 +103,6 @@ def open_factor_source(store, source):
         raise TiveloError(ErrorCode.DATA_CONFLICT, "The selected factor source changed")
     if not hasattr(cn_daily, "CNFactorRequest"):
         raise TiveloError(ErrorCode.UNSUPPORTED_CAPABILITY, "This Tivelo Data release has no live factor adapter")
-    if source.expected_provider == "tickflow":
-        return _tickflow_source(source, factors=True)
     selected = next(row for row in resolve_capability_sources() if row["id"] == "adj_factor")
     if selected["source"] != source.expected_provider or not selected["usable"]:
         raise TiveloError(ErrorCode.SOURCE_UNAVAILABLE, "The selected factor source is unavailable")
@@ -191,8 +136,6 @@ def open_daily_source(store, source):
             ErrorCode.UNSUPPORTED_CAPABILITY,
             "GXQuotes 目前仅支持工作台行情，独立研究引擎暂不支持在线采集该源的日 K。请重新选择研究输入。",
         )
-    if source.expected_provider == "tickflow":
-        return _tickflow_source(source)
     if source.expected_provider in ("fuyao", "tdxquant"):
         return _bundled_source(source)
     if not custom_sources.provider_has_dataset(source.expected_provider, "daily"):

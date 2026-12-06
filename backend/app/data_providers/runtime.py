@@ -104,3 +104,10 @@ def detect_capabilities() -> CapabilitySet:
                 for cap in _DATASET_CAPS[row["id"]]:
                     result.grant(cap)
     return result
+
+
+def readiness_label() -> str:
+    from app.data_providers.capabilities import resolve_capability_sources
+
+    rows = resolve_capability_sources()
+    return f"已就绪 {sum(bool(row['usable']) for row in rows)}/{len(rows)}"

@@ -244,7 +244,10 @@ class MinuteRefreshService:
         t0 = time.perf_counter()
         state = self._state
         source = preferences.data_source_stamp()
+        from app.data_providers import custom as providers
+
         custom, provider_name = self._resolve_custom()
+        fingerprint = providers.minute_config_fingerprint(provider_name)
         root = self._repo.store.data_dir
         try:
             kline_sync.check_minute_write_basis(root, provider_name)
@@ -310,7 +313,8 @@ class MinuteRefreshService:
             with self._repo._write_lock:
                 current, name = self._resolve_custom()
                 if (state is not self._state or current is not custom or name != provider_name
-                        or source != preferences.data_source_stamp()):
+                        or source != preferences.data_source_stamp()
+                        or fingerprint != providers.minute_config_fingerprint(provider_name)):
                     state.last_error = "全量分钟数据源已变化，已跳过旧轮次"
                     return
                 try:

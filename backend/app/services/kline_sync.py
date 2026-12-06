@@ -336,7 +336,9 @@ def sync_and_persist_daily_batch(
         repo.refresh_view("kline_daily", parquet_glob(d / "kline_daily"))
         return _finalize(df.height)
     _log_cap_unavailable("daily", "日K同步")
-    return _finalize(0)
+    if failed_out is not None:
+        failed_out.extend(original)
+    raise DailySourceUnavailableError("当前日 K 来源不可用，请检查数据源配置")
 
 
 def _persist_daily_chunks(chunks, repo: KlineRepository) -> int:

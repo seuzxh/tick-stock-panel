@@ -41,8 +41,10 @@ def test_no_legacy_minute_burst(isolated):
 def test_missing_daily_does_not_fetch_or_write(isolated, tmp_path):
     repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
     missing = []
-    assert kline_sync.sync_and_persist_daily_batch([SYMBOL], repo, isolated, zero_row_out=missing) == 0
-    assert missing == [SYMBOL]
+    failed = []
+    with pytest.raises(kline_sync.DailySourceUnavailableError):
+        kline_sync.sync_and_persist_daily_batch([SYMBOL], repo, isolated, zero_row_out=missing, failed_out=failed)
+    assert missing == [] and failed == [SYMBOL]
     with pytest.raises(kline_sync.DailySourceUnavailableError):
         list(kline_sync.iter_daily_frames([SYMBOL], isolated, start_time=datetime(2025, 1, 1),
                                           end_time=datetime(2025, 2, 1)))
@@ -115,7 +117,7 @@ def test_legacy_minute_partitions_block_raw_writes(isolated, tmp_path, monkeypat
     assert pl.read_parquet(old)["close"].item() == 15.
 
 
-@pytest.mark.parametrize("change", ["credentials", "provider"])
+@pytest.mark.parametrize("change", ["credentials", "provider", "gateway"])
 def test_full_minute_discards_inflight_old_source(isolated, tmp_path, monkeypatch, change):
     from threading import Lock
 
@@ -129,7 +131,9 @@ def test_full_minute_discards_inflight_old_source(isolated, tmp_path, monkeypatc
     monkeypatch.setattr(refresh, "_universe", lambda: [SYMBOL])
 
     def fetch(*_):
-        if change == "credentials":
+        if change == "gateway":
+            monkeypatch.setattr(custom, "minute_config_fingerprint", lambda _: b"updated")
+        elif change == "credentials":
             monkeypatch.setattr(preferences, "data_source_stamp", lambda: ("changed",))
         else:
             monkeypatch.setattr(custom, "get_provider", lambda _: SimpleNamespace(config=provider.config))
@@ -186,3 +190,13 @@ def test_watchlist_stays_local(tmp_path, monkeypatch):
 
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     assert get_pool("watchlist") == []
+
+
+def test_mixed_history_watchlist_uses_only_stocks(monkeypatch, tmp_path):
+    from app.config import settings
+    from app.services import extend_history, market_pools
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(market_pools, "get_pool", lambda _: [SYMBOL, "510300.SH", "000001.SH"])
+    repo = SimpleNamespace(get_index_symbol_set=lambda: {"000001.SH"}, get_etf_symbol_set=lambda: {"510300.SH"})
+    assert extend_history._resolve_universe(None, repo) == [SYMBOL]

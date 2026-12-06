@@ -294,3 +294,23 @@ def test_temporarily_unreadable_watchlist_keeps_market_and_detail_demand(market,
     quotes.get.reset_mock()
     service._fetch_full_market_quotes()
     assert {'000985.SH', '000300.SH', '159558.SZ'} <= set([s for c in quotes.get.call_args_list for s in c.kwargs['symbols']])
+
+
+def test_etf_only_does_not_fetch_all_stocks(market, monkeypatch):
+    service, quotes, captured = market
+    monkeypatch.setattr(preferences, "get_realtime_pull_stock", lambda: False)
+    monkeypatch.setattr(preferences, "get_realtime_pull_etf", lambda: True)
+    monkeypatch.setattr(service, "_wanted_quotes", lambda: {"stock": set(), "etf": set(), "index": set()})
+    service._fetch_full_market_quotes()
+    quotes.get_by_universes.assert_not_called()
+    symbols = {r["symbol"] for r in captured[0][0]}
+    assert {"159558.SZ", "510300.SH"} <= symbols and "600519.SH" not in symbols
+
+
+def test_failed_snapshot_batches_use_merge_even_without_demand(market, monkeypatch):
+    service, _, captured = market
+    provider = SimpleNamespace(get_realtime=lambda: [{"symbol": "600519.SH", "last_price": 10}],
+                               last_realtime_meta={"failed_batches": 1})
+    monkeypatch.setattr("app.data_providers.custom.get_provider", lambda *a: provider)
+    service._fetch_full_market_quotes()
+    assert "stock" in captured[0][1]["partial_assets"]

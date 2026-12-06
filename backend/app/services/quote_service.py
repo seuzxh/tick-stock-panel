@@ -857,9 +857,19 @@ class QuoteService:
                 t0 = time.perf_counter()
                 now_ts = time.perf_counter()
                 provider = custom_sources.get_provider(provider_name)
-                pull_bulk = preferences.get_realtime_pull_stock() or preferences.get_realtime_pull_etf()
-                records = provider.get_realtime() if pull_bulk else []
+                pull_stock = preferences.get_realtime_pull_stock()
+                pull_etf = preferences.get_realtime_pull_etf()
+                records = provider.get_realtime() if pull_stock else []
                 partial_assets = set()
+                meta = getattr(provider, "last_realtime_meta", None)
+                if pull_stock and isinstance(meta, dict) and meta.get("failed_batches"):
+                    partial_assets.add("stock")
+                    logger.warning("实时快照部分批次失败，仅合并成功标的")
+                etfs = set(self._repo.get_etf_symbol_set()) if self._repo else set()
+                if not pull_etf:
+                    records = [row for row in records if row.get("symbol") not in etfs]
+                elif etfs:
+                    demand["etf"].update(etfs)
                 fetch_symbols = getattr(provider, "get_realtime_symbols", None)
                 if callable(fetch_symbols):
                     received = {r.get("symbol") for r in records}
@@ -869,10 +879,17 @@ class QuoteService:
                             try:
                                 supplement = fetch_symbols(missing, asset_type=asset)
                                 if supplement:
-                                    records = records + supplement
-                                    partial_assets.add(asset)
+                                    requested = set(missing)
+                                    valid = [row for row in supplement if row.get("symbol") in requested]
+                                    records = records + valid
+                                    received.update(row["symbol"] for row in valid)
+                                    if asset == "stock" or not pull_etf:
+                                        partial_assets.add(asset)
                             except Exception as exc:  # noqa: BLE001 -- no cross-source fallback
                                 logger.warning("自定义源订阅行情补拉失败，保留已有数据: %s", exc)
+                if pull_etf and not etfs.issubset({row.get("symbol") for row in records}):
+                    partial_assets.add("etf")
+                    logger.warning("ETF 实时行情不完整，仅合并成功标的")
                 # 指数补充: A 股快照通常不含指数。插件可选实现
                 # get_realtime_indices(symbols) 用独立端点补拉 (如 fuyao 指数快照);
                 # 未实现的源指数缓存为空, 由日K兜底接管。

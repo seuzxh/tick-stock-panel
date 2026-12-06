@@ -18,6 +18,7 @@
 
 ## 行情数据调研
 
+- [行情接口清单与新行情源接入对照](./market-data-interface-catalog.md)：需求分类、9 项通用能力、现有来源覆盖、字段口径与验收表。
 - [资料总览与完成状态](./market-data-research/README.md) · [17 项调研清单](./market-data-research-checklist.md)
 - 架构与链路
     - [总体架构](./market-data-architecture.md) · [模块与字段血缘](./market-data-research/architecture.md)
@@ -56,6 +57,7 @@
 
 | 扩展类型 | 开发与试装 |
 | :--- | :--- |
+| 评估和接入新的行情源 | [行情接口清单、覆盖矩阵与接入验收表](./market-data-interface-catalog.md) |
 | 行情架构、缓存与 gxquotes 接入调研 | [数据链路与架构图、数据库和缓存设计、接入边界](./market-data-architecture.md) |
 | GXQuotes 外部行情源接入 | [接口与改造文档](./gxquotes/README.md) · [接入计划](./gxquotes/integration-plan.md) · [实施与实测记录](./gxquotes/validation.md) · [插件安装说明](../examples/gxquotes-data-source/README.md) |
 | 行情服务的三类详细流程 | [实时行情与指标](./market-data-realtime-flow.md) · [日线与分钟 K 线](./market-data-kline-flow.md) · [关联与聚合分析](./market-data-analysis-flow.md) |

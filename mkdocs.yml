@@ -88,6 +88,7 @@ nav:
           - AI 接入指南: ai-integration.md
           - 二次开发与任务模板: secondary-development.md
       - 行情源插件:
+          - 行情接口清单与接入对照: market-data-interface-catalog.md
           - 自定义 HTTP 数据源: custom-data-source.md
           - Python 插件开发: plugin-development.md
           - 外部数据源安装: external-data-source-packages.md

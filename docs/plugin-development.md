@@ -4,6 +4,8 @@
 
 Provider 在接口边界完成单位、标的和复权口径转换。新增来源沿用现有路由及服务接口。
 
+评估新来源前，先按 [行情接口清单与接入对照](market-data-interface-catalog.md) 确定接管能力、资产覆盖和字段口径；该清单还包含现有来源矩阵、非通用接口与验收表。
+
 GXQuotes 统一外部行情插件见 [接口与改造总览](gxquotes/README.md) 和
 [安装说明](../examples/gxquotes-data-source/README.md)。仓库不再提供独立的
 `gxquotes_minute` 包，分钟能力由同一个 `gxquotes` Provider 提供。

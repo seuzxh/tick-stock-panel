@@ -146,23 +146,42 @@ def test_api_checks_accept_healthy_runtime_and_redact_config_path(checker):
     assert "/must/not/appear" not in serialized
 
 
-@pytest.mark.parametrize("change", ["ok", "missing_catalog", "unexpected_factor", "wrong_default", "legacy"])
-def test_default_profile_audit(checker, change):
+@pytest.mark.parametrize("change", ["ok", "missing_catalog", "unexpected_factor", "wrong_default", "legacy", "no_migration"])
+def test_default_profile_audit(checker, change, tmp_path, monkeypatch):
+    from app.api.settings import get_capability_matrix
+    from app.config import settings
+    from app.data_providers import capabilities, custom
+    from app.services import preferences, provider_routing
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    preferences._invalidate_cache()
+    provider_routing.initialize_routes(tmp_path)
+    plugins = [
+        dict(name=name, datasets=[c["id"] for c in capabilities.CAPABILITY_REGISTRY if c["default"] == name],
+             available=True)
+        for name in ("gxquotes", "akshare", "baostock")
+    ]
+    monkeypatch.setattr(custom, "list_plugins", lambda: plugins)
+    monkeypatch.setattr(custom, "list_sources", lambda: [])
+    matrix = get_capability_matrix()
+    preferences._invalidate_cache()
+    assert matrix["migration"]["pending"] is False
+
     def handler(request):
         payload = api_payload(request.url.path)
         if request.url.path.endswith("capability-matrix"):
-            payload["legacy_routes"] = change == "legacy"
+            payload = matrix
             rows = payload["capabilities"]
             if change == "missing_catalog":
-                rows.pop()
-            for row in rows:
-                row.update(default="gxquotes", current="gxquotes")
+                rows.remove(next(row for row in rows if row["id"] == "instruments"))
             if change == "wrong_default":
                 rows[0]["default"] = "tickflow"
-            for name in ("financial", "adj_factor"):
-                default = "baostock" if name == "adj_factor" else "akshare"
-                value = "tickflow" if change == "unexpected_factor" and name == "adj_factor" else default
-                rows.append(dict(id=name, default=default, current=value, effective=value, usable=bool(value)))
+            if change == "legacy":
+                payload["migration"]["pending"] = True
+            if change == "no_migration":
+                payload.pop("migration")
+            if change == "unexpected_factor":
+                next(row for row in rows if row["id"] == "adj_factor")["effective"] = "tickflow"
         return httpx.Response(200, json=payload)
 
     with client_for(handler) as client:

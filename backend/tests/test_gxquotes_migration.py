@@ -72,14 +72,9 @@ def test_migration_publishes_verified_stock_etf_together(tmp_path, client, versi
     preferences.save({"provider_routes_version": version})
     target = provider_routing.migration_preview(tmp_path)["target"]
     parts = [_sample(tmp_path), _sample(tmp_path, etf=True)]
-    for name, data in (
-        ("user_data/watchlist.parquet", {"symbol": ["600519.SH"]}),
-        ("financials/shares/part.parquet", {"symbol": ["600519.SH"], "total_shares": [1000]}),
-        ("tivelo/snapshots/history.parquet", {"snapshot_id": ["existing"]}),
-    ):
-        path = tmp_path / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        pl.DataFrame(data).write_parquet(path)
+    from market_upgrade_fixture import reopen, seed
+
+    snapshot, dataset = seed(tmp_path)
     preserved = {p: p.read_bytes() for p in tmp_path.rglob("*.parquet") if p not in parts}
     original = [p.read_bytes() for p in parts]
     old_routes = preferences.load()
@@ -88,6 +83,7 @@ def test_migration_publishes_verified_stock_etf_together(tmp_path, client, versi
         assert client.post(URL, json=_body()).status_code == 500
     provider_routing.initialize_routes(tmp_path)
     assert preferences.load() == old_routes
+    reopen(tmp_path, version, snapshot, dataset)
     assert [p.read_bytes() for p in parts] == original
     assert all(p.read_bytes() == prior for p, prior in preserved.items())
     response = client.post(URL, json=_body())
@@ -108,6 +104,7 @@ def test_migration_publishes_verified_stock_etf_together(tmp_path, client, versi
         assert backup.read_bytes() == prior
     provider_routing.initialize_routes(tmp_path)
     assert preferences.get_daily_data_provider() == "gxquotes"
+    reopen(tmp_path, 3, snapshot, dataset)
     assert preferences.load()["provider_routes_version"] == 3
     assert preferences.load()["realtime_data_provider"] == "another"
     assert all(p.read_bytes() == prior for p, prior in preserved.items())

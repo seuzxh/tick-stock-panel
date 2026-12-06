@@ -199,13 +199,14 @@ def run_api_checks(
             ]
         default_errors = []
         if expect_defaults:
-            if payload.get("legacy_routes") is not False:
-                default_errors.append("legacy_routes")
+            migration = payload.get("migration")
+            if not isinstance(migration, dict) or migration.get("pending") is not False:
+                default_errors.append("migration.pending")
             for name in (*ROUTED_CAPABILITIES, "adj_factor", "financial"):
                 row = by_id.get(name, {})
                 expected = {"financial": "akshare", "adj_factor": "baostock"}.get(name, "gxquotes")
                 if (any(row.get(k) != expected for k in ("default", "current", "effective"))
-                        or row.get("usable") is not bool(expected)):
+                        or row.get("usable") is not True):
                     default_errors.append(name)
         bad = missing or unusable or mismatches or default_errors
         return CheckResult(

@@ -739,6 +739,8 @@ async def _backfill_history(
     fetched = skipped = empty = 0
     rows_written = 0
     failed: list[dict] = []
+    from app.plugins.sdk_worker import SDKRequestError
+
     consecutive_429 = 0  # 连续限流天数 (重试成功即清零); 达到阈值中止本次回补
     for i, d in enumerate(days):
         part = _day_partition(data_dir, config.id, d)
@@ -747,7 +749,30 @@ async def _backfill_history(
             continue
         try:
             if news:
-                outcome = await fetch_and_ingest(config, data_dir, d)
+                # Retry the collector, never the URL-only request path. A
+                # partial first pass has already merged its successful events.
+                for attempt in range(2):
+                    try:
+                        outcome = await fetch_and_ingest(config, data_dir, d)
+                        limited = any("(429)" in msg for msg in outcome.partial_errors)
+                    except SDKRequestError as exc:
+                        if exc.status_code != 429:
+                            raise
+                        limited = True
+                        outcome = None
+                    if not limited:
+                        consecutive_429 = 0
+                        break
+                    if attempt == 0:
+                        consecutive_429 += 1
+                        if consecutive_429 >= _BACKFILL_MAX_CONSECUTIVE_429:
+                            break
+                        await asyncio.sleep(_BACKFILL_429_WAIT_S)
+                if consecutive_429 >= _BACKFILL_MAX_CONSECUTIVE_429:
+                    failed.extend({"date": dd.isoformat(), "reason": _RATE_LIMIT_ABORT_REASON} for dd in days[i:])
+                    break
+                if outcome is None:
+                    raise SDKRequestError(429)
                 if outcome.status == "skipped":
                     skipped += 1
                 elif outcome[0]:

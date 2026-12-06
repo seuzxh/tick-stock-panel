@@ -172,3 +172,23 @@ it.each(['保存配置', '测试'])('rejects excessive seconds before %s can wri
   expect(api.extDataApiKeySet).toHaveBeenCalledWith(config.id, 'test-key')
   expect(onSaved).toHaveBeenCalledOnce()
 })
+
+
+it('saves stock selections for the built-in news collector without a URL', async () => {
+  const pull = { ...config.pull!, url: '', collector: 'market_news.events',
+    collector_params: { kind: 'announcements', symbols: [] } }
+  await act(async () => root.render(<QueryClientProvider client={client}>
+    <ExtDataPullPanel config={{ ...config, id: 'announcements', pull }} onSaved={vi.fn()} />
+  </QueryClientProvider>))
+  await clickConfigButton('拉取设置…')
+  const input = host.querySelector<HTMLInputElement>('input[aria-label="证券代码"]')!
+  expect(input).toBeTruthy()
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '600519.sh， 000001.SZ')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await clickConfigButton('保存配置')
+  expect(api.extDataPullConfig).toHaveBeenCalledWith('announcements', expect.objectContaining({
+    collector: 'market_news.events', collector_params: { kind: 'announcements', symbols: ['600519.SH', '000001.SZ'] },
+  }))
+})

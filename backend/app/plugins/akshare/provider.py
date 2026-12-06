@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 
 def _check_symbol(symbol: str) -> None:
-    if not re.fullmatch(r"(?:6[0-9]{5}\.SH|[03][0-9]{5}\.SZ|[489][0-9]{5}\.BJ)", symbol):
+    if not re.fullmatch(r"(?:(?:60[0135]|68[89])[0-9]{3}\.SH|(?:00[0123]|30[01])[0-9]{3}\.SZ|(?:4[0-9]|8[0-9]|92)[0-9]{4}\.BJ)", symbol):
         raise ProviderRequestError(f"AKShare 不支持该 A 股标的 {symbol}")
 
 

@@ -17,7 +17,7 @@ from app.market_time import cn_now
 from app.plugins.akshare.news import event_id as event_id
 from app.plugins.akshare.news import fetch_news
 from app.plugins.akshare.provider import _check_symbol, availability
-from app.plugins.sdk_worker import run_isolated
+from app.plugins.sdk_worker import SDKRequestError, run_isolated
 from app.services.ext_data import (
     MARKET_NEWS_COLLECTOR,
     ExtConfig,
@@ -92,6 +92,14 @@ class MarketNewsCollector(ExtCollector):
                 batch, invalid = run_isolated(
                     fetch_news, kind, source, symbol, context.target_date, cancel=cancel,
                 )
+            except SDKRequestError as exc:
+                if exc.status_code == 429:
+                    if not rows:
+                        raise
+                    errors.insert(0, f"{label} {exc}，已暂停其余证券请求")
+                    break
+                errors.append(f"{label} {exc}")
+                continue
             except Exception:  # noqa: BLE001 — 第三方异常可能含完整请求及鉴权信息
                 errors.append(f"{label} 请求失败")
                 continue

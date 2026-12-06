@@ -197,3 +197,47 @@ def test_stock_news_and_report_only_index_selected_stock(news, tmp_path):
             assert row["publisher"] == "甲机构"
             assert row["rating"] == "评级"
             assert row["time_precision"] == "date"
+
+
+@pytest.mark.parametrize("symbol", ["399001.SZ", "000001.SH", "510300.SH", "159919.SZ"])
+def test_stock_news_rejects_non_stocks_before_access(news, symbol):
+    with pytest.raises(ProviderRequestError, match="A 股"):
+        market_news._requests("stock_news", [symbol])
+
+
+def _upstream_error(status):
+    import requests
+    response = requests.Response()
+    response.status_code = status
+    raise requests.HTTPError("secret query", response=response)
+
+
+@pytest.mark.parametrize("status", [401, 403, 429])
+def test_worker_reports_only_safe_status(status):
+    from app.plugins.sdk_worker import run_isolated
+
+    with pytest.raises(ProviderRequestError, match=str(status)) as exc:
+        run_isolated(_upstream_error, status)
+    assert "secret" not in str(exc.value)
+
+
+async def test_rate_limited_announcements_retry_the_collector(news, tmp_path, monkeypatch):
+    from app.plugins.sdk_worker import SDKRequestError
+
+    _, store = news
+    cfg = store.get("announcements")
+    cfg.pull.collector_params["symbols"] = ["600519.SH"]
+    calls = []
+
+    def fetch(*args, **kw):
+        calls.append(1)
+        if len(calls) == 1:
+            raise SDKRequestError(429)
+        return [], 0
+
+    monkeypatch.setattr(ext_pull, "_BACKFILL_429_WAIT_S", 0)
+    monkeypatch.setattr(market_news, "run_isolated", fetch)
+    day = date(2025, 5, 4)
+    result = await ext_pull.backfill_history(cfg, tmp_path, day, day)
+    assert len(calls) == 2
+    assert result["empty"] == 1 and not result["failed"]

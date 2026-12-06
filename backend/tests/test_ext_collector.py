@@ -22,7 +22,7 @@ from app.extensions.contracts import (
 from app.extensions.registry import BackendExtensionRegistrar, BackendExtensionRegistry
 from app.market_time import CN_TZ
 from app.services import ext_config_transfer, ext_pull
-from app.services.ext_data import ExtConfig, ExtConfigStore, ExtField, PullConfig
+from app.services.ext_data import ExtConfig, ExtConfigStore, ExtField, PullConfig, rows_to_parquet
 from app.services.ext_data_schema import PullConfigReq
 
 
@@ -38,6 +38,29 @@ class _StubCollector(ExtCollector):
 
     def collect(self, context: ExtCollectorContext) -> ExtCollectorResult:
         return self._fn(context)
+
+
+@pytest.mark.parametrize("collector, expected_rows", [("market_news.events", 3), ("demo.c1", 2)])
+def test_event_merge_only_for_news_preserves_first_seen_and_latest_title(
+    tmp_path, collector, expected_rows,
+):
+    cfg = ExtConfig(
+        id="events", label="公告", mode="timeseries",
+        fields=[ExtField(name) for name in ("scope", "event_id", "title", "first_seen_at")],
+        pull=PullConfig(collector=collector, time_field="published_at"),
+    )
+    day = date(2025, 4, 30)
+    row = {
+        "scope": "stock", "symbol": "000001.SZ", "event_id": "a", "title": "初版",
+        "published_at": "2025-04-30T00:00:00+08:00", "first_seen_at": "2025-04-30T12:00:00+08:00",
+    }
+    rows_to_parquet([row, {**row, "event_id": "b"}, {**row, "symbol": "600519.SH"}], cfg, tmp_path, day)
+    rows_to_parquet([{**row, "title": "修订", "first_seen_at": "2025-05-01T00:00:00+08:00"}],
+                    cfg, tmp_path, day)
+    frame = pl.read_parquet(tmp_path / "ext_data/events/timeseries/date=2025-04-30/part.parquet")
+    assert frame.height == expected_rows
+    if collector == "market_news.events":
+        assert frame.filter(pl.col("title") == "修订")["first_seen_at"].item() == row["first_seen_at"]
 
 
 # ── 注册表与模型契约 ──────────────────────────────────────────────────────

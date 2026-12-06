@@ -22,6 +22,8 @@ from app.services.fs_utils import atomic_write_parquet, atomic_write_text
 
 logger = logging.getLogger(__name__)
 
+MARKET_NEWS_COLLECTOR = "market_news.events"
+
 # Preserve the serial read/merge/write order previously provided by the event
 # loop, without blocking it or multiplying peak memory for simultaneous imports.
 _EXT_IO_LIMITER = anyio.CapacityLimiter(1)
@@ -145,7 +147,7 @@ def collapse_ext_rows_at(
 
     - at=None 或表未配置 time_field / 列缺失 → 末行收敛 (历史行为, 末盘定型值)。
     - at="HH:MM[:SS]" → 时间列时刻部分 <= at 的行中取最后一行, 即「该时刻或
-      之前最近一盘」(与 tickflow-hub /snapshot?at= 同语义); 该时刻之前无任何
+      之前最近一盘」(与 /snapshot?at= 同语义); 该时刻之前无任何
       行的标的不出现 (fail-closed, 不拿后盘伪造前盘值)。
 
     时间列兼容 ISO-T / 空格两种日期前缀 (时刻都在 [11:19]); 纯时刻列原样比较。
@@ -948,9 +950,12 @@ def write_ext_parquet(
     # 缺省分区日期按北京日期, 与定时拉取 (ext_pull.fetch_and_ingest) 同口径
     snap = snapshot_date or cn_today()
     cfg_dir = _config_dir(config.id, data_dir)
+    news = config.pull is not None and config.pull.collector == MARKET_NEWS_COLLECTOR
+    if news and config.mode != "timeseries":
+        raise ValueError("公告与资讯需要按日期分区的时序表")
 
     # 标准化 symbol 列: 用维表查找 → 准确匹配交易所
-    if not df.is_empty() and "symbol" in df.columns:
+    if not news and not df.is_empty() and "symbol" in df.columns:
         lookup = build_code_lookup(data_dir)
         df = df.with_columns(normalize_symbol(df["symbol"], lookup))
 
@@ -994,10 +999,17 @@ def write_ext_parquet(
     # stock belonging to multiple boards is silently collapsed to one row.
     if replace_snapshot and "board_id" in df.columns and "board_id" not in key:
         key.append("board_id")
-    if tf and tf in df.columns and tf not in key:
+    if news:
+        key = ["scope", "symbol", "event_id"]
+        if not df.is_empty() and any(
+            name not in df.columns or df[name].null_count() for name in (*key, "first_seen_at")
+        ):
+            raise ValueError("资讯缺少事件标识、范围、证券或首次观察时间")
+    elif tf and tf in df.columns and tf not in key:
         key.append(tf)
 
-    replace_existing = replace_snapshot or (replace_partition and not tf)
+    replace_existing = replace_snapshot or (replace_partition and not tf and not news)
+    existing = None
     if out_path.exists() and not replace_existing:
         existing = cast_df_to_schema(pl.read_parquet(out_path, glob=False), config.fields)
         old_schema, new_schema = existing.schema, df.schema
@@ -1015,6 +1027,8 @@ def write_ext_parquet(
         df = pl.concat([existing, df], how="diagonal_relaxed")
 
     if not df.is_empty():
+        if news:
+            df = df.with_columns(pl.col("first_seen_at").min().over(key))
         df = df.unique(subset=key, keep="last", maintain_order=True)
     if config.mode != "snapshot" and not df.is_empty():
         # 日内序列表: 分区内按 [symbol, 时间列] 升序落盘。读侧 (screener._load_ext_value_maps、
@@ -1023,6 +1037,8 @@ def write_ext_parquet(
         tf = config.pull.time_field if config.pull else None
         if tf and tf in df.columns:
             df = df.sort(["symbol", tf] if "symbol" in df.columns else [tf], maintain_order=True)
+    if news and existing is not None and df.equals(existing):
+        return len(df)
     # 中断时保留旧分区, 避免读侧看到半截文件。
     atomic_write_parquet(df, out_path)
     logger.info("扩展表写入: %s → %s (%d 行)", config.id, out_path, len(df))
@@ -1137,7 +1153,8 @@ def rows_to_parquet(
         # Sparse fields can first appear in later snapshots, beyond Polars' default
         # 100-row inference window. Infer across this response so those keys survive.
         df = pl.DataFrame(rows, infer_schema_length=None)
-        df = apply_config_mapping(df, config, data_dir)
+        if not config.pull or config.pull.collector != MARKET_NEWS_COLLECTOR:
+            df = apply_config_mapping(df, config, data_dir)
         if "symbol" in df.columns:
             df = df.with_columns(pl.col("symbol").cast(pl.Utf8))
     return write_ext_parquet(

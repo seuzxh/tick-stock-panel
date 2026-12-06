@@ -81,9 +81,9 @@ def test_migration_publishes_verified_stock_etf_together(tmp_path, client, versi
     with monkeypatch.context() as patch:
         patch.setattr(preferences, "save", Mock(side_effect=OSError("disk full")))
         assert client.post(URL, json=_body()).status_code == 500
-    provider_routing.initialize_routes(tmp_path)
     assert preferences.load() == old_routes
     reopen(tmp_path, version, snapshot, dataset)
+    preferences._invalidate_cache()
     assert [p.read_bytes() for p in parts] == original
     assert all(p.read_bytes() == prior for p, prior in preserved.items())
     response = client.post(URL, json=_body())
@@ -102,9 +102,9 @@ def test_migration_publishes_verified_stock_etf_together(tmp_path, client, versi
         assert df["amount"].to_list() == [2000., 5000.]
         backup = next((tmp_path / "provider_migrations").glob("gxquotes-v3-*/previous")) / p.relative_to(tmp_path)
         assert backup.read_bytes() == prior
-    provider_routing.initialize_routes(tmp_path)
-    assert preferences.get_daily_data_provider() == "gxquotes"
     reopen(tmp_path, 3, snapshot, dataset)
+    preferences._invalidate_cache()
+    assert preferences.get_daily_data_provider() == "gxquotes"
     assert preferences.load()["provider_routes_version"] == 3
     assert preferences.load()["realtime_data_provider"] == "another"
     assert all(p.read_bytes() == prior for p, prior in preserved.items())

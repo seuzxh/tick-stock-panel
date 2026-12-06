@@ -56,9 +56,12 @@ def test_start_and_redetect_are_offline(tmp_path):
 
 
 def _check_startup(tmp_path, monkeypatch):
+    import json
     from datetime import datetime
+    from io import BytesIO
     from types import SimpleNamespace
     from urllib.parse import urlsplit
+    from zipfile import ZipFile
 
     import httpx
     from tivelo_contracts.errors import ErrorCode, TiveloError
@@ -88,7 +91,10 @@ def _check_startup(tmp_path, monkeypatch):
     original_send = httpx.Client._send_single_request
 
     def deny_network(sock, address):
-        if sock.family in (socket.AF_INET, socket.AF_INET6):
+        if sock.family in (socket.AF_INET, socket.AF_INET6) and address[0] not in (
+            "127.0.0.1",
+            "::1",
+        ):
             record(address[0], "TCP")
             raise OSError("offline")
         return original_connect(sock, address)
@@ -133,7 +139,7 @@ def _check_startup(tmp_path, monkeypatch):
         assert all("tickflow" not in v for v in current_routing().values())
         phase = "reload"
         monkeypatch.setenv("KLINE_API_BASE_URL", "https://api.tickflow.org")
-        loader.refresh_plugin("gxquotes")
+        assert client.post("/api/settings/data-sources/reload").status_code == 200
         assert "gxquotes" not in loader.names()
 
         # Recreate a workspace with retired routes. Both scheduled and on-demand
@@ -169,9 +175,45 @@ def _check_startup(tmp_path, monkeypatch):
             )
         assert caught.value.code == ErrorCode.SOURCE_UNAVAILABLE
         phase = "restore"
-        archive, _ = config_backup.build_backup(categories=["preferences"])
-        config_backup.apply_archive(archive, allow_overwrite=True)
-        assert preferences.get_daily_data_provider() != "tickflow"
+        # Import an archive created before route migration. A modern export would
+        # strip the obsolete values before the restore code could examine them.
+        preferences.save({"provider_routes_version": 3, "daily_data_provider": ""})
+        archive = BytesIO()
+        with ZipFile(archive, "w") as backup:
+            backup.writestr(
+                "manifest.json", json.dumps({"format": config_backup.BACKUP_FORMAT, "version": 1})
+            )
+            backup.writestr(
+                "user_data/preferences.json",
+                json.dumps(
+                    {
+                        "daily_data_provider": "tickflow",
+                        "stock_preview_daily_bars": 120,
+                    }
+                ),
+            )
+            backup.writestr(
+                "user_data/secrets.json",
+                json.dumps(
+                    {
+                        "tickflow_api_key": "obsolete",
+                        "ai_api_key": "restored-test-value",
+                        "gxquotes_gateway_url": "https://api.tickflow.org",
+                    }
+                ),
+            )
+        result = client.post(
+            "/api/config-backup/apply",
+            files={"file": ("legacy.zip", archive.getvalue(), "application/zip")},
+            data={"allow_overwrite": "true", "categories": "preferences,secrets"},
+        )
+        assert result.status_code == 200, result.text
+        saved = json.loads((tmp_path / "user_data/preferences.json").read_text(encoding="utf-8"))
+        assert saved["daily_data_provider"] == "gxquotes"
+        assert saved["stock_preview_daily_bars"] == 120
+        secrets = json.loads((tmp_path / "user_data/secrets.json").read_text(encoding="utf-8"))
+        assert secrets["ai_api_key"] == "restored-test-value"
+        assert not {"tickflow_api_key", "gxquotes_gateway_url"}.intersection(secrets)
 
         # Positive controls demonstrate that the recorder sees original hosts
         # before proxy forwarding and every retry, without external connections.

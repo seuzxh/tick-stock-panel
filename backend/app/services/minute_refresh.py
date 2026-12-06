@@ -80,6 +80,7 @@ class _RefreshState:
     """服务运行状态 (status() 的内存镜像, 循环线程内更新)。"""
 
     rounds: int = 0
+    view_ready: bool = False
     last_round_at: float | None = None      # epoch 秒
     last_round_ms: float | None = None      # 单轮耗时
     last_rows: int = 0                      # 上轮写入行数 (合并后)
@@ -385,6 +386,11 @@ class MinuteRefreshService:
                     return
                 written = kline_sync._write_minute_partition(
                     df, self._repo.store.data_dir / "kline_minute",
+                )
+            if written and not state.view_ready and hasattr(self._repo, "refresh_view"):
+                from app.parquet import parquet_glob
+                state.view_ready = self._repo.refresh_view(
+                    "kline_minute", parquet_glob(self._repo.store.data_dir / "kline_minute"),
                 )
             write_ms = (time.perf_counter() - write_started) * 1000
 

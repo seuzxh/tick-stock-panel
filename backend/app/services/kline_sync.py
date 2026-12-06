@@ -415,7 +415,7 @@ def sync_and_persist_daily_batch(
                             seen.update(df["symbol"].cast(pl.Utf8).unique().to_list())
                         yield df.with_columns(pl.lit(provider_name).alias("source"))
 
-                return _finalize(_persist_daily_chunks(
+                written = _persist_daily_chunks(
                     _tracking_chunks(iter_daily(
                         symbols,
                         start_time=start_time,
@@ -423,7 +423,10 @@ def sync_and_persist_daily_batch(
                         on_chunk_done=on_chunk_done,
                     )),
                     repo,
-                ))
+                )
+                if written:
+                    repo.refresh_view("kline_daily", parquet_glob(repo.store.data_dir / "kline_daily"))
+                return _finalize(written)
             df = provider.get_daily(
                 symbols,
                 start_time=start_time,

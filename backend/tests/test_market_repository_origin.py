@@ -57,9 +57,10 @@ def test_streaming_daily_update_preserves_untouched_origin(tmp_path):
     assert dict(rows.select("symbol", "source").iter_rows()) == {"600519.SH": "desk", "000001.SZ": "gxquotes"}
 
 
-def test_first_sourced_row_after_legacy_view_created(tmp_path):
+def test_first_sourced_row_after_legacy_view_created(tmp_path, monkeypatch):
     from app.market_repository import KlineRepository
-    from app.parquet import parquet_glob
+    from app.data_providers import custom
+    from app.services import kline_sync, preferences
 
     directory = tmp_path / "kline_daily"
     directory.mkdir()
@@ -70,10 +71,14 @@ def test_first_sourced_row_after_legacy_view_created(tmp_path):
     repo = KlineRepository(store)
     try:
         assert repo.execute_one("SELECT source FROM kline_daily_all") == ("unknown",)
-        raw.with_columns(pl.lit("desk").alias("source"), pl.lit(date(2025, 1, 3)).alias("date")).write_parquet(
-            directory / "new.parquet"
-        )
-        assert repo.refresh_view("kline_daily", parquet_glob(directory))
+        class Source:
+            def iter_daily(self, *args, **kwargs):
+                yield raw.with_columns(pl.lit(date(2025, 1, 3)).alias("date"))
+
+        monkeypatch.setattr(preferences, "get_daily_data_provider", lambda: "desk")
+        monkeypatch.setattr(custom, "provider_has_dataset", lambda *_: True)
+        monkeypatch.setattr(custom, "get_provider", lambda *_: Source())
+        assert kline_sync.sync_and_persist_daily_batch(["000001.SZ"], repo, None) == 1
         assert repo.execute_one("SELECT source FROM kline_daily_all ORDER BY date DESC LIMIT 1") == ("desk",)
     finally:
         store.db.close()

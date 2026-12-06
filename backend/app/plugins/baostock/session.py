@@ -36,6 +36,10 @@ def _read(method: str, params: dict) -> list[dict]:
             rows.append(dict(zip(result.fields, values, strict=True)))
         # A failed page fetch also returns False from next().
         _check(result)
+        # BaoStock 0.9.4 leaves the exhausted full page and success code intact
+        # when the next response is missing. A valid empty page clears data.
+        if len(result.data) == baostock.cons.BAOSTOCK_PER_PAGE_COUNT:
+            raise RuntimeError("BaoStock 分页响应缺失")
         return rows
     finally:
         baostock.logout()

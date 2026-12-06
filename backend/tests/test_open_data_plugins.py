@@ -134,6 +134,38 @@ def test_baostock_rejects_non_query_methods():
         session.query("logout")
 
 
+@pytest.mark.parametrize("response", [None, "  ", "empty_page"])
+def test_baostock_full_page_requires_a_valid_next_response(monkeypatch, response):
+    sdk = pytest.importorskip("baostock")
+    from baostock.data import resultset
+
+    from app.plugins.baostock import session
+
+    result = resultset.ResultData()
+    result.error_code = "0"
+    result.fields = ["calendar_date"]
+    result.cur_page_num = "1"
+    result.msg_type = sdk.cons.MESSAGE_TYPE_QUERYTRADEDATES_REQUEST
+    result.msg_body = sdk.cons.MESSAGE_SPLIT.join(["query_trade_dates", "anonymous", "1"])
+    result.data = [["2024-06-03"]] * sdk.cons.BAOSTOCK_PER_PAGE_COUNT
+    monkeypatch.setattr(sdk, "login", lambda: result)
+    monkeypatch.setattr(sdk, "logout", lambda: None)
+    monkeypatch.setattr(sdk, "query_trade_dates", lambda: result)
+    valid_end = response == "empty_page"
+    if valid_end:
+        body = sdk.cons.MESSAGE_SPLIT.join([
+            "0", "", "query_trade_dates", "anonymous", "2", str(result.per_page_count), '{"record":[]}',
+        ])
+        response = resultset.msgheader.to_message_header(result.msg_type, len(body)) + body + "\n"
+    monkeypatch.setattr(resultset.sock, "send_msg", lambda _: response)
+    if valid_end:
+        assert len(session._read("query_trade_dates", {})) == sdk.cons.BAOSTOCK_PER_PAGE_COUNT
+    else:
+        with pytest.raises(RuntimeError):
+            session._read("query_trade_dates", {})
+        assert result.error_code == "0"
+
+
 @pytest.mark.parametrize("mode", ["success", "empty", "login", "query", "row", "next"])
 def test_baostock_checks_whole_response_and_logs_out(tmp_path, monkeypatch, mode):
     from app.plugins.baostock import session
@@ -145,6 +177,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 mode = MODE
+cons = SimpleNamespace(BAOSTOCK_PER_PAGE_COUNT=2000)
 
 def login():
     return SimpleNamespace(error_code="1" if mode == "login" else "0")
@@ -154,6 +187,7 @@ def logout():
     return SimpleNamespace(error_code="0")
 
 class Result:
+    data = [] if mode == "empty" else [["2024-06-03", "1"]]
     error_code = "1" if mode == "query" else "0"
     fields = ["calendar_date", "is_trading_day"]
     read = False

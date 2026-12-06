@@ -241,3 +241,31 @@ async def test_rate_limited_announcements_retry_the_collector(news, tmp_path, mo
     result = await ext_pull.backfill_history(cfg, tmp_path, day, day)
     assert len(calls) == 2
     assert result["empty"] == 1 and not result["failed"]
+
+
+def _limited_cninfo_call():
+    from unittest.mock import patch
+
+    import requests
+    from akshare.stock.finance import stock_disclosure_cninfo as cninfo
+
+    from app.plugins.akshare.news import fetch_news
+
+    response = requests.Response()
+    response.status_code = 429
+    response._content = b"<html>private server detail</html>"
+    with patch.object(cninfo, "__get_stock_json", return_value={"600519": "demo"}), \
+            patch.object(cninfo.http.requests, "request", return_value=response):
+        return fetch_news("announcements", "cninfo", "600519.SH", date(2025, 5, 4))
+
+
+def test_real_sdk_announcement_html_rate_limit_crosses_worker():
+    from importlib.util import find_spec
+
+    from app.plugins.sdk_worker import SDKRequestError, run_isolated
+
+    if find_spec("akshare") is None:
+        pytest.skip("requires open-data")
+    with pytest.raises(SDKRequestError, match="429") as exc:
+        run_isolated(_limited_cninfo_call)
+    assert "private" not in str(exc.value)

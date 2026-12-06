@@ -36,6 +36,10 @@ def _execute(sender, func, args, kwargs):
             sender.send((True, func(*args, **kwargs)))
         except Exception as exc:  # noqa: BLE001 — never serialize third-party exceptions
             status = getattr(getattr(exc, "response", None), "status_code", None)
+            if status is None:
+                status = getattr(exc, "status_code", None)
+            if type(exc).__name__ in {"RateLimitError", "Push2RateLimitError"}:
+                status = 429
             if isinstance(exc, TimeoutError) or type(exc).__name__ in {"Timeout", "ReadTimeout", "ConnectTimeout"}:
                 status = 408
             sender.send((False, status if type(status) is int and status in (401, 403, 408, 429) else None))

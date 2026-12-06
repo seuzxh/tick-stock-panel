@@ -1,6 +1,8 @@
 """将 AKShare 五个资讯接口转换为可序列化的索引行，SDK 仅在请求进程导入。"""
 
+from contextlib import ExitStack
 from datetime import date, datetime, time
+from functools import wraps
 from hashlib import sha256
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -37,6 +39,33 @@ def _publication(value, kind: str) -> tuple[datetime, str]:
 def fetch_news(kind: str, source: str, symbol: str, day: date) -> tuple[list[dict], int]:
     import akshare as ak
 
+    # Runs in a disposable worker. CNInfo and Eastmoney can call .json()
+    # directly, losing the status of HTML error pages before raising.
+    http = getattr(getattr(ak, "utils", None), "http", None)
+    with ExitStack() as restore:
+        if http is not None:
+            for name in ("request", "curl_get", "curl_post"):
+                original = getattr(http, name, None)
+                if original is not None:
+                    restore.callback(setattr, http, name, original)
+                    setattr(http, name, _checked(original))
+        return _read_news(ak, kind, source, symbol, day)
+
+
+def _checked(request):
+    @wraps(request)
+    def send(*args, **kwargs):
+        response = request(*args, **kwargs)
+        if response.status_code in (401, 403, 429):
+            from app.plugins.sdk_worker import SDKRequestError
+
+            raise SDKRequestError(response.status_code)
+        return response
+
+    return send
+
+
+def _read_news(ak, kind: str, source: str, symbol: str, day: date):
     code = symbol.partition(".")[0]
     if kind == "announcements":
         compact = day.strftime("%Y%m%d")

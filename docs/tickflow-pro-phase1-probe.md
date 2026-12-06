@@ -1,5 +1,7 @@
 # TickFlow Pro Phase 1 probe
 
+> 迁移前的历史记录。本文依赖的行情 SDK、探测命令和权限配置已移除。当前部署请使用[行情路由与自检](gxquotes-routing.md)，核验结果见[验证记录](gxquotes/validation.md)。
+
 Process-local rate-limit safety (80% RPM) is already on branch `cursor/tickflow-pro-rate-limit-p0`.
 
 ## Dry-run (safe anytime)

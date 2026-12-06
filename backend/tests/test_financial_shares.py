@@ -1,15 +1,15 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
 import polars as pl
-import pytest
 
 from app.api import data as data_api
-from app.indicators import pipeline
-from app.services import financial_sync
+from app.data_providers import registry
 from app.data_providers.runtime import CapabilitySet
+from app.indicators import pipeline
+from app.services import financial_sync, preferences
 
 
 def _write_instruments(data_dir, symbols: list[str]) -> None:
@@ -22,7 +22,7 @@ def test_first_share_sync_fetches_complete_history(tmp_path, monkeypatch):
     _write_instruments(tmp_path, ["600000.SH"])
     calls: list[tuple[list[str], bool]] = []
 
-    def fake_fetch(table, symbols, capset, latest_only=True):
+    def fake_fetch(table, symbols, latest_only=True):
         assert table == "shares"
         calls.append((symbols, latest_only))
         return pl.DataFrame({
@@ -31,7 +31,9 @@ def test_first_share_sync_fetches_complete_history(tmp_path, monkeypatch):
             "float_shares": [10.0, 12.0],
         })
 
-    monkeypatch.setattr(financial_sync, "_fetch_table", fake_fetch)
+    provider = SimpleNamespace(name="custom-test", get_financials=fake_fetch)
+    monkeypatch.setattr(preferences, "get_financial_provider", lambda: "custom-test")
+    monkeypatch.setattr(registry, "require_provider", lambda dataset: provider)
 
     rows = financial_sync.sync_shares(tmp_path, CapabilitySet())
 
@@ -52,7 +54,7 @@ def test_incremental_share_sync_updates_existing_and_backfills_new_symbols(tmp_p
     }).write_parquet(path)
     calls: list[tuple[list[str], bool]] = []
 
-    def fake_fetch(table, symbols, capset, latest_only=True):
+    def fake_fetch(table, symbols, latest_only=True):
         assert table == "shares"
         calls.append((symbols, latest_only))
         if latest_only:
@@ -67,7 +69,9 @@ def test_incremental_share_sync_updates_existing_and_backfills_new_symbols(tmp_p
             "float_shares": [20.0, 21.0],
         })
 
-    monkeypatch.setattr(financial_sync, "_fetch_table", fake_fetch)
+    provider = SimpleNamespace(name="custom-test", get_financials=fake_fetch)
+    monkeypatch.setattr(preferences, "get_financial_provider", lambda: "custom-test")
+    monkeypatch.setattr(registry, "require_provider", lambda dataset: provider)
 
     rows = financial_sync.sync_shares(tmp_path, CapabilitySet())
 
@@ -91,11 +95,11 @@ def test_custom_financial_provider_receives_shares_contract(monkeypatch):
             })
 
     from app.data_providers import custom as custom_sources
-    from app.services import preferences
 
     monkeypatch.setattr(custom_sources, "provider_has_dataset", lambda name, ds: ds == "financial")
     monkeypatch.setattr(preferences, "get_financial_provider", lambda: "custom-test")
-    monkeypatch.setattr(custom_sources, "get_provider", lambda _name: Provider())
+    provider = Provider()
+    monkeypatch.setattr(custom_sources, "get_provider", lambda _name: provider)
 
     result = financial_sync._fetch_table(
         "shares",
@@ -114,7 +118,7 @@ def test_historical_turnover_uses_only_available_share_capital(monkeypatch):
         "symbol": ["600000.SH"] * 5,
         "date": [
             date(2024, 3, 31),
-            date(2024, 4, 14),
+            date(2024, 4, 16),
             date(2024, 4, 15),
             date(2024, 6, 30),
             date(2026, 7, 18),
@@ -129,6 +133,7 @@ def test_historical_turnover_uses_only_available_share_capital(monkeypatch):
         "symbol": ["600000.SH", "600000.SH"],
         "period_end": ["2023-12-31", "2024-06-30"],
         "announce_date": ["2024-04-15", None],
+        "observed_at": [datetime(2024, 4, 12, tzinfo=UTC)] * 2,
         "float_shares": [100_000_000.0, 50_000_000.0],
     })
 
@@ -139,10 +144,10 @@ def test_historical_turnover_uses_only_available_share_capital(monkeypatch):
         historical_shares=shares,
     )
 
-    assert result["turnover_rate"].to_list() == pytest.approx([0.5, 0.5, 1.0, 2.0, 0.5])
+    assert result["turnover_rate"].to_list() == [None, 1.0, None, 1.0, 0.5]
 
 
-def test_turnover_without_share_history_keeps_existing_behavior(monkeypatch):
+def test_turnover_without_share_history_excludes_current_shares(monkeypatch):
     monkeypatch.setattr(pipeline, "cn_today", lambda: date(2026, 7, 18))
     bars = pl.DataFrame({
         "symbol": ["600000.SH"],
@@ -160,7 +165,7 @@ def test_turnover_without_share_history_keeps_existing_behavior(monkeypatch):
         needed={"turnover_rate"},
     )
 
-    assert result["turnover_rate"][0] == pytest.approx(0.5)
+    assert result["turnover_rate"][0] is None
 
 
 def test_data_status_includes_share_history(tmp_path):

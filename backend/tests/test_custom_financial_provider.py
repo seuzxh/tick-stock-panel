@@ -129,3 +129,14 @@ def test_duplicate_mapped_targets_are_rejected():
     }))
     errors = provider.validate()
     assert "financial: duplicate mapped target fields: eps_basic" in errors
+
+
+def test_financial_sync_ignores_stale_runtime_grant_when_route_empty(monkeypatch):
+    from app.data_providers.runtime import Cap, CapabilitySet
+    from app.services import financial_sync, preferences
+
+    granted = CapabilitySet()
+    granted.grant(Cap.FINANCIAL)
+    monkeypatch.setattr(preferences, "get_financial_provider", lambda: "")
+    assert not financial_sync.financial_available(granted)
+    assert financial_sync._fetch_table("metrics", ["600000.SH"], granted).is_empty()

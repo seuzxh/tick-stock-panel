@@ -1,6 +1,6 @@
 # 日线与分钟 K 线处理流程
 
-本文说明历史同步、页面读取、实时尾部合并和分钟缺口补拉如何协作。源码依据为 `ef5d6382`。总览见 [行情架构](./market-data-architecture.md)，相邻流程见 [实时指标](./market-data-realtime-flow.md) 和 [关联分析](./market-data-analysis-flow.md)。
+本文说明历史同步、页面读取、实时尾部合并和分钟缺口补拉如何协作。当前数据源分工见[行情接口清单](market-data-interface-catalog.md)。总览见 [行情架构](./market-data-architecture.md)，相邻流程见 [实时指标](./market-data-realtime-flow.md) 和 [关联分析](./market-data-analysis-flow.md)。
 
 ## 1. 三种不同的工作
 

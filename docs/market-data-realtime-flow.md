@@ -1,6 +1,6 @@
 # 实时行情与指标处理流程
 
-本文说明当前工作台如何把供应商快照转换为当日日线、实时指标和页面结果。源码依据为 `ef5d6382` 的行情实现；gxquotes 接入方案尚未实现。总览见 [行情架构](./market-data-architecture.md)，其他流程见 [K 线](./market-data-kline-flow.md) 与 [关联聚合分析](./market-data-analysis-flow.md)。
+本文说明当前工作台如何把供应商快照转换为当日日线、实时指标和页面结果。新工作台默认使用内置 GXQuotes 快照。总览见 [行情架构](./market-data-architecture.md)，其他流程见 [K 线](./market-data-kline-flow.md) 与 [关联聚合分析](./market-data-analysis-flow.md)。
 
 ## 1. 输入与职责
 
@@ -71,7 +71,7 @@ flowchart TD
 
 ## 6. gxquotes 接入与验收
 
-若 gxquotes 提供完整快照，可以在 Provider 内完成映射后接入。若只推送变化标的，需要先维护完整状态，解决初始化、断线补齐、乱序和跨日清理，再提供一致快照；直接返回增量列表可能截断当日分区。
+内置 GXQuotes 按固定股票目录分批拉取[快照](gxquotes/realtime-snapshot.md)，分别处理全市场刷新和按码补拉。后续若接入只推送变化标的的来源，应先建立基准快照，再处理断线补齐、乱序和跨日清理。直接用增量列表覆盖全量分区可能导致其他标的丢失。
 
 验收应覆盖：全市场和部分补拉、股票与 ETF 隔离、指数失败保留、旧时间戳、累计量额、换源途中请求、历史修订与重启。观察源调用数、轮次耗时、报价年龄及 `GET /api/data/workload`，不能仅以 HTTP 成功判断数据正确。
 

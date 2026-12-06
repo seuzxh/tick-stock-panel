@@ -1,6 +1,6 @@
 # 关联与聚合分析处理流程
 
-本文区分直接查询持久化行情和对完整运行时指标执行 SQL 两条路径，说明数据准备、视图、关联口径与结果缓存。源码依据为 `ef5d6382`。总览见 [行情架构](./market-data-architecture.md)，相邻流程见 [实时指标](./market-data-realtime-flow.md) 与 [K 线](./market-data-kline-flow.md)。
+本文区分直接查询持久化行情和对完整运行时指标执行 SQL 两条路径，说明数据准备、视图、关联口径与结果缓存。当前数据源分工见[行情接口清单](market-data-interface-catalog.md)。总览见 [行情架构](./market-data-architecture.md)，相邻流程见 [实时指标](./market-data-realtime-flow.md) 与 [K 线](./market-data-kline-flow.md)。
 
 ## 1. 先按字段与需求选择路径
 
@@ -90,7 +90,7 @@ Repository 通过独立 cursor、读取并发限制和必要的锁协调查询�
 
 ## 6. gxquotes 接入影响与验证
 
-只要 Provider 输出满足标准，已有分析流程通常可以继续使用；必须额外核对源覆盖、单位、复权和时间语义。换源不会自动重建历史，也不会自动修正视图中的来源常量。
+只要 Provider 输出满足标准，已有分析流程通常可以继续使用；必须额外核对源覆盖、单位、复权和时间语义。切换普通行情源不会自动改写历史。复权来源变更需要从原价重建历史，缺少原价时按[迁移指南](gxquotes/usage-and-layout.md)处理。
 
 验证建议：
 
@@ -100,7 +100,7 @@ Repository 通过独立 cursor、读取并发限制和必要的锁协调查询�
 4. 修订历史或切换资产、条件后确认旧缓存不再被误用。
 5. 验证无数据、SQL 错误和外部访问被拒绝时的实际行为。
 
-这里的示例和步骤用于理解与后续验收，没有新增聚合 API，也不代表已经执行 gxquotes 联调。
+网关实测与聚合链路的验收范围见[验证记录](gxquotes/validation.md)。
 
 ## 7. 源码与测试入口
 

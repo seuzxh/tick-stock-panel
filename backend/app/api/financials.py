@@ -34,10 +34,6 @@ def _require_financial(capset) -> None:
 @router.get("/status")
 def financial_status(request: Request):
     """返回各财务表的同步状态。无需 FINANCIAL 权限（前端根据 available 决定是否展示）。"""
-    capset = request.app.state.capabilities
-    if not _financial_allowed(capset):
-        return {"available": False, "tables": {}}
-
     data_dir = request.app.state.repo.store.data_dir
     tables = {}
 
@@ -59,7 +55,7 @@ def financial_status(request: Request):
     last_sync = fs.last_sync if fs else {}
 
     return {
-        "available": True,
+        "available": any(t["rows"] for t in tables.values()) or bool(ai_reports.list_reports()),
         "tables": tables,
         "last_sync": last_sync,
         # 服务端是否正在同步(手动触发)——前端据此显示"同步中"并防重复点击,
@@ -71,9 +67,6 @@ def financial_status(request: Request):
 @router.get("/metrics")
 def get_metrics(request: Request, symbol: str | None = None):
     """查询核心财务指标。"""
-    capset = request.app.state.capabilities
-    _require_financial(capset)
-
     df = get_financial_df(request.app.state.repo.store.data_dir, "metrics")
     if df.is_empty():
         return {"data": []}
@@ -85,9 +78,6 @@ def get_metrics(request: Request, symbol: str | None = None):
 @router.get("/income")
 def get_income(request: Request, symbol: str | None = None):
     """查询利润表。"""
-    capset = request.app.state.capabilities
-    _require_financial(capset)
-
     df = get_financial_df(request.app.state.repo.store.data_dir, "income")
     if df.is_empty():
         return {"data": []}
@@ -99,9 +89,6 @@ def get_income(request: Request, symbol: str | None = None):
 @router.get("/balance-sheet")
 def get_balance_sheet(request: Request, symbol: str | None = None):
     """查询资产负债表。"""
-    capset = request.app.state.capabilities
-    _require_financial(capset)
-
     df = get_financial_df(request.app.state.repo.store.data_dir, "balance_sheet")
     if df.is_empty():
         return {"data": []}
@@ -113,9 +100,6 @@ def get_balance_sheet(request: Request, symbol: str | None = None):
 @router.get("/cash-flow")
 def get_cash_flow(request: Request, symbol: str | None = None):
     """查询现金流量表。"""
-    capset = request.app.state.capabilities
-    _require_financial(capset)
-
     df = get_financial_df(request.app.state.repo.store.data_dir, "cash_flow")
     if df.is_empty():
         return {"data": []}
@@ -127,9 +111,6 @@ def get_cash_flow(request: Request, symbol: str | None = None):
 @router.get("/shares")
 def get_shares(request: Request, symbol: str | None = None):
     """查询历史股本表。"""
-    capset = request.app.state.capabilities
-    _require_financial(capset)
-
     df = get_financial_df(request.app.state.repo.store.data_dir, "shares")
     if df.is_empty():
         return {"data": []}
@@ -213,9 +194,6 @@ class SaveReportRequest(BaseModel):
 @router.get("/reports")
 def list_reports(request: Request):
     """获取全部历史报告(按时间降序,后端已裁剪到上限)。无需 FINANCIAL 能力读取列表元信息。"""
-    capset = request.app.state.capabilities
-    if not _financial_allowed(capset):
-        return {"reports": []}
     return {"reports": ai_reports.list_reports()}
 
 

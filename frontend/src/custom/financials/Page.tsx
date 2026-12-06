@@ -246,7 +246,7 @@ export function Financials() {
           <div className="rounded-card border border-dashed border-border bg-surface px-6 py-14 text-center">
             <Database className="mx-auto h-8 w-8 text-muted" />
             <div className="mt-3 text-sm text-secondary">暂无财务数据</div>
-            <div className="mt-1 text-xs text-muted">点击右上角"全部同步"从当前数据源拉取</div>
+            <div className="mt-1 text-xs text-muted">{hasFinancial ? '点击右上角“全部同步”从当前数据源拉取' : '请先配置可用的财务来源'}</div>
           </div>
         ) : (
           <>

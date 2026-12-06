@@ -82,24 +82,34 @@ def _save(updates: dict) -> dict:
     return current
 
 
-def clear(*keys: str) -> dict:
+def clear(*keys: str, durable: bool = False) -> dict:
     with _mutation:
-        return _clear(*keys)
+        return _clear(*keys, durable=durable)
 
 
-def _clear(*keys: str) -> dict:
+def _clear(*keys: str, durable: bool) -> dict:
     """清掉指定字段(留空清全部)。"""
     p = _path()
-    if not p.exists():
-        return {}
+    if durable:
+        try:
+            current = json.loads(p.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        if not isinstance(current, dict):
+            raise ValueError("凭据配置损坏")
+    else:
+        if not p.exists():
+            return {}
+        current = load()
     if not keys:
         p.unlink()
         return {}
-    current = load()
+    if durable and not current.keys() & set(keys):
+        return current
     for k in keys:
         current.pop(k, None)
     atomic_write_text(
-        p, json.dumps(current, indent=2, ensure_ascii=False), mode=0o600,
+        p, json.dumps(current, indent=2, ensure_ascii=False), mode=0o600, durable=durable,
     )
     return current
 

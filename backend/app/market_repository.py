@@ -308,9 +308,9 @@ def _consistent_prices(read):
     """A pending workspace can switch stock/ETF price basis only between reads."""
     @wraps(read)
     def guarded(*args, **kwargs):
-        from app.services.provider_routing import migration_pending, routing_lock
+        from app.services.provider_routing import migration_pending, publishing, routing_lock
 
-        if migration_pending():
+        if migration_pending() or publishing.is_set():
             with routing_lock:
                 return read(*args, **kwargs)
         return read(*args, **kwargs)
@@ -395,6 +395,7 @@ class KlineRepository:
         with self._cursor_lock:
             return self.db.cursor()
 
+    @_consistent_prices
     def execute_all(self, sql: str, params: list | None = None) -> list[tuple]:
         """并发安全的 SELECT → fetchall。
 
@@ -408,6 +409,7 @@ class KlineRepository:
             finally:
                 cursor.close()
 
+    @_consistent_prices
     def execute_one(self, sql: str, params: list | None = None) -> tuple | None:
         """并发安全的 SELECT → fetchone。"""
         with self._read_limiter:
@@ -1244,6 +1246,7 @@ class KlineRepository:
         if root is not None:
             assert_usable(root, asset_type, symbols=symbols, end=end, enriched_only=True)
 
+    @_consistent_prices
     def get_enriched_latest(self, *, symbols=None, end=None) -> tuple[pl.DataFrame, date | None]:
         """返回缓存的 enriched 最新日 DataFrame + 日期。如无缓存则懒加载。
 
@@ -1262,6 +1265,7 @@ class KlineRepository:
             frame = frame.filter(pl.col("symbol").is_in(symbols))
         return frame, self._enriched_cache_date
 
+    @_consistent_prices
     def get_enriched_latest_asset(self, asset_type: str, refresh: bool = True) -> tuple[pl.DataFrame, date | None]:
         """按资产类型返回最新 enriched 缓存。stock 保持旧缓存语义。
 
@@ -1318,6 +1322,7 @@ class KlineRepository:
                     parts.append(frame)
         return pl.concat(parts, how="diagonal_relaxed") if parts else pl.DataFrame()
 
+    @_consistent_prices
     def get_enriched_history(self, target_date: date, lookback_days: int) -> pl.DataFrame | None:
         """返回预计算的 enriched 历史数据 (仅 lookback 范围, 不含 warmup)。
 
@@ -1349,6 +1354,7 @@ class KlineRepository:
             lookback_start = trading_dates[0]
         return cache.filter((pl.col("date") >= lookback_start) & (pl.col("date") <= target_date))
 
+    @_consistent_prices
     def get_enriched_range(
         self,
         start: date,
@@ -1402,6 +1408,7 @@ class KlineRepository:
             df = cache.clear() if df.is_empty() else df.select(existing)
         return df.sort(["symbol", "date"])
 
+    @_consistent_prices
     def get_enriched_history_span(self) -> tuple[date, date] | None:
         """内存 enriched 历史缓存的可用日期区间 (含端点); 不可用/预热中返回 None。
 
@@ -2660,7 +2667,8 @@ class KlineRepository:
             "instruments_etf": parquet_glob(d / "instruments_etf"),
         }
         for name, path in views.items():
-            self.refresh_view(name, path)
+            if not self.refresh_view(name, path) and next((d / name).rglob("*.parquet"), None):
+                raise OSError(f"无法重建非空行情视图 {name}")
         with self._ddl_lock:
             cursor = self._new_cursor()
             try:

@@ -957,13 +957,14 @@ class GXQuotesMigrationIn(BaseModel):
     expected_revision: str
 
 
-def _refresh_routing(state) -> None:
+def _refresh_routing(state, *, clear_caches=True) -> None:
     from app.services.provider_routing import invalidate_market_caches, routing_lock
 
     with routing_lock:
         state.capabilities = detect_capabilities()
         _sync_financial_scheduler_caps(state, state.capabilities)
-        invalidate_market_caches(state)
+        if clear_caches:
+            invalidate_market_caches(state)
 
 
 @router.post("/gxquotes/migrate", dependencies=_MANAGE)
@@ -980,7 +981,7 @@ def migrate_gxquotes(req: GXQuotesMigrationIn, request: Request) -> dict:
     except OSError as exc:
         logger.exception("GXQuotes workspace migration failed")
         raise HTTPException(500, "行情迁移写入失败，请检查磁盘空间及写入权限") from exc
-    _refresh_routing(request.app.state)
+    _refresh_routing(request.app.state, clear_caches=False)
     return routes
 
 

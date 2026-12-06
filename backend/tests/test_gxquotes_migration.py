@@ -294,3 +294,40 @@ def test_committed_workspace_survives_view_refresh_failure(tmp_path, client):
         provider_routing.initialize_routes(tmp_path)
         assert minute_adjust.minute_basis_is_raw(tmp_path)
         assert not provider_routing.migration_pending()
+
+
+def test_publication_retains_journal_until_prefs_sync(tmp_path, client, monkeypatch):
+    _sample(tmp_path)
+    save = preferences.save
+    sync = provider_routing._sync_directory
+
+    def after_replace(updates):
+        save(updates)
+        raise OSError("directory flush interrupted")
+
+    def fail_user_dir(path):
+        if path == tmp_path / "user_data":
+            raise OSError("directory busy")
+        sync(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(preferences, "save", after_replace)
+        patch.setattr(provider_routing, "_sync_directory", fail_user_dir)
+        assert client.post(URL, json=_body()).status_code == 200
+    marker = next((tmp_path / "provider_migrations").glob("*/publishing"))
+    provider_routing.initialize_routes(tmp_path)
+    assert not marker.exists()
+    assert not provider_routing.migration_pending()
+
+
+def test_rebuild_rejects_failed_nonempty_view(tmp_path):
+    from types import SimpleNamespace
+
+    from app.market_repository import KlineRepository
+
+    directory = tmp_path / "kline_daily"
+    directory.mkdir()
+    (directory / "part.parquet").touch()
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path), refresh_view=Mock(return_value=False))
+    with pytest.raises(OSError, match="kline_daily"):
+        KlineRepository.rebuild_views(repo)

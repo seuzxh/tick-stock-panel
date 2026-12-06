@@ -10,7 +10,7 @@ import time
 import uuid
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from threading import RLock
+from threading import Event, RLock
 
 from app.services import legacy_market, minute_adjust, preferences
 from app.services.fs_utils import atomic_write_text
@@ -18,6 +18,20 @@ from app.services.heavy_job_limiter import shared_heavy_job_limiter
 
 logger = logging.getLogger(__name__)
 routing_lock = RLock()
+publishing = Event()
+
+
+@contextmanager
+def _publication():
+    with routing_lock:
+        publishing.set()
+        try:
+            yield
+        finally:
+            publishing.clear()
+
+
+
 _HISTORY = {"kline_daily_enriched": "stock", "kline_etf_enriched": "etf"}
 _MINUTE_TABLES = ("kline_minute", "kline_etf_minute")
 _FACTORS = ("adj_factor", "adj_factor_etf")
@@ -183,11 +197,13 @@ def _finish_publication(root: Path, job: Path) -> None:
     from app import secrets_store
 
     try:
-        if set(secrets_store.load()).intersection(legacy_market.RETIRED_SECRETS):
-            secrets_store.clear(*legacy_market.RETIRED_SECRETS)
+        _sync_directory(root / "user_data")
+        secrets_store.clear(*legacy_market.RETIRED_SECRETS, durable=True)
         (root / "capabilities.json").unlink(missing_ok=True)
+        _sync_directory(root)
         (job / "publishing").unlink(missing_ok=True)
-    except OSError:
+        _sync_directory(job)
+    except (OSError, ValueError):
         logger.warning("迁移已发布，重启时将重试旧配置清理")
 
 
@@ -301,7 +317,7 @@ def migrate_routes(state, expected_revision: str) -> dict[str, str]:
     from app.data_providers.capabilities import DEFAULT_ROUTES, build_capability_matrix
 
     root = state.repo.store.data_dir
-    with routing_lock, _pause_writers(state), preferences.mutation():
+    with _publication(), _pause_writers(state), preferences.mutation():
         _recover_interrupted(root)
         preview = migration_preview(root)
         if not preview["pending"] or expected_revision != preview["revision"]:
@@ -364,8 +380,16 @@ def migrate_routes(state, expected_revision: str) -> dict[str, str]:
             preferences.save({**updates, "provider_routes_version": 3,
                               "provider_migration_id": job.name, "last_fetch_ms": 0})
         except Exception:
-            _recover_interrupted(root)
-            raise
+            # A failed directory sync can leave the new file visible. Never roll back
+            # its partitions or remove the recovery journal until persistence is certain.
+            preferences._invalidate_cache()
+            saved = json.loads((root / "user_data/preferences.json").read_text(encoding="utf-8")) if (
+                root / "user_data/preferences.json"
+            ).is_file() else {}
+            if saved.get("provider_migration_id") != job.name:
+                _recover_interrupted(root)
+                raise
+            logger.warning("行情配置已切换，正在重试目录持久化")
         try:
             rebuild = getattr(state.repo, "rebuild_views", None)
             if rebuild:
@@ -374,4 +398,5 @@ def migrate_routes(state, expected_revision: str) -> dict[str, str]:
             logger.warning("已发布新行情，重启时将重建视图并重试清理")
         else:
             _finish_publication(root, job)
+        invalidate_market_caches(state)
     return target

@@ -243,7 +243,7 @@ def get_minute_sync_segment_days() -> int:
 
     每段拉完后立即落盘(流式),避免全量攒内存导致 OOM。
     段越小内存峰值越低但总耗时越长(限速 sleep 随段数线性增加);
-    物理上限 ~41 交易日(TickFlow 单次 10000 根 / 一天 241 根 ≈ 41 天),max=30 留出余量。
+    每段最多 30 个交易日，具体分片由已选插件控制。
     """
     return max(5, min(30, load().get("minute_sync_segment_days", 20)))
 

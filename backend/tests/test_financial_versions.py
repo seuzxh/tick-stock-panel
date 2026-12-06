@@ -335,3 +335,9 @@ def test_first_publication_race_does_not_read_latest_as_raw(tmp_path, monkeypatc
     monkeypatch.setattr(versions, "_paths", lambda *_: stale)
     rows = load_versions(tmp_path, "metrics")
     assert rows.is_empty() or "content_digest" in rows.columns
+
+
+def test_absent_evidence_does_not_create_a_null_event():
+    from app.services.financial_versions import daily_versions
+
+    assert daily_versions(pl.DataFrame()).is_empty()

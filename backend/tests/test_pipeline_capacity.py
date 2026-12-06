@@ -195,10 +195,12 @@ def test_api_jobs_wait_before_computing(
         return result
 
     for route in ("daily_data", "minute_data", "adj_factor"):
-        monkeypatch.setattr(f"app.services.preferences.get_{route}_provider", lambda: "tickflow")
+        monkeypatch.setattr(f"app.services.preferences.get_{route}_provider", lambda: "fixture")
+    monkeypatch.setattr("app.data_providers.custom.provider_has_dataset", lambda *args: True)
+    monkeypatch.setattr("app.services.kline_sync._resolve_minute_provider", lambda name: (object(), None))
     monkeypatch.setattr(importlib.import_module(module_name), function_name, compute)
     monkeypatch.setattr(pipeline, "job_store", store)
-    monkeypatch.setattr("app.tickflow.pools.get_pool", lambda *args: [])
+    monkeypatch.setattr("app.services.market_pools.get_pool", lambda *args: [])
     monkeypatch.setattr(daily_pipeline, "_refresh_single_view", lambda *args: None)
     app = FastAPI()
     app.include_router(pipeline.router)

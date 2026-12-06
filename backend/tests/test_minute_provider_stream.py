@@ -51,8 +51,7 @@ class StreamSource:
 
 def route(monkeypatch, provider):
     monkeypatch.setattr(kline_sync, "_selected_minute_provider_name", lambda: "stream")
-    monkeypatch.setattr(kline_sync, "_resolve_minute_provider", lambda _: (provider, False, None))
-    monkeypatch.setattr(kline_sync, "get_client", lambda: pytest.fail("不可跨源取数"))
+    monkeypatch.setattr(kline_sync, "_resolve_minute_provider", lambda _: (provider, None))
 
 
 def test_core_passes_full_universe_once_and_respects_provider_batch(monkeypatch):
@@ -146,7 +145,7 @@ def test_legacy_stream_keeps_existing_empty_and_pandas_normalization(monkeypatch
         from polars.testing import assert_frame_equal
 
         assert len(published) == 1
-        assert_frame_equal(published[0], expected)
+        assert_frame_equal(published[0], expected.with_columns(source=pl.lit("stream")))
 
 
 def yaml_source(batch=200, rpm=None):
@@ -211,7 +210,7 @@ def test_yaml_reload_defers_close_until_minute_stream_finishes(monkeypatch, tmp_
     monkeypatch.setattr(loader, "_PROVIDERS", {})
     monkeypatch.setattr(loader, "_LOAD_ERRORS", [])
     monkeypatch.setattr(loader, "_PLUGIN_STATUS", {})
-    monkeypatch.setattr(loader, "_load_builtin_plugins", lambda: None)
+    monkeypatch.setattr(loader, "_load_builtin_plugins", lambda **kwargs: None)
     monkeypatch.setattr(loader, "load_config", lambda _: old.config)
     monkeypatch.setattr(loader, "GenericHTTPProvider", lambda _: next(providers))
     (tmp_path / "source.yaml").touch()
@@ -275,7 +274,7 @@ def test_stream_accepts_missing_amount_and_propagates_job_cancellation(monkeypat
     published = []
     with pytest.raises(JobCancelledError):
         kline_sync.sync_minute_batch(["a", "b"], on_segment=published.append, on_chunk_done=cancel)
-    assert published[0].columns == frame(["a"]).drop("amount").columns
+    assert published[0].columns == frame(["a"]).drop("amount").columns + ["source"]
     assert closed == [True]
 
 
@@ -322,12 +321,12 @@ def test_stream_failure_preserves_queryable_partitions_and_retry_is_idempotent(m
         kline_sync.sync_and_persist_minute(
             ["a", "b"], repo, capset, force_full_days=True, asset_type=asset_type,
         )
-    assert_frame_equal(repo.get_minute("a", day, asset_type=asset_type), frame(["a"]))
+    assert_frame_equal(repo.get_minute("a", day, asset_type=asset_type), frame(["a"]).with_columns(source=pl.lit("stream")))
     assert repo.get_minute("b", day, asset_type=asset_type).is_empty()
     source.fail = False
     kline_sync.sync_and_persist_minute(
         ["a", "b"], repo, capset, force_full_days=True, asset_type=asset_type,
     )
     for symbol in ("a", "b"):
-        assert_frame_equal(repo.get_minute(symbol, day, asset_type=asset_type), frame([symbol]))
+        assert_frame_equal(repo.get_minute(symbol, day, asset_type=asset_type), frame([symbol]).with_columns(source=pl.lit("stream")))
     assert other_file.read_bytes() == untouched

@@ -77,7 +77,7 @@ Inno Setup 将整个程序目录制作成单个安装器。用户运行安装器
 
 DuckDB、SQLite 都是本地嵌入式组件，不需要单独启动数据库服务器。个别处理流程会创建临时 DuckDB 文件或查询暂存目录；这不改变“主要行情持久化在 Parquet、版本索引在 SQLite”的分工。
 
-存储依据：[工作台仓库](../../backend/app/tickflow/repository.py)、[因子缓存](../../backend/app/factors/materialize_cache.py)、[回测缓存](../../backend/app/backtest/engine.py)、[策略缓存](../../backend/app/services/strategy_cache.py)、[研究任务](../../backend/app/services/engine_jobs/storage.py)。
+存储依据：[工作台仓库](../../backend/app/market_repository.py)、[因子缓存](../../backend/app/factors/materialize_cache.py)、[回测缓存](../../backend/app/backtest/engine.py)、[策略缓存](../../backend/app/services/strategy_cache.py)、[研究任务](../../backend/app/services/engine_jobs/storage.py)。
 
 ## 升级与保留数据
 

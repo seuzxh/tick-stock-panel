@@ -1,6 +1,6 @@
 # Tivelo Data 独立引擎与工作台兼容层
 
-实际源码位于 `packages/tivelo-data/src/tivelo_data/`。这个包同时包含独立版本化数据引擎和部分工作台旧契约的共享实现。工作台的 `app.data_providers.base` 是兼容入口；工作台 `app.tickflow.repository` 仍有自身仓库、缓存和业务集成，不能认为已经全部迁入独立引擎。源码基线：`c5c493c1`。
+实际源码位于 `packages/tivelo-data/src/tivelo_data/`。这个包同时包含独立版本化数据引擎和部分工作台旧契约的共享实现。工作台的 `app.data_providers.base` 是兼容入口；工作台 `app.market_repository` 仍有自身仓库、缓存和业务集成，不能认为已经全部迁入独立引擎。源码基线：`c5c493c1`。
 
 ## 源码地图
 
@@ -13,7 +13,7 @@
 | `records.py`、`publications.py` | 记录处理、发布日志和消费游标 |
 | `adapters/`、`legacy/` | 工作台 v1 显式适配与旧 Provider/存储辅助契约 |
 | `repository_daily.py`、`repository_minute.py`、`repository_factors.py` | 从工作台仓库导入对应数据的适配 |
-| `tickflow_*.py`、`tdx_*.py`、`fuyao_*.py` | 数据源相关采集与连接实现 |
+| `tdx_*.py`、`fuyao_*.py` | 数据源相关采集与连接实现 |
 | `native_source.py`、`native_session.py`、`_source_process.py` | 原生数据源会话和进程相关机制 |
 | `extension_capture.py` | 扩展表的观察与历史输入采集 |
 | `export.py`、`jsonl.py`、`cli.py`、`http/` | 快照导出、JSONL、命令行与 HTTP 接口 |

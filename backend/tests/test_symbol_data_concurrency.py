@@ -57,7 +57,7 @@ def test_same_live_minute_read_is_shared(monkeypatch):
         calls.append(1)
         entered.set()
         assert release.wait(3)
-        return pl.DataFrame({"symbol": ["159558.SZ"], "close": [1.0]}), False
+        return pl.DataFrame({"symbol": ["159558.SZ"], "close": [1.0]})
 
     monkeypatch.setattr(kline_sync, "_try_custom_minute", fetch)
     capset = CapabilitySet()

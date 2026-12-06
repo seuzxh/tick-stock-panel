@@ -116,7 +116,6 @@ def list_plugins() -> list[dict]:
 def _plugin_key_masked(name: str, api_key_env: str) -> str:
     """插件当前生效 Key 的脱敏串 (secrets.json 优先, .env 兜底), 未配置返回空。
 
-    与 TickFlow Key 的展示契约一致 (settings API 的 tickflow_api_key_masked):
     完整 Key 永不出后端, 只出 mask() 结果, 供设置页常驻显示。
     """
     env = str(api_key_env or "").strip()

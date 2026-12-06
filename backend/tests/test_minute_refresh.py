@@ -2,14 +2,14 @@
 
 覆盖:
 - 连续竞价时段判定 (含边界)
-- 门控链: 开关关闭 / 能力缺失 / 时段外 / 放行 (自定义源与 TickFlow 统一口径)
+- 门控链覆盖开关关闭、能力缺失、时段外与放行。
 - 数据源路由: full_minute 偏好 → 自定义源 (get_intraday_batch / get_intraday_latest /
-  get_minute 回退) 或降级 TickFlow; 仅修复轮源 60s 节奏下限
+  get_minute)；仅修复轮源 60s 节奏下限。
 - 单轮: mock 边界层脉冲 + 落盘, 校验状态字段与 universe 来源
 - 偏好读写: 默认关闭、间隔 clamp [3, 120]
 - API: /minute-refresh/status 无服务时 available=false
 
-不发起真实网络请求: TickFlow 侧边界函数与 _write_minute_partition 均
+不发起真实网络请求。分钟源边界函数与 _write_minute_partition 均
 monkeypatch 替换; 自定义源侧用内存 fake provider 走真实边界包装。
 """
 from __future__ import annotations
@@ -76,7 +76,7 @@ def test_continuous_session_boundaries():
 
 
 def _svc(tmp_path, monkeypatch, *, enabled=True, capability=True, in_hours=True,
-         full_minute_provider="tickflow", custom=None):
+         full_minute_provider="fixture", custom=None):
     """custom 非 None 时模拟「full_minute 路由到声明该数据集的自定义源」:
     resolver 直接返回 fake provider (注册表在测试环境未加载)。"""
     _isolated_prefs(tmp_path, monkeypatch)
@@ -84,10 +84,12 @@ def _svc(tmp_path, monkeypatch, *, enabled=True, capability=True, in_hours=True,
     monkeypatch.setattr(
         preferences, "get_full_minute_data_provider", lambda: full_minute_provider,
     )
+    if custom is None and full_minute_provider == "fixture":
+        custom = type("Provider", (), {"get_intraday_latest": lambda self: None})()
     if custom is not None:
         monkeypatch.setattr(
             "app.services.kline_sync._resolve_full_minute_provider",
-            lambda name: (custom, False, None),
+            lambda name: (custom, None),
         )
     svc = MinuteRefreshService(_FakeRepo(["600000.SH"]))
     svc.set_app_state(_FakeAppState(capability))
@@ -127,7 +129,7 @@ def test_gate_outside_trading_hours(tmp_path, monkeypatch):
 def test_gate_pass(tmp_path, monkeypatch):
     svc = _svc(tmp_path, monkeypatch)
     assert svc._gate_reason() is None
-    assert svc.capability_ok() and svc.active_provider() == "tickflow"
+    assert svc.capability_ok() and svc.active_provider() == "fixture"
 
 
 # ── 单轮 ────────────────────────────────────────────────────────────
@@ -143,7 +145,7 @@ def test_run_round_writes_partition_and_updates_status(tmp_path, monkeypatch):
     })
     calls: dict = {}
 
-    def fake_burst(symbols, capset, *, count=300):
+    def fake_burst(provider, name, symbols):
         calls["symbols"] = list(symbols)
         return (minute_df, 1)
 
@@ -153,7 +155,7 @@ def test_run_round_writes_partition_and_updates_status(tmp_path, monkeypatch):
         return df.height
 
     monkeypatch.setattr(
-        "app.services.kline_sync.fetch_intraday_full_market_burst", fake_burst
+        "app.services.kline_sync.fetch_intraday_custom_batch", fake_burst
     )
     monkeypatch.setattr("app.services.kline_sync._write_minute_partition", fake_write)
 
@@ -174,8 +176,8 @@ def test_run_round_writes_partition_and_updates_status(tmp_path, monkeypatch):
 def test_run_round_records_error_when_burst_empty(tmp_path, monkeypatch):
     svc = _svc(tmp_path, monkeypatch)
     monkeypatch.setattr(
-        "app.services.kline_sync.fetch_intraday_full_market_burst",
-        lambda symbols, capset, *, count=300: (pl.DataFrame(), 3),
+        "app.services.kline_sync.fetch_intraday_custom_batch",
+        lambda provider, name, symbols: (pl.DataFrame(), 3),
     )
     svc._run_round()
     st = svc.status()
@@ -195,12 +197,12 @@ def _patch_round(monkeypatch, *, lag, inc_df, burst_df):
         lambda self: lag, raising=True,
     )
     monkeypatch.setattr(
-        "app.services.kline_sync.fetch_intraday_universe_increment",
+        "app.services.kline_sync.fetch_intraday_custom_latest",
         lambda *a, **k: (calls["modes"].append("increment"), (inc_df, 1))[1],
     )
     monkeypatch.setattr(
-        "app.services.kline_sync.fetch_intraday_full_market_burst",
-        lambda symbols, capset, *, count=300: (calls["modes"].append("full"), (burst_df, 28))[1],
+        "app.services.kline_sync.fetch_intraday_custom_batch",
+        lambda provider, name, symbols: (calls["modes"].append("full"), (burst_df, 28))[1],
     )
     monkeypatch.setattr(
         "app.services.kline_sync._write_minute_partition",
@@ -373,7 +375,7 @@ def test_custom_provider_latest_missing_forces_full_with_minute_fallback(tmp_pat
 
 
 def test_custom_provider_unresolved_fails_closed(tmp_path, monkeypatch):
-    """失效的 full_minute 自定义源不再静默降级并请求 TickFlow。"""
+    """失效的 full_minute 自定义源不再静默降级并请求 其他源。"""
     svc = _svc(tmp_path, monkeypatch, full_minute_provider="not-registered")
     monkeypatch.setattr(
         minute_refresh.MinuteRefreshService, "_today_coverage_lag_minutes",
@@ -382,12 +384,12 @@ def test_custom_provider_unresolved_fails_closed(tmp_path, monkeypatch):
     _patch_write(monkeypatch)
     modes: list[str] = []
     monkeypatch.setattr(
-        "app.services.kline_sync.fetch_intraday_universe_increment",
+        "app.services.kline_sync.fetch_intraday_custom_latest",
         lambda *a, **k: (modes.append("tf-inc"), (_inc_df(), 1))[1],
     )
     monkeypatch.setattr(
-        "app.services.kline_sync.fetch_intraday_full_market_burst",
-        lambda symbols, capset, *, count=300: (modes.append("tf-full"), (_full_df(), 28))[1],
+        "app.services.kline_sync.fetch_intraday_custom_batch",
+        lambda provider, name, symbols: (modes.append("tf-full"), (_full_df(), 28))[1],
     )
     svc._run_round()
     assert modes == []
@@ -398,14 +400,14 @@ def test_custom_provider_unresolved_fails_closed(tmp_path, monkeypatch):
     assert st["last_symbols"] == 0
 
 
-def test_unloaded_full_minute_provider_does_not_fall_back_to_tickflow(tmp_path, monkeypatch):
-    """偏好仍选自定义源但插件卸载后，不能借旧能力快照发 TickFlow 请求。"""
-    svc = _svc(tmp_path, monkeypatch, full_minute_provider="tickflow")
+def test_unloaded_full_minute_provider_does_not_switch_provider(tmp_path, monkeypatch):
+    """偏好仍选自定义源但插件卸载后，不能借旧能力快照发 其他源 请求。"""
+    svc = _svc(tmp_path, monkeypatch, full_minute_provider="missing_src")
     preferences.save({"full_minute_data_provider": "missing_src"})
     calls: list[str] = []
     monkeypatch.setattr(
-        "app.services.kline_sync.fetch_intraday_universe_increment",
-        lambda *args, **kwargs: (calls.append("tickflow"), (pl.DataFrame(), 1))[1],
+        "app.services.kline_sync.fetch_intraday_custom_latest",
+        lambda *args, **kwargs: (calls.append("unexpected"), (pl.DataFrame(), 1))[1],
     )
     svc._run_round()
     assert calls == []
@@ -413,7 +415,7 @@ def test_unloaded_full_minute_provider_does_not_fall_back_to_tickflow(tmp_path, 
 
 
 def test_custom_provider_without_full_minute_dataset_fails_closed(tmp_path, monkeypatch):
-    """已注册但未声明 full_minute 的源不能借共享能力集合请求 TickFlow。"""
+    """已注册但未声明 full_minute 的源不能借共享能力集合请求 其他源。"""
     from app.data_providers import custom as custom_sources
 
     svc = _svc(tmp_path, monkeypatch, full_minute_provider="other")
@@ -421,8 +423,8 @@ def test_custom_provider_without_full_minute_dataset_fails_closed(tmp_path, monk
     monkeypatch.setattr(custom_sources, "get_provider", lambda name: provider)
     calls: list[str] = []
     monkeypatch.setattr(
-        "app.services.kline_sync.fetch_intraday_universe_increment",
-        lambda *args, **kwargs: (calls.append("tickflow"), (pl.DataFrame(), 1))[1],
+        "app.services.kline_sync.fetch_intraday_custom_latest",
+        lambda *args, **kwargs: (calls.append("unexpected"), (pl.DataFrame(), 1))[1],
     )
     monkeypatch.setattr(minute_refresh.MinuteRefreshService, "_today_coverage_lag_minutes", lambda self: 0.2)
 

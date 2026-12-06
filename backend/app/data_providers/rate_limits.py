@@ -1,8 +1,4 @@
-"""TickFlow capability rate-limit helpers.
-
-This module centralizes the small pieces of batch/rpm resolution used by
-TickFlow-backed services. It intentionally does not manage custom data sources.
-"""
+"""Shared batch and per-process request budgets for capability consumers."""
 from __future__ import annotations
 
 import threading
@@ -14,10 +10,7 @@ from app.data_providers.runtime import Cap, CapabilitySet
 
 T = TypeVar("T")
 
-# TickFlow Pro 单进程安全预算: 套餐标称 rpm 的 80%。
-# 注意: _next_slot 仅在本 Python 进程内共享, 不能跨 Gold 容器与 A 股面板进程。
-# Stage A 期间跨产品靠错峰(盘中 Gold 优先, A 股 Pro 批处理建议 16:00 后),
-# 不要把「各进程各扣 80%」误当成账户级共享限频。
+# 进程内限频预留 20% 余量。多个进程仍需分别控制并发。
 SAFETY_RPM_FACTOR = 0.8
 
 # 进程级共享限速器: 按 rpm 分桶的「下一个可用时刻」表 (Lock 守护)。

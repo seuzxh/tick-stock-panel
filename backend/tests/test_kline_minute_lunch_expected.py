@@ -45,7 +45,8 @@ def _morning(symbol: str = SYMBOL, bars: int = 120) -> pl.DataFrame:
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch):
     """钉住交易日与探针, 数据源补拉一律返回空; 返回 (设置北京时刻的函数, 单股拉取 mock, 批量拉取 mock)。"""
-    monkeypatch.setattr("app.services.preferences.get_minute_data_provider", lambda: "tickflow")
+    monkeypatch.setattr("app.services.preferences.get_minute_data_provider", lambda: "fixture")
+    monkeypatch.setattr("app.services.kline_sync._resolve_minute_provider", lambda name: (object(), None))
     monkeypatch.setattr(kline_api, "cn_today", lambda: TODAY)
     monkeypatch.setattr(kline_api, "in_continuous_session", lambda: False)
     monkeypatch.setattr(trading_day, "is_trading_day", lambda now=None: True)

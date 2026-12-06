@@ -1,12 +1,12 @@
 # 行情数据架构与 gxquotes 接入
 
-本文梳理行情从供应商进入工作台，到持久化、指标计算、缓存和页面刷新的完整链路，供接入 gxquotes 时确定适配位置、数据口径和性能边界。
+本文说明行情从供应商进入工作台，再到持久化、指标计算、缓存和页面刷新的完整链路。
 
-源码基线：`ef5d6382`；整理日期：2026-11-29。文中的缓存容量和刷新间隔是该版本的实现值或默认值，不是实测吞吐或延迟承诺。后续已实现 GXQuotes 外部插件，但尚未安装或切换生产路由；接口级现状以 [GXQuotes 改造与接入文档](gxquotes/README.md) 为准。
+工作台默认由 GXQuotes、AKShare 和 BaoStock 分工供数。接口级现状见[行情接口清单](market-data-interface-catalog.md)，部署及故障处理见[路由指南](gxquotes-routing.md)。文中的默认间隔不代表生产环境承诺。
 
 后续结构核查已按 `be14337e` 补充到[行情数据调研资料](market-data-research/README.md)，包含物理字段字典、完整 DuckDB 视图 SQL、实际合成 Schema、SQLite 索引和可复现数据样例。两份资料的基线不同，请按对应版本使用。
 
-核心结论：工作台以 **Parquet 保存行情、DuckDB 内存视图提供 SQL 查询、Polars 内存对象服务热路径**；实时更新通过 **SSE 通知 + REST 读取**交付到前端。接入 gxquotes 应沿用 Provider 和能力路由，重点保证完整快照、原价与复权、单位和时间语义。切换数据源不会自动重建已落盘历史。
+工作台以 Parquet 保存行情，通过 DuckDB 内存视图查询，用 Polars 缓存高频读取结果。实时更新通过 SSE 通知与 REST 读取交付到前端。切换价格因子来源时先按原始日线重建历史指标。
 
 ## 阅读导航
 
@@ -24,7 +24,7 @@
 
 ```mermaid
 flowchart TB
-    Vendor["行情供应商：TickFlow / 自定义源 / gxquotes 待接入"]
+    Vendor["GXQuotes / AKShare / BaoStock / 自定义源"]
     Provider["Provider：代码、字段、单位、时间归一"]
     Routing["能力路由：按数据集独立选源"]
     Quote["QuoteService：实时快照与按码补拉"]
@@ -183,7 +183,7 @@ flowchart LR
 
 上述逻辑标识不是 DuckDB 强制主键；去重、合并、文件替换和一致性由写入代码负责。日期分区适合市场横截面计算，标的历史查询依赖范围过滤与列裁剪。冷数据没有统一的“TTL 到期自动删除”策略；磁盘文件和内存缓存的生命周期必须分开理解。
 
-物理目录不按 Provider 隔离，切源之后可能同时存在不同来源的历史和新数据。当前统一视图中部分 `source` 列仍固定为 `tickflow`，不能把它当作可靠的逐行来源记录。需要来源审计时，应另行设计实际的采集来源、口径和修订记录。
+价格分区可包含不同来源的历史记录。统一视图读取原始行的 `source`，旧数据缺少标记时使用 `unknown`。切换因子来源会隔离旧文件，不能将新旧累计因子拼接。
 
 ### 独立 Tivelo Data 的数据库边界
 
@@ -346,7 +346,7 @@ localStorage 仅持久化成功的慢变查询，例如设置、能力矩阵、�
 | --- | --- |
 | Provider 与路由 | [能力注册表](../backend/app/data_providers/capabilities.py)、[注册入口](../backend/app/data_providers/registry.py)、[插件契约](./plugin-development.md)、[插件模板](../examples/data-source-plugin/README.md) |
 | 实时与需求合并 | [quote_service.py](../backend/app/services/quote_service.py)、[quote_demand.py](../backend/app/services/quote_demand.py)、[quote_freshness.py](../backend/app/services/quote_freshness.py) |
-| 存储与热缓存 | [repository.py](../backend/app/tickflow/repository.py) 中的 `DataStore`、`KlineRepository` |
+| 存储与热缓存 | [repository.py](../backend/app/market_repository.py) 中的 `DataStore`、`KlineRepository` |
 | 日线与分钟 | [kline_sync.py](../backend/app/services/kline_sync.py)、[daily_bootstrap.py](../backend/app/services/daily_bootstrap.py)、[minute_refresh.py](../backend/app/services/minute_refresh.py)、[minute_shared_pull.py](../backend/app/services/minute_shared_pull.py) |
 | 指标与发布 | [指标 pipeline](../backend/app/indicators/pipeline.py)、[enriched_generation.py](../backend/app/enriched_generation.py) |
 | 共享工作与观测 | [shared_work.py](../backend/app/services/shared_work.py)、[workload.py](../backend/app/services/workload.py) |

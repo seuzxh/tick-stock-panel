@@ -122,10 +122,10 @@ def _verify(client, release, day):
     by_id = {cap["id"]: cap for cap in capabilities}
     assert set(by_id) == {*samples, "instruments"}
     assert by_id["instruments"]["usable"]
-    assert by_id["instruments"]["effective"] == "tickflow"
+    assert by_id["instruments"]["effective"] == "gxquotes"
     assert all(by_id[dataset]["usable"] and by_id[dataset]["effective"] == NAME for dataset in samples)
     routes = resolve_capability_sources()
-    expected_routes = {"instruments": "tickflow", **dict.fromkeys(samples, NAME)}
+    expected_routes = {"instruments": "gxquotes", **dict.fromkeys(samples, NAME)}
     assert {row["id"]: row["source"] for row in routes if row["usable"]} == expected_routes
     for dataset, expected in samples.items():
         preview = _json(
@@ -180,14 +180,14 @@ def _session(stage, endpoint, day):
             }
             # The fixture package does not supply instruments. Select its independent
             # catalog explicitly, so package upgrades cannot change that route.
-            assert _json(client.put(route_url, json={"instruments_data_provider": "tickflow"}))[
+            assert _json(client.put(route_url, json={"instruments_data_provider": "gxquotes"}))[
                 "instruments_data_provider"
-            ] == "tickflow"
-            routed = {"instruments_data_provider": "tickflow", **choices}
+            ] == "gxquotes"
+            routed = {"instruments_data_provider": "gxquotes", **choices}
             assert _json(client.put(route_url, json=choices)) == routed
-            separate = {**routed, "financial_data_provider": "tickflow"}
+            separate = {**routed, "financial_data_provider": "akshare"}
             assert (
-                _json(client.put(route_url, json={"financial_data_provider": "tickflow"}))
+                _json(client.put(route_url, json={"financial_data_provider": "akshare"}))
                 == separate
             )
             assert _json(client.put(route_url, json={"financial_data_provider": NAME})) == routed
@@ -232,12 +232,12 @@ def test_all_declared_routes_survive_cold_upgrades_and_rollback(tmp_path, monkey
             pass
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "workbench"))
-    monkeypatch.setenv("TICKFLOW_API_KEY", "")
     with ThreadingHTTPServer(("127.0.0.1", 0), Source) as source:
         worker = threading.Thread(target=source.serve_forever, daemon=True)
         worker.start()
         try:
             endpoint = f"http://127.0.0.1:{source.server_port}"
+            monkeypatch.setenv("KLINE_API_BASE_URL", endpoint)
             for stage in ("install", "upgrade", "rollback", "failed_upgrade"):
                 with ProcessPoolExecutor(
                     1, mp_context=multiprocessing.get_context("spawn")

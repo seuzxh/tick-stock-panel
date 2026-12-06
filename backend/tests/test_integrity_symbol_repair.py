@@ -193,12 +193,13 @@ def test_etf_repair_fills_missing_days_before_latest_enriched(
     monkeypatch.setattr(pipeline, "_resolve_universe", lambda *args: ["000001.SZ"])
     monkeypatch.setattr(pipeline, "run_pipeline", lambda **kwargs: 0)
     monkeypatch.setattr(data_integrity, "_trading_calendar", lambda: None)
+    monkeypatch.setattr("app.data_providers.custom.provider_has_dataset", lambda name, ds: ds == "daily")
     monkeypatch.setattr(preferences, "load", lambda: {
         "pipeline_pull_a_share": False,
         "pipeline_pull_index": False,
         "pipeline_pull_etf": True,
         "daily_data_provider": "fuyao",
-        "adj_factor_provider": "tickflow",
+        "adj_factor_provider": "baostock",
         "minute_sync_enabled": False,
         "pipeline_regime_enabled": False,
     })

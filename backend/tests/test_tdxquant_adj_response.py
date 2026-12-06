@@ -122,7 +122,6 @@ def route_to(client, monkeypatch):
     monkeypatch.setattr(kline_sync.preferences, "get_adj_factor_provider", lambda: "tdxquant")
     monkeypatch.setattr(custom, "provider_has_dataset", lambda name, dataset: True)
     monkeypatch.setattr(custom, "get_provider", lambda name: provider)
-    monkeypatch.setattr(kline_sync, "get_client", lambda: pytest.fail("不得跨源请求 TickFlow"))
     return provider
 
 

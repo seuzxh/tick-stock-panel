@@ -83,3 +83,18 @@ def test_spec_declares_builtin_gxquotes():
     assert "app/plugins/gxquotes" in SPEC_CODE
     for module in ("gateway", "client", "provider", "boards", "normalize", "universe"):
         assert f"app.plugins.gxquotes.{module}" in SPEC_CODE
+
+
+def test_open_data_plugins_in_desktop_and_server_distributions():
+    for name in ("akshare", "baostock"):
+        assert f"app/plugins/{name}" in SPEC_CODE
+        assert f"app.plugins.{name}.provider" in SPEC_CODE
+        assert f'"{name}"' in SPEC_CODE
+    assert '"py_mini_racer"' in SPEC_CODE and '"mini-racer"' in SPEC_CODE
+    assert '"app.plugins.sdk_worker"' in SPEC_CODE
+    assert "tiers.yaml" not in SPEC_CODE
+    dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "ARG BACKEND_EXTRAS=open-data" in dockerfile
+    assert '"run", "--no-sync"' in dockerfile
+    release = (REPO_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    assert "--extra desktop --extra open-data --extra legacy-cpu" in release

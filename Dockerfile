@@ -5,7 +5,7 @@ ARG NPM_REGISTRY=https://registry.npmmirror.com
 ARG PYPI_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple
 # 备用 PyPI 源:主源同步延迟/故障时自动兜底(阿里云与清华互为补充)
 ARG PYPI_FALLBACK=https://mirrors.aliyun.com/pypi/simple
-ARG BACKEND_EXTRAS=
+ARG BACKEND_EXTRAS=open-data
 ARG CODEX_CLI_VERSION=0.144.3
 
 # === Stage 1: 前端构建 ===
@@ -45,7 +45,7 @@ FROM python:3.11-slim AS runtime
 ARG USE_CN_MIRROR=1
 ARG PYPI_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple
 ARG PYPI_FALLBACK=https://mirrors.aliyun.com/pypi/simple
-ARG BACKEND_EXTRAS=
+ARG BACKEND_EXTRAS=open-data
 WORKDIR /app
 
 # Codex CLI 从官方 npm 包提取原生二进制，不依赖运行时 Node.js。
@@ -91,22 +91,20 @@ RUN if [ "$USE_CN_MIRROR" = "1" ]; then \
     for extra in $BACKEND_EXTRAS; do \
       set -- "$@" --extra "$extra"; \
     done; \
-    uv sync --frozen "$@" || uv sync "$@"
+    uv sync --frozen "$@"
 
 # Backend code
 # 注意:Docker 里 WORKDIR=/app, 而 config.py 的 _PROJECT_ROOT 是按开发布局
 # (<root>/backend/app/) 推导的, 容器内会错算到 /。这里用环境变量显式指定
 # 三个关键路径；TSP_DOCKER 也确保 env_file 中的相对 DATA_DIR 按 /app 解析。
 COPY backend/app ./app
-COPY tiers.yaml /app/tiers.yaml
 # 版本号运行时兜底 (issue #513): 非冻结路径 _load_version() 读
 # /app/frontend/package.json, 缺文件会静默回退 _FALLBACK_VERSION 显示旧版本。
 COPY frontend/package.json /app/frontend/package.json
 ENV STATIC_DIR=/app/static \
-    TIERS_YAML=/app/tiers.yaml \
     DATA_DIR=/app/data \
     TSP_DOCKER=1 \
-    TICKFLOW_ENV_FILE=/app/.env
+    TSP_ENV_FILE=/app/.env
 
 # Frontend 静态产物
 COPY --from=frontend-builder /build/dist ./static
@@ -135,4 +133,4 @@ ENV UV_DEFAULT_INDEX=${PYPI_INDEX} \
 # 此处让日志时间戳等其余 naive 时间也对齐北京时间。
 ENV TZ=Asia/Shanghai
 EXPOSE 3018
-CMD ["uv", "run", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "3018"]
+CMD ["uv", "run", "--no-sync", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "3018"]

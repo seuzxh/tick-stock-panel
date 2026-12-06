@@ -22,8 +22,8 @@ def test_three_assets_share_publication_and_readers_preserve_other_symbols(tmp_p
     monkeypatch.setattr(quote_service, "cn_today", lambda: today)
     monkeypatch.setattr(kline, "cn_today", lambda: today)
     monkeypatch.setattr("app.services.quote_freshness.cn_now", lambda: now)
-    monkeypatch.setattr(preferences, "load", lambda: {"realtime_data_provider": "tickflow"})
-    monkeypatch.setattr(preferences, "get_realtime_data_provider", lambda: "tickflow")
+    monkeypatch.setattr(preferences, "load", lambda: {"realtime_data_provider": "fixture"})
+    monkeypatch.setattr(preferences, "get_realtime_data_provider", lambda: "fixture")
     monkeypatch.setattr(preferences, "get_realtime_pull_stock", lambda: False)
     monkeypatch.setattr(preferences, "get_realtime_pull_etf", lambda: False)
     monkeypatch.setattr(quote_service, "_persist_last_fetch", lambda *a: None)
@@ -46,8 +46,12 @@ def test_three_assets_share_publication_and_readers_preserve_other_symbols(tmp_p
     stamp = int(now.timestamp() * 1000) - 10_000
     records = [{"symbol": s, "last_price": 10., "prev_close": 9., "open": 9., "high": 10., "low": 9.,
                 "volume": 200., "amount": 2000., "timestamp": stamp} for s in targets.values()]
-    quotes = SimpleNamespace(get_by_universes=Mock(), get=Mock(return_value=records))
-    monkeypatch.setattr("app.tickflow.client.get_paid_realtime_client", lambda: SimpleNamespace(quotes=quotes))
+    def selected(symbols, **kw):
+        return [r for r in records if r["symbol"] in symbols]
+    quotes = SimpleNamespace(get_realtime=Mock(), get_realtime_symbols=Mock(side_effect=selected),
+                             get_realtime_indices=Mock(side_effect=selected))
+    monkeypatch.setattr("app.data_providers.custom.provider_has_dataset", lambda name, ds: True)
+    monkeypatch.setattr("app.data_providers.custom.get_provider", lambda name: quotes)
     service = quote_service.QuoteService()
     service.set_repo(repo)
     service._enabled = True
@@ -74,6 +78,7 @@ def test_three_assets_share_publication_and_readers_preserve_other_symbols(tmp_p
         folder = {'stock': 'kline_daily_enriched', 'etf': 'kline_etf_enriched', 'index': 'kline_index_enriched'}[asset]
         current = pl.read_parquet(tmp_path / folder / f'date={today}' / 'part.parquet')
         assert current.filter(pl.col('symbol') == others[asset])['close'][0] == 8.
-    quotes.get.assert_called_once()
-    quotes.get_by_universes.assert_not_called()
+    assert quotes.get_realtime_symbols.call_count == 2
+    quotes.get_realtime_indices.assert_called_once()
+    quotes.get_realtime.assert_not_called()
     assert old_partitions and all(p.read_bytes() == content for p, content in old_partitions.items())

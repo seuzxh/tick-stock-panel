@@ -148,45 +148,32 @@ def test_intraday_rule_rejects_non_symbol_scope():
         monitor_rules.validate(_intraday_rule("all"))
 
 
-def test_intraday_support_uses_capability_limits(monkeypatch):
-    monkeypatch.setattr("app.services.preferences.get_minute_data_provider", lambda: "tickflow")
-    capset = CapabilitySet({Cap.KLINE_MINUTE_BATCH: CapabilityLimits(batch=25, rpm=30)})
-    support = intraday_monitor_support(capset)
+def test_intraday_support_uses_selected_plugin(monkeypatch):
+    resolve = "app.services.kline_sync._resolve_minute_provider"
+    monkeypatch.setattr(resolve, lambda name: (object(), None))
+    support = intraday_monitor_support(CapabilitySet())
     assert support["available"] is True
-    assert support["source"] == "minute_batch"
-    assert support["max_symbols"] == 25
-
-    denied = intraday_monitor_support(CapabilitySet())
-    assert denied["available"] is False
+    assert support["source"] == "custom_minute"
+    assert support["max_symbols"] == 100
+    monkeypatch.setattr(resolve, lambda name: (None, "unavailable"))
+    assert not intraday_monitor_support(CapabilitySet())["available"]
 
 
 def test_intraday_batch_provider_is_normalized_without_network(monkeypatch):
-    monkeypatch.setattr("app.services.preferences.get_minute_data_provider", lambda: "tickflow")
-
-    class FakeKlines:
-        def intraday_batch(self, symbols, count, as_dataframe, show_progress, batch_size):
+    class Provider:
+        def get_minute(self, symbols, **kwargs):
             assert symbols == ["600000.SH"]
-            assert count == 300
-            assert as_dataframe is False
-            assert show_progress is False
-            assert batch_size == 20
-            # as_dataframe=False: dict[symbol → CompactKlineData (字段→列数组)]
-            ts = int(datetime(2026, 7, 17, 9, 30, tzinfo=CN_TZ).timestamp() * 1000)
-            return {
-                "600000.SH": {
-                    "timestamp": [ts],
-                    "open": [10.0], "high": [10.1], "low": [9.9], "close": [10.0],
-                    "volume": [1.0], "amount": [1000.0],
-                },
-            }
+            assert kwargs["start_time"] == datetime(2026, 7, 17, 9, 25, tzinfo=CN_TZ)
+            return pl.DataFrame({
+                "symbol": symbols, "datetime": [datetime(2026, 7, 17, 9, 30)],
+                "open": [10.0], "high": [10.1], "low": [9.9], "close": [10.0],
+                "volume": [1.0], "amount": [1000.0],
+            })
 
-    class FakeClient:
-        klines = FakeKlines()
-
-    monkeypatch.setattr("app.services.kline_sync.get_client", lambda: FakeClient())
-    capset = CapabilitySet({Cap.INTRADAY_BATCH: CapabilityLimits(batch=20, rpm=30)})
+    monkeypatch.setattr("app.services.kline_sync._resolve_minute_provider", lambda name: (Provider(), None))
+    capset = CapabilitySet()
     result = fetch_intraday_monitor_batch(
         ["600000.SH"], capset, now=datetime(2026, 7, 17, 10, 0, tzinfo=CN_TZ),
     )
-    assert result.columns == ["symbol", "datetime", "open", "high", "low", "close", "volume", "amount"]
+    assert result.columns == ["symbol", "datetime", "open", "high", "low", "close", "volume", "amount", "source"]
     assert result["symbol"].to_list() == ["600000.SH"]

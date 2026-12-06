@@ -64,7 +64,7 @@ flowchart TB
   S --> P["data_providers 能力与标准契约"]
   P --> PL["内置 GXQuotes 或其他插件"]
   PL --> GW["供应商网关"]
-  S --> R["tickflow/repository 工作台数据仓库"]
+  S --> R["market_repository 工作台数据仓库"]
   S --> I["indicators 指标计算"]
   R --> PQ["Parquet 历史分区"]
   R --> HOT["Polars 热数据帧"]
@@ -81,7 +81,7 @@ flowchart TB
 | `api/` | 参数校验、HTTP/SSE 接口、结果映射 |
 | `data_providers/`、`plugins/` | 标准行情契约、能力矩阵、源加载与插件实现 |
 | `services/`、`jobs/` | 业务编排与后台任务；见专篇 |
-| `tickflow/` | TickFlow 客户端、能力策略及工作台仓库；名字不代表仓库只能存 TickFlow 数据 |
+| `market_repository.py` | 工作台数据仓库、DuckDB 视图和热缓存 |
 | `indicators/`、`factors/` | 指标流水线、因子逻辑 |
 | `strategy/`、`backtest/` | 策略运行、监控与工作台回测集成 |
 | `custom/`、`extensions/` | 自定义能力与扩展机制 |

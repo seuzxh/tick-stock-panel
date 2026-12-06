@@ -111,8 +111,6 @@ nav:
           - 稳健优化设计: robust-optimizer-plan.md
       - 行情与性能:
           - 后端性能计划: backend-data-performance-plan.md
-          - TickFlow 早期探测: tickflow-pro-phase1-probe.md
-          - 共享限流设计: tickflow-pro-shared-rate-limit.md
       - 模拟盘与图表:
           - 模拟盘设计: paper-trading-plan.md
           - 个股图表技术设计: stock-detail-lightweight-charts-plan.md

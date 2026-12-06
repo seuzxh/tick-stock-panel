@@ -76,7 +76,7 @@ flowchart TD
 
 行情与维表的 LEFT JOIN 可以保留没有名称等资料的行情行；是否允许内连接丢弃行，应由业务明确决定。维表缺失不应通过伪造价格、股本等字段补齐。
 
-当前部分统一视图 `source` 固定为 `tickflow`，不是可靠的供应商来源血缘。当前维表也不自动构成历史有效期维表；把今天的名称、分类或股本关联到历史行情，必须说明用途，不能据此宣称严格历史时点正确。
+统一视图优先保留分区实际来源，旧分区无法确认的来源标记为 `unknown`。用维表回看历史时，应核对名称、分类和股本的生效日期及可知时间。
 
 ## 5. 缓存、并发和失效
 
@@ -104,7 +104,7 @@ Repository 通过独立 cursor、读取并发限制和必要的锁协调查询�
 
 ## 7. 源码与测试入口
 
-- [repository.py](../backend/app/tickflow/repository.py)：`DataStore._register_views`、`_register_unified_views`、cursor 与查询辅助方法。
+- [repository.py](../backend/app/market_repository.py)：`DataStore._register_views`、`_register_unified_views`、cursor 与查询辅助方法。
 - [screener.py](../backend/app/services/screener.py)：完整 enriched 加载、条件查询、隔离连接与历史缓存。
 - [strategy_cache.py](../backend/app/services/strategy_cache.py)：策略结果与文件指纹缓存。
 - [指标 pipeline](../backend/app/indicators/pipeline.py)：存储列与运行时指标的边界。

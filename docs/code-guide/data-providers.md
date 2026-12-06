@@ -12,8 +12,8 @@
 | [`minute_normalizer.py`](../../backend/app/data_providers/minute_normalizer.py) | 分钟列名、时间和类型收口；毫秒时间戳转换为北京墙钟 |
 | [`minute_stream.py`](../../backend/app/data_providers/minute_stream.py) | 将分钟数据按帧消费，适配流式实现 |
 | [`capabilities.py`](../../backend/app/data_providers/capabilities.py) | 能力注册表、候选源、当前源与 `usable` 门控 |
-| [`registry.py`](../../backend/app/data_providers/registry.py) | 内置 Provider 注册，目前映射 TickFlow；不是所有外部插件的注册中心 |
-| [`tickflow_provider.py`](../../backend/app/data_providers/tickflow_provider.py) | 内置 TickFlow 适配器 |
+| [内置插件](../../backend/app/plugins/) | GXQuotes、AKShare、BaoStock、Fuyao、TdxQuant 各自声明支持的数据集 |
+| [运行时能力](../../backend/app/data_providers/runtime.py) | 能力类型及批次限制 |
 | [`custom/loader.py`](../../backend/app/data_providers/custom/loader.py) | YAML/插件发现、状态、Provider 获取及配置指纹 |
 | `custom/config.py`、`mapper.py`、`provider.py` | HTTP 自定义源配置、字段映射与通用请求执行 |
 | [`custom/managed.py`](../../backend/app/data_providers/custom/managed.py) | Provider 托管包装层 |
@@ -23,7 +23,7 @@
 
 ```mermaid
 flowchart LR
-  BI["内置 TickFlow"] --> REG["registry / TickFlow 适配"]
+  BI["内置插件"] --> REG["插件清单与就绪检查"]
   YAML["data_sources 下 YAML"] --> HTTP["GenericHTTPProvider 与 mapper"]
   ZIP["外部 ZIP 或内置插件清单"] --> LOAD["loader 与 packages"]
   HTTP --> CUSTOM["custom.get_provider"]
@@ -37,7 +37,7 @@ flowchart LR
   OUT --> REPO["宿主校验、计算与仓库存储"]
 ```
 
-能力矩阵是路由和可用性的统一表达，并不替代各服务实际调用 Provider 的代码。`custom.get_provider(name)` 取得已加载的托管实例；不要误用只含内置源的 `registry.get_provider()` 来找 GXQuotes。
+能力矩阵是路由和可用性的统一表达，并不替代各服务实际调用 Provider 的代码。`custom.get_provider(name)` 取得已加载的托管实例；`registry.require_provider(dataset)` 还会核对迁移状态和选中来源的数据集声明。
 
 ## 路由决策流程
 

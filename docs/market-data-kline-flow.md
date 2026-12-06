@@ -86,7 +86,7 @@ flowchart LR
 按顺序验证原始日线、因子、单标的分钟、全市场分钟；重点核对原价、量额单位、时区、重复分钟、历史修订、成功空结果和失败。完整性验收应明确预期交易日及停牌语义，不能简单把自然日缺失都视为错误。
 
 - [K 线 API](../backend/app/api/kline.py)：`get_daily`、`get_daily_latest`、分钟及批量入口。
-- [Repository](../backend/app/tickflow/repository.py)：`get_daily`、`get_daily_asset`、分钟读取及列裁剪。
+- [Repository](../backend/app/market_repository.py)：`get_daily`、`get_daily_asset`、分钟读取及列裁剪。
 - [日线管道](../backend/app/jobs/daily_pipeline.py)、[按需补齐](../backend/app/services/daily_bootstrap.py)。
 - [分钟共享补拉](../backend/app/services/minute_shared_pull.py)、[同步与分区合并](../backend/app/services/kline_sync.py)。
 - 相关测试：[日线缓存复用](../backend/tests/test_get_daily_cache_reuse.py)、[分钟分区合并](../backend/tests/test_minute_partition_merge.py)、[分钟时区](../backend/tests/test_kline_sync_timezone.py)。

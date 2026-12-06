@@ -58,7 +58,7 @@ def revision_order(frame: pl.DataFrame) -> pl.Expr:
 def _timed(frame: pl.DataFrame) -> pl.DataFrame:
     required = {"symbol", "period_end", "announce_date", "observed_at"}
     if frame.is_empty() or not required.issubset(frame.columns):
-        return frame.clear().with_columns(pl.lit(None, _UTC).alias("_known_at"))
+        return frame.clear().with_columns(pl.Series("_known_at", [], dtype=_UTC))
     times = [_time(frame, col) for col in ("period_end", "announce_date", "observed_at")]
     valid = pl.all_horizontal([expr.is_not_null() for expr in times]) & pl.col("symbol").is_not_null()
     if "asset_type" in frame.columns:

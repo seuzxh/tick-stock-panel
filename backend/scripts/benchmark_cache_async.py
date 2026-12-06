@@ -134,7 +134,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="tsp-hotpaths-") as temporary:
         root = Path(temporary)
         os.environ["DATA_DIR"] = str(root / "settings")
-        os.environ["TICKFLOW_ENV_FILE"] = str(root / "absent.env")
+        os.environ["TSP_ENV_FILE"] = str(root / "absent.env")
         print(json.dumps({
             "cache": cache_benchmark(root / "cache"),
             "async": asyncio.run(async_benchmark(root / "upload")),

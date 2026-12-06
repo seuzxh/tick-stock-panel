@@ -46,7 +46,7 @@ def market(tmp_path, monkeypatch):
     caps = CapabilitySet()
     caps.grant(Cap.KLINE_MINUTE_BATCH)
     monkeypatch.setattr(kline_sync, "_selected_minute_provider_name", lambda: "test")
-    monkeypatch.setattr(kline_sync, "_resolve_minute_provider", lambda _: (object(), False, None))
+    monkeypatch.setattr(kline_sync, "_resolve_minute_provider", lambda _: (object(), None))
     monkeypatch.setattr(
         kline_sync, "cn_now", lambda: datetime(2026, 11, 9, 13, 10, 30, tzinfo=CN_TZ)
     )

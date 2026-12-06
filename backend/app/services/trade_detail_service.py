@@ -8,6 +8,7 @@ from typing import Any
 from app.data_providers import custom
 from app.data_providers.base import ProviderRequestError
 from app.services import preferences
+from app.services.legacy_market import is_retired
 
 
 class TradeDetailUnavailableError(RuntimeError):
@@ -70,7 +71,7 @@ def get_trade_details(symbol: str, count: int = 100) -> dict:
         raise ValueError("count must be between 1 and 1500")
 
     provider_name = preferences.get_trade_detail_provider()
-    if not provider_name:
+    if not provider_name or is_retired(provider_name):
         raise TradeDetailUnavailableError("L1 聚合成交明细尚未配置可用数据源")
     try:
         has_dataset = custom.provider_has_dataset(provider_name, "trade_detail")

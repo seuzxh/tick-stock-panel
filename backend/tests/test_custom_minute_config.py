@@ -371,7 +371,7 @@ def test_full_minute_dataset_survives_config_and_registration(tmp_path: Path, mo
     # 注册表: 真实 load_all 后 provider_has_dataset 必须为 True
     saved_providers = dict(custom_loader._PROVIDERS)
     saved_errors = list(custom_loader._LOAD_ERRORS)
-    monkeypatch.setattr(custom_loader, "_load_builtin_plugins", lambda: None)
+    monkeypatch.setattr(custom_loader, "_load_builtin_plugins", lambda **kwargs: None)
     try:
         custom_loader.load_all(tmp_path)
         assert not custom_loader._LOAD_ERRORS, custom_loader._LOAD_ERRORS
@@ -409,7 +409,7 @@ def test_trade_detail_dataset_is_rejected_for_direct_yaml_source(tmp_path: Path,
 
     saved_providers = dict(custom_loader._PROVIDERS)
     saved_errors = list(custom_loader._LOAD_ERRORS)
-    monkeypatch.setattr(custom_loader, "_load_builtin_plugins", lambda: None)
+    monkeypatch.setattr(custom_loader, "_load_builtin_plugins", lambda **kwargs: None)
     try:
         custom_loader.load_all(tmp_path)
         assert not custom_loader.provider_has_dataset("yaml_trade", "trade_detail")
@@ -500,7 +500,7 @@ def test_save_data_source_validates_before_write(monkeypatch, tmp_path):
     monkeypatch.setattr(loader, "data_sources_dir", lambda: tmp_path)
     saved_providers = dict(loader._PROVIDERS)
     saved_status = dict(loader._PLUGIN_STATUS)
-    monkeypatch.setattr(loader, "_load_builtin_plugins", lambda: None)
+    monkeypatch.setattr(loader, "_load_builtin_plugins", lambda **kwargs: None)
     try:
         # 合法: full_minute 缺 amount 映射 → 保存成功且源注册
         ok = CustomSourceIn(

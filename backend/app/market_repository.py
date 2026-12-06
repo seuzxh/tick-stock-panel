@@ -138,7 +138,7 @@ class DataStore:
         self.data_dir = Path(data_dir or settings.data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
 
-        # 一次性数据迁移: 旧桌面版把数据放在 exe 同级的兄弟目录 TickFlowStockPanel_Data/,
+        # 一次性数据迁移: 旧桌面版把数据放在 exe 同级的兄弟目录,
         # 新版改为 {app}/data/。老用户首次启动时自动把旧数据搬过来, 无感升级。
         with startup_phase(logger, "legacy data migration"):
             self._migrate_legacy_data_dir()

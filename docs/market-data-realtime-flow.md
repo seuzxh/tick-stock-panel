@@ -16,9 +16,9 @@
 
 ## 2. 调度与取数
 
-当前 TickFlow 路径由后台主动调用 `quotes.get_by_universes`，按需求补充指定标的；不是供应商向浏览器推送。自定义源调用 `get_realtime()`，可选调用 `get_realtime_symbols()`、`get_realtime_indices()`。
+后台通过所选插件的 `get_realtime` 获取股票快照，按资产和自选需求调用 `get_realtime_symbols` 或 `get_realtime_indices`。页面通过 REST 读取缓存并监听 SSE 更新。
 
-默认等待间隔为 6 秒，一轮取数和处理结束后再等待，因此实际周期还包含执行耗时。自定义源通用下限 1 秒、上限 60 秒；TickFlow 有档位下限。服务还检查启停、交易阶段和同步暂停状态，午休及收盘边界有最终快照确认逻辑。
+默认等待间隔为 6 秒，实际周期还包括取数与处理耗时。服务检查启停、交易阶段和选中的实时来源。
 
 全市场请求范围受股票、ETF 开关和供应商覆盖控制。指数合并核心指数、基准、监控及详情需求。多窗口请求主要在单个后端进程内去重；增加进程数不会自动共享行情工作线程。
 
@@ -78,7 +78,7 @@ flowchart TD
 ## 7. 源码入口
 
 - [quote_service.py](../backend/app/services/quote_service.py)：`_poll_loop`、`_fetch_full_market_quotes`、`_process_full_market_records`、`_build_daily`。
-- [repository.py](../backend/app/tickflow/repository.py)：实时分区写入、最新快照和发布保护。
+- [repository.py](../backend/app/market_repository.py)：实时分区写入、最新快照和发布保护。
 - [指标 pipeline](../backend/app/indicators/pipeline.py)：计算函数与 `ENRICHED_STORAGE_COLS`。
 - [useQuoteStream.ts](../frontend/src/lib/useQuoteStream.ts)：通知、查询失效与日 K 尾部合并。
 - [插件契约](./plugin-development.md)、[指数测试](../backend/tests/test_custom_provider_indices.py)、[ETF 历史缓存测试](../backend/tests/test_quote_etf_history_cache.py)。

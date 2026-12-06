@@ -41,10 +41,8 @@ def quote_api(monkeypatch, tmp_path):
     service.stop()
 
 
-@pytest.mark.parametrize("tier", ["none", "free"])
-def test_fuyao_enables_without_tickflow_paid_key(quote_api, monkeypatch, tier):
+def test_fuyao_enables_with_declared_realtime(quote_api, monkeypatch):
     client, service, saved, _ = quote_api
-    monkeypatch.setattr(QuoteService, "_current_tier", staticmethod(lambda: tier))
 
     response = client.put(ENDPOINT, json={"realtime_quotes_enabled": True})
 

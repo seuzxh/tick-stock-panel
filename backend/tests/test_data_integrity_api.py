@@ -30,7 +30,8 @@ def app_env(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline_jobs, "_run_slot_owner", None)
     monkeypatch.setattr(heavy_job_limiter, "shared_heavy_job_limiter", heavy_job_limiter.HeavyJobLimiter())
     monkeypatch.setattr(heavy_job_limiter, "_memory_admission_ok", lambda: True)
-    monkeypatch.setattr(preferences, "load", lambda: {"daily_data_provider": "tickflow"})
+    monkeypatch.setattr("app.data_providers.custom.provider_has_dataset", lambda name, ds: ds == "daily")
+    monkeypatch.setattr(preferences, "load", lambda: {"daily_data_provider": "gxquotes"})
     monkeypatch.setattr(integrity_check, "cn_today", lambda: date(2026, 10, 30))
     monkeypatch.setattr(data_integrity, "_trading_calendar", lambda: {date(2026, 10, 29)})
     paused = []
@@ -179,7 +180,8 @@ def test_api_empty_scan_does_not_require_data_source(app_env):
         assert report["no_data_assets"] == ["etf"]
 
 
-def test_api_repair_reports_unavailable_source_without_starting_job(app_env):
+def test_api_repair_reports_unavailable_source_without_starting_job(app_env, monkeypatch):
+    monkeypatch.setattr("app.data_providers.custom.provider_has_dataset", lambda name, ds: False)
     app, store, root, _ = app_env
     part = root / "kline_daily/date=2026-10-29"
     part.mkdir(parents=True)

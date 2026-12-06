@@ -50,7 +50,7 @@ flowchart TD
 | --- | --- | --- |
 | TSP 前端与 API | 页面、请求、进度和结果展示 | `frontend/src/`、`backend/app/api/` |
 | TSP 业务服务 | 数据源路由、指标流水线、监控、用户配置 | `backend/app/services/` |
-| TSP 行情仓库 | 当前行情分区、DuckDB 视图和热缓存 | [repository.py](../../backend/app/tickflow/repository.py) |
+| TSP 行情仓库 | 当前行情分区、DuckDB 视图和热缓存 | [repository.py](../../backend/app/market_repository.py) |
 | TSP 研究任务宿主 | 排队、准备输入、子任务和状态持久化 | [engine_jobs/storage.py](../../backend/app/services/engine_jobs/storage.py)、[preparation.py](../../backend/app/services/engine_jobs/preparation.py) |
 | Tivelo 组件 | 通过库或 CLI 提供可独立调用的能力 | 五个 `packages/tivelo-*` 目录 |
 

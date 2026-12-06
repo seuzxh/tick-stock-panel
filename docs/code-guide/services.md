@@ -19,7 +19,7 @@
 | 扩展与配置 | `ext_*.py`、`preferences.py`、`import_center.py` | 扩展表、偏好、统一导入 |
 | 通知与其他业务 | `events.py`、`notify_adapter.py`、`webhook_adapter.py`、`ai_*.py` 等 | 事件、通知、AI 等宿主业务 |
 
-源码入口：[服务目录](../../backend/app/services/)、[应用生命周期](../../backend/app/main.py)、[工作台仓库](../../backend/app/tickflow/repository.py)。
+源码入口：[服务目录](../../backend/app/services/)、[应用生命周期](../../backend/app/main.py)、[工作台仓库](../../backend/app/market_repository.py)。
 
 ## 实时行情与指标
 

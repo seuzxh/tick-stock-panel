@@ -35,7 +35,7 @@ _CARD_MAX_LEN = 28000
 _WECOM_MD_MAX_BYTES = 4000
 
 # 截断提示行: 正文超长被截断时追加, 引导用户回应用内查看完整内容。
-_WECOM_TRUNCATED_HINT = "\n\n…内容较长已截断，更多详情请回到 TickFlow 应用内查看。"
+_WECOM_TRUNCATED_HINT = "\n\n…内容较长已截断，更多详情请回到 Tick Stock Panel 应用内查看。"
 
 # 飞书自定义机器人 Webhook 前缀 (用于 URL 合法性校验)
 FEISHU_HOOK_PREFIX = "https://open.feishu.cn/open-apis/bot/v2/hook/"
@@ -375,8 +375,7 @@ def send_custom(
     """POST a stable JSON envelope to a user-configured third-party system.
 
     When ``secret`` is configured the raw request body is signed with HMAC-SHA256.
-    The receiver can validate ``X-TickFlow-Timestamp`` and
-    ``X-TickFlow-Signature: sha256=<hex>`` before accepting the event.
+    Receivers must verify both the timestamp and signature headers.
     """
     if not is_valid_custom_url(webhook_url):
         return False
@@ -392,7 +391,7 @@ def send_custom(
     encoded = json.dumps(
         payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True, default=str,
     ).encode("utf-8")
-    headers = {"Content-Type": "application/json", "User-Agent": "TickFlow-Webhook/1.0"}
+    headers = {"Content-Type": "application/json", "User-Agent": "TSP-Webhook/1.0"}
     if secret:
         digest = hmac.new(secret.encode("utf-8"), encoded, hashlib.sha256).hexdigest()
         headers["X-TickFlow-Timestamp"] = timestamp

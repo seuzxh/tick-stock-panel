@@ -23,9 +23,7 @@ def unavailable(tmp_path, monkeypatch):
     # 旧来源的成功轮次和能力快照不能为新来源背书。
     svc._thread = SimpleNamespace(is_alive=lambda: True)
     svc._state.last_round_at = time.time()
-    for name in ("fetch_intraday_full_market_burst", "fetch_intraday_universe_increment",
-                 "_write_minute_partition"):
-        monkeypatch.setattr(kline_sync, name, Mock(side_effect=AssertionError(name)))
+    monkeypatch.setattr(kline_sync, "_write_minute_partition", Mock(side_effect=AssertionError("unexpected write")))
     return svc
 
 
@@ -79,8 +77,7 @@ def test_declared_provider_never_falls_back(tmp_path, monkeypatch, mode, result)
     provider = SimpleNamespace(get_intraday_batch=fetch, get_intraday_latest=fetch)
     svc = _svc(tmp_path, monkeypatch, full_minute_provider="verified-test-source", custom=provider)
     monkeypatch.setattr(svc, "_select_mode", lambda: mode)
-    for name in ("fetch_intraday_full_market_burst", "fetch_intraday_universe_increment"):
-        monkeypatch.setattr(kline_sync, name, Mock(side_effect=AssertionError(name)))
+    assert not hasattr(kline_sync, "fetch_intraday_full_market_burst")
     write = Mock(return_value=1)
     monkeypatch.setattr(kline_sync, "_write_minute_partition", write)
     svc._run_round()

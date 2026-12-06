@@ -63,7 +63,7 @@ def seed(root: Path):
 def test_finds_the_directory_used_by_historical_windows_versions(installed):
     old_key, old_prefs = seed(installed.legacy)
     # The startup log calls this before DataStore(), creating target/user_data.
-    secrets_store.get_tickflow_key()
+    secrets_store.file_path()
     migrate(installed.target)
     assert secrets_store.get_ai_key() == "upgrade-test-ai-key-not-real"
     assert preferences.get_realtime_quotes_enabled() is True

@@ -16,38 +16,25 @@
 KLINE_API_BASE_URL=
 ```
 
-未配置时相应能力显示待配置。复权因子、财务默认留空。老工作台沿用原路由，可在设置中预览和确认迁移。详见[七项能力、价格口径与回退](gxquotes/usage-and-layout.md)。
+未配置网关时，相应能力显示待配置。源码运行前用 `uv sync --directory backend --extra dev --extra open-data` 安装开发依赖与公开数据插件。启动时为 uv 保留相同的 extra，或使用 `uv run --no-sync`。可通过 `TSP_ENV_FILE` 指定后端环境文件的绝对路径。切换后重启后端。
 
-## 可选行情源 TickFlow
+## 基本面、复权与资讯
 
-```ini
-TICKFLOW_API_KEY=              # 留空 = None 模式(历史日K免费);填 Key = 按订阅档位解锁
-```
+| 需求 | 默认来源 | 核对方法 |
+| --- | --- | --- |
+| 资产负债表、利润表、现金流量表、指标、股本 | AKShare | 查看报告期、公告日和首次观察记录。未披露的数值保持为空 |
+| 除权事件 | BaoStock | 沪深 A 股单次比值。北交所、ETF 和指数继续使用原价，或手动选择具备相应覆盖的插件 |
+| 交易日历与指数成分 | BaoStock 或已配置的其他来源 | 交易日历在设置中单独选择，成分股快照按可用日期核对 |
+| 公告、个股新闻、市场快讯、研报索引 | AKShare 扩展采集器 | 默认关闭。在扩展数据中选择表，打开「拉取设置」，填写带后缀的证券代码，先测试再启用。市场快讯无需填证券 |
 
-可在能力路由中显式选择 TickFlow。系统也支持插件化接入第三方数据源(YAML 声明自有接口见 [custom-data-source.md](./custom-data-source.md),插件开发见 [plugin-development.md](./plugin-development.md)),在面板 **设置 → 数据源** 切换。
+这两个公开数据插件无需个人积分或另购接口。数据用途仍受上游授权限制。精简安装缺少可选包时，设置中会提示安装。宿主不会自动改用其他数据源。
 
-- **留空(None 模式)**:通过 free-api 使用历史日 K(当日数据盘后 1-2 小时可用),**无需付费**即可体验核心策略/回测功能
-- **填入 API Key**:按你的订阅档位解锁更多能力
-
-### 实时行情按档位
-
-| 档位     | 实时能力                                 |
-| :------- | :--------------------------------------- |
-| Free     | 不提供实时行情，需另选具备实时能力的来源 |
-| Starter+ | 全市场实时行情                           |
-| Pro      | 分钟 K + 盘口                            |
-| Expert   | WebSocket + 财务数据 + 全量分钟          |
-
-> 完整能力矩阵见 [tickflow.org/pricing](https://tickflow.org/pricing/),高等档位含较低档全部权益。
-> 在面板 **设置 → 数据源 → TickFlow** 点「重新检测」可查看当前档位标签。
->
-> **档位仅适用于 TickFlow 数据源**。功能门槛的统一标准是"能力"(`kline.minute.batch`、`depth5.batch`、`financial` 等能力键):其他第三方/自定义数据源以声明的数据集能力为准,系统会按当前数据源配置自动合并判定,UI 提示一律以能力名表达,不再依赖 TickFlow 档位名。
+旧库升级前先备份 `DATA_DIR`。在「设置 → 数据源」预览并确认迁移。具体步骤与故障恢复见[旧库升级](gxquotes/usage-and-layout.md#旧工作台升级与迁移)。各数据集的适配方法见[接口清单](market-data-interface-catalog.md)。
 
 ### 全量分钟 (full_minute)
 
-「全量分钟」是一项**独立能力**(能力键 `full_minute`,探测名 `intraday.universe`),与其他能力同样**可路由**:盘中把全市场当日 1 分钟 K 持续增量落盘到本地 `data/kline_minute/` 当日分区,分钟策略(`minute_filter`)与分时视图即可读到新鲜数据。接入方式二选一:
+全量分钟使用独立的 `full_minute` 路由。盘中拉取的当日 1 分钟 K 写入 `data/kline_minute/`，供分时策略与图表读取。默认 GXQuotes 按证券批次请求当日分钟，遇到缺口由修复轮补齐。
 
-- **TickFlow Expert**:配置 Expert 档 Key 并将全量分钟路由到 TickFlow(修复轮 `intraday.batch` + 稳态 `intraday.universe` 单请求增量)
 - **插件/自定义源**:声明 `full_minute` 数据集并在 **设置 → 数据源 → 全量分钟** 路由到该源 — Python 插件实现 `get_intraday_batch`(必需)/`get_intraday_latest`(可选,未实现自动降级仅修复轮、节奏下限 60s);YAML 声明式源数据集配置与 `minute` 同形(仅修复轮语义)。契约细节见 [plugin-development.md](./plugin-development.md) 与 [custom-data-source.md](./custom-data-source.md)
 
 接入步骤:
@@ -161,7 +148,7 @@ API Token 通道(开放接口 / MCP / SSE 票据签发)默认只接受**本机�
 ## 后端依赖 Extras(可选)
 
 ```ini
-BACKEND_EXTRAS=             # 留空默认;legacy-cpu 兼容老 CPU
+BACKEND_EXTRAS=open-data    # 旧 CPU 可同时启用 legacy-cpu，见部署说明
 ```
 
 老 CPU 缺少 AVX2/FMA 时设为 `legacy-cpu`，Polars 使用 `rtcompat` 运行时。Tivelo 回测引擎已经是默认依赖，旧脚本里的 `backtest` extra 仍可读取。Docker 构建和 `./dev.sh` / `.\dev.ps1` 都会读取此值并同步依赖。详见 [deployment.md → 老 CPU 兼容](./deployment.md#老-cpu-兼容avx2fma-缺失)。

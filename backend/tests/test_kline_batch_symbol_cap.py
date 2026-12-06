@@ -88,7 +88,8 @@ def test_minute_batch_rejects_over_cap(repo, monkeypatch):
 
 
 def test_minute_batch_accepts_cap_boundary(repo, monkeypatch):
-    monkeypatch.setattr("app.services.preferences.get_minute_data_provider", lambda: "tickflow")
+    monkeypatch.setattr("app.services.preferences.get_minute_data_provider", lambda: "fixture")
+    monkeypatch.setattr("app.services.kline_sync._resolve_minute_provider", lambda name: (object(), None))
     from app.api import kline as kline_api
 
     monkeypatch.setattr(kline_api, "cn_today", lambda: _BJ_DATE)

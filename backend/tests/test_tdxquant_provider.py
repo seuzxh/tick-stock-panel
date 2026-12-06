@@ -251,8 +251,7 @@ def test_tdx_minute_window_flows_through_service_to_parquet(monkeypatch, tmp_pat
     ])}}
     provider = _provider(fake)
     monkeypatch.setattr(kline_sync, "_selected_minute_provider_name", lambda: "tdxquant")
-    monkeypatch.setattr(kline_sync, "_resolve_minute_provider", lambda name: (provider, False, None))
-    monkeypatch.setattr(kline_sync, "get_client", lambda: pytest.fail("不得跨源请求"))
+    monkeypatch.setattr(kline_sync, "_resolve_minute_provider", lambda name: (provider, None))
     kline_sync.sync_minute_batch(
         ["600519.SH"], datetime(2026, 10, 9, 9, 30, tzinfo=_BEIJING),
         datetime(2026, 10, 9, 9, 32, tzinfo=_BEIJING),

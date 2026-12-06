@@ -82,7 +82,7 @@ register_url: "https://example.com/register" # (可选)详情中的「注册」�
 这两处详情及数据源安装预览的 `description`、详情中的 `usage_notes` 支持基础 Markdown：1–4 级标题、加粗、行内代码、无序/有序列表、引用、分隔线、表格和 HTTP/HTTPS 链接。YAML 多行正文可用 `|` 编写；名称、按钮与链接文案保持纯文本。当前不是完整 GFM，不支持图片、代码围栏或原始 HTML；原始 HTML 和不安全协议链接只显示为文字，不会执行。
 
 只声明真实提供的数据集；未声明的数据集 `provider_has_dataset` 返回 False，能力矩阵
-会把该路由标记为不可用，调用方必须明确报错，不能自动换用 TickFlow。不要声明做不了
+会把该路由标记为不可用，调用方必须明确报错，不能自动换用其他源。不要声明做不了
 的数据集（粒度含义见下文“能力声明的粒度”）。
 
 `instruments` 是独立路由能力，不再隐式跟随日 K。代码插件声明后必须实现
@@ -91,8 +91,7 @@ register_url: "https://example.com/register" # (可选)详情中的「注册」�
 
 #### api_key_env(界面配置 API Key)
 
-声明 `api_key_env` 的插件可以在设置页的数据源卡片中直接填写 Key, 对齐
-TickFlow 的「先探后存」语义:
+声明 `api_key_env` 的插件可在数据源卡片填写 Key。宿主先探测，成功后再保存。
 
 1. entry 模块需提供模块级 `probe_api_key(key) -> (ok, reason)`,
    后端用候选 Key 实探一次, **无效不落盘**
@@ -144,7 +143,7 @@ def availability() -> tuple[bool, str]:
 | --- | --- | --- |
 | `change_pct` | **小数制**, `0.0366` = 3.66% | 接口给百分数(3.66)时必须在 provider 内显式 /100 |
 | `turnover_rate`(realtime 入口) | **小数制**, `0.05` = 5% | 下游 enriched 管道统一转百分数值存储 |
-| `volume` | **手**, `436231` = 43,623,100 股 | 日K 与实时快照均以手计(1手=100股), 股票/ETF/指数一致(与上游 TickFlow 口径一致, 可用 amount÷volume÷100≈当日均价自验); 接口给股时必须在 provider 内显式 /100(参考 fuyao) |
+| `volume` | **手**, `436231` = 43,623,100 股 | 日K 与实时快照均以手计(1手=100股), 股票/ETF/指数一致(可用 amount÷volume÷100≈当日均价自验); 接口给股时必须在 provider 内显式 /100(参考 fuyao) |
 | `amount` / `turnover` | 元 | |
 | 日K OHLC | **不复权原始价** | 复权由 adj_factor + enriched 管道处理, provider 不得自行复权 |
 
@@ -286,7 +285,7 @@ provider 不应自行切换或回退到其他数据源。
 }
 ```
 
-`trade_detail` 是独立可路由能力，目前没有 TickFlow 兜底。显式选中的插件不可用、
+`trade_detail` 是独立可路由能力，禁止跨源兜底。显式选中的插件不可用、
 未声明数据集或返回畸形结果时，服务返回不可用/上游错误，不得静默切换来源。
 `get_trade_details` 的每行必须包含以下字段：
 
@@ -348,13 +347,12 @@ YAML 源的 `batch/rpm/timeout` 继续有效，由源自身执行；无须迁移
 记日志；完全无法识别的口径 → 拒收，不静默跨源。契约仍要求源头写对，守卫只是兜底。
 
 可选类属性 `minute_history_days = 5` 声明 1 分钟历史深度（交易日）；未声明视为
-深历史（TickFlow 基准）。浅源（如免费分时仅保留最近 5 个交易日的源）声明后，
+深历史。浅源（如免费分时仅保留最近 5 个交易日的源）声明后，
 个股分时档位自动收窄为可行选项并默认 5 日，深源默认 20 日。
 
 > **全量分钟 (full_minute) 数据集契约**:声明 `full_minute` 数据集并把
 > `full_minute_data_provider` 路由到你的源,即接入「全量分钟」能力(盘中全市场
-> 当日分钟K增量落盘,由内置服务 `minute_refresh` 调度,与 TickFlow Expert 同一
-> 能力键 `intraday.universe`)。需实现:
+> 当日分钟 K 增量落盘，由 `minute_refresh` 调度）。插件按下列契约实现。
 >
 > - `get_intraday_batch(symbols, count=300, asset_type="stock") -> pl.DataFrame`
 >   — **必须**(或已有 `get_minute` 自动回退,但强烈建议实现批量端点)。
@@ -395,7 +393,7 @@ YAML 源的 `batch/rpm/timeout` 继续有效，由源自身执行；无须迁移
 ### get_realtime 行字段
 
 自选和当前详情的行情需求由同一个 `QuoteService` 合并去重，页面不自行启动行情轮询。
-TickFlow 全市场快照未覆盖的自选/详情标的按码补拉（包括未开启全量 ETF 拉取时的少量 ETF）；
+已选源全市场快照未覆盖的自选/详情标的按码补拉（包括未开启全量 ETF 拉取时的少量 ETF）；
 指数通过既有 `get_realtime_indices` 补充。自定义源未提供某个标的时保留有效旧数据并显示日期/过期状态，
 不把历史日K当实时快照，不为补齐行情静默切换数据源。显式选择的实时源未加载或未声明 `realtime` 时同样不回退。
 
@@ -429,7 +427,7 @@ TickFlow 全市场快照未覆盖的自选/详情标的按码补拉（包括未�
 
 `provider_has_dataset(name, dataset)` 通过 `dataset in provider.config.datasets` 判断。
 这是 services 层路由的关键: 用户在设置页选了插件, 但某数据集未声明时, 该数据集
-保持所选源并标记为不可用，不自动回退 TickFlow。
+保持所选源并标记为不可用，不自动切换其他源。
 
 ```python
 class MyConfig:

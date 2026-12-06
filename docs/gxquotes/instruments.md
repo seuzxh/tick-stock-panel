@@ -94,7 +94,7 @@ GET {KLINE_API_BASE_URL}/reqxml?Action=10006&markettype=JHSASH&routemarkets=0,1,
 - 同一目录存在重复代码或最终顺序错误；
 - `asset_type`、代码或交易所与请求不一致。
 
-目录按北京时间每天首次使用时重新枚举；同一 Provider 实例当天复用完整结果。失败时宿主保留旧目录，不静默改用 TickFlow 或其他行情源。
+目录按北京时间每天首次使用时重新枚举；同一 Provider 实例当天复用完整结果。失败时宿主保留旧目录，不自动切换行情源。
 
 ## 已验证范围
 

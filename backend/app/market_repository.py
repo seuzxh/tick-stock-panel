@@ -2667,7 +2667,8 @@ class KlineRepository:
             "instruments_etf": parquet_glob(d / "instruments_etf"),
         }
         for name, path in views.items():
-            if not self.refresh_view(name, path) and next((d / name).rglob("*.parquet"), None):
+            table = "kline_daily_enriched" if name == "kline_enriched" else name
+            if not self.refresh_view(name, path) and next((d / table).rglob("*.parquet"), None):
                 raise OSError(f"无法重建非空行情视图 {name}")
         with self._ddl_lock:
             cursor = self._new_cursor()

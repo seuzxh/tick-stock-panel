@@ -298,36 +298,54 @@ def test_committed_workspace_survives_view_refresh_failure(tmp_path, client):
 
 def test_publication_retains_journal_until_prefs_sync(tmp_path, client, monkeypatch):
     _sample(tmp_path)
-    save = preferences.save
-    sync = provider_routing._sync_directory
+    import os
 
-    def after_replace(updates):
-        save(updates)
-        raise OSError("directory flush interrupted")
+    if os.name == "nt":
+        pytest.skip("directory fsync is POSIX only")
+    user_dir = (tmp_path / "user_data").stat()
+    fsync = os.fsync
 
-    def fail_user_dir(path):
-        if path == tmp_path / "user_data":
+    def interrupt(descriptor):
+        if os.path.samestat(os.fstat(descriptor), user_dir):
             raise OSError("directory busy")
-        sync(path)
+        fsync(descriptor)
 
     with monkeypatch.context() as patch:
-        patch.setattr(preferences, "save", after_replace)
-        patch.setattr(provider_routing, "_sync_directory", fail_user_dir)
-        assert client.post(URL, json=_body()).status_code == 200
+        patch.setattr(os, "fsync", interrupt)
+        assert client.post(URL, json=_body()).status_code == 500
     marker = next((tmp_path / "provider_migrations").glob("*/publishing"))
     provider_routing.initialize_routes(tmp_path)
     assert not marker.exists()
     assert not provider_routing.migration_pending()
 
 
-def test_rebuild_rejects_failed_nonempty_view(tmp_path):
+@pytest.mark.parametrize(("table", "view"), [("kline_daily", "kline_daily"), ("kline_daily_enriched", "kline_enriched")])
+def test_rebuild_rejects_failed_nonempty_view(tmp_path, table, view):
     from types import SimpleNamespace
 
     from app.market_repository import KlineRepository
 
-    directory = tmp_path / "kline_daily"
+    directory = tmp_path / table
     directory.mkdir()
     (directory / "part.parquet").touch()
     repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path), refresh_view=Mock(return_value=False))
-    with pytest.raises(OSError, match="kline_daily"):
+    with pytest.raises(OSError, match=view):
         KlineRepository.rebuild_views(repo)
+
+
+def test_reset_runs_under_publication_barrier_after_writer_locks_release(tmp_path, client):
+    _sample(tmp_path)
+    lock = Lock()
+    calls = []
+
+    def reset():
+        assert provider_routing.publishing.is_set()
+        assert lock.acquire(blocking=False)
+        lock.release()
+        calls.append(True)
+
+    client.app.state.quote_service = SimpleNamespace(
+        _fetch_lock=lock, is_paused=lambda: True, reset_source_cache=reset,
+    )
+    assert client.post(URL, json=_body()).status_code == 200
+    assert calls == [True]

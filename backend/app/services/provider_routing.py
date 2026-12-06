@@ -314,10 +314,21 @@ def _stage_raw_history(root: Path, job: Path) -> list[str]:
 
 def migrate_routes(state, expected_revision: str) -> dict[str, str]:
     """Publish a confirmed preview with the preferences file as the commit point."""
+    with _publication():
+        before = preferences.load().get("provider_migration_id")
+        try:
+            return _publish_routes(state, expected_revision)
+        finally:
+            if preferences.load().get("provider_migration_id") != before:
+                # Quote/minute reset methods take their own non-reentrant worker locks.
+                invalidate_market_caches(state)
+
+
+def _publish_routes(state, expected_revision: str) -> dict[str, str]:
     from app.data_providers.capabilities import DEFAULT_ROUTES, build_capability_matrix
 
     root = state.repo.store.data_dir
-    with _publication(), _pause_writers(state), preferences.mutation():
+    with _pause_writers(state), preferences.mutation():
         _recover_interrupted(root)
         preview = migration_preview(root)
         if not preview["pending"] or expected_revision != preview["revision"]:
@@ -390,6 +401,7 @@ def migrate_routes(state, expected_revision: str) -> dict[str, str]:
                 _recover_interrupted(root)
                 raise
             logger.warning("行情配置已切换，正在重试目录持久化")
+            _sync_directory(root / "user_data")
         try:
             rebuild = getattr(state.repo, "rebuild_views", None)
             if rebuild:
@@ -398,5 +410,4 @@ def migrate_routes(state, expected_revision: str) -> dict[str, str]:
             logger.warning("已发布新行情，重启时将重建视图并重试清理")
         else:
             _finish_publication(root, job)
-        invalidate_market_caches(state)
     return target

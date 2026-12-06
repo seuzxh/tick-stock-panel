@@ -139,10 +139,11 @@ def open_daily_source(store, source):
             ErrorCode.SOURCE_UNAVAILABLE, "所选日 K 来源不可用，请检查数据源配置与日 K 能力"
         )
     if source.expected_provider == "gxquotes":
-        raise DailySourceError(
-            ErrorCode.UNSUPPORTED_CAPABILITY,
-            "GXQuotes 目前仅支持工作台行情，独立研究引擎暂不支持在线采集该源的日 K。请重新选择研究输入。",
-        )
+        if not custom_sources.is_builtin("gxquotes"):
+            raise DailySourceError(ErrorCode.UNSUPPORTED_CAPABILITY, "研究日 K 仅支持内置 GXQuotes")
+        from .gx_daily import GXDailyObservation
+
+        return GXDailyObservation(source, now=lambda: datetime.now(UTC))
     if source.expected_provider in ("fuyao", "tdxquant"):
         return _bundled_source(source)
     if not custom_sources.provider_has_dataset(source.expected_provider, "daily"):

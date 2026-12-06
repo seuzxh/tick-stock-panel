@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from app.services.legacy_market import is_retired_url
 import ipaddress
 import os
 import socket
@@ -11,6 +10,7 @@ import httpx
 
 from app import secrets_store
 from app.config import settings
+from app.services.legacy_market import is_retired_url
 
 from .client import Client, GatewayError
 from .provider import Provider
@@ -60,7 +60,7 @@ class PublicTransport(httpx.HTTPTransport):
             ips = [ipaddress.ip_address(item[4][0]) for item in addresses]
         except (OSError, ValueError):
             raise GatewayError("网关域名解析失败") from None
-        if not ips or self.public_only and any(
+        if not ips or (self.public_only and any(
             not ip.is_global
             or ip.is_multicast
             or ip.is_reserved
@@ -70,7 +70,7 @@ class PublicTransport(httpx.HTTPTransport):
                 and (ip.is_site_local or ip.sixtofour or ip.teredo or ip.ipv4_mapped)
             )
             for ip in ips
-        ):
+        )):
             raise GatewayError("请使用公网网关，内网地址只能由部署者通过环境变量配置")
         request.extensions["sni_hostname"] = host
         request.url = request.url.copy_with(host=str(ips[0]))
@@ -89,11 +89,14 @@ def availability():
 
 
 class BuiltinProvider(Provider):
-    def __init__(self):
-        url, source = configured_gateway()
+    def __init__(self, *, gateway=None, event_hooks=None, strict_daily=False):
+        url, source = gateway if gateway is not None else configured_gateway()
         validate_url(url)
         transport = PublicTransport(public_only=source == "local", trust_env=False)
-        super().__init__(client=Client(url, transport=transport))
+        super().__init__(
+            client=Client(url, transport=transport, event_hooks=event_hooks),
+            strict_daily=strict_daily,
+        )
 
 
 def probe(url: str, *, public_only: bool) -> None:

@@ -59,7 +59,7 @@ class Client:
     _gate = threading.Lock()
     _last_start = 0.0
 
-    def __init__(self, base_url, *, transport=None, interval=0.1, retries=2, timeout=10):
+    def __init__(self, base_url, *, transport=None, interval=0.1, retries=2, timeout=10, event_hooks=None):
         parts = urlsplit(base_url)
         if (
             is_retired_url(base_url)
@@ -74,7 +74,9 @@ class Client:
         if interval < 0 or retries not in range(4) or not 0 < timeout <= 30:
             raise GatewayError("Invalid request budget")
         self._url = base_url.rstrip("/") + "/reqxml"
-        self._http = httpx.Client(transport=transport, timeout=timeout, follow_redirects=False)
+        self._http = httpx.Client(
+            transport=transport, timeout=timeout, follow_redirects=False, event_hooks=event_hooks
+        )
         self._lock = threading.Lock()
         self.interval, self.retries = interval, retries
 

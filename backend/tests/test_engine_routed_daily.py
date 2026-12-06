@@ -20,6 +20,7 @@ from tivelo_contracts.errors import ErrorCode, TiveloError
 from tivelo_data import DataEngine
 from tivelo_data.providers import FixedSourceResolver, SyncContext, local_context
 
+from app import secrets_store
 from app.api.engine_jobs import router
 from app.config import settings
 from app.data_providers.custom import loader
@@ -175,6 +176,10 @@ def feed(tmp_path, monkeypatch):
     thread.start()
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(secrets_store, "_cache", None)
+    monkeypatch.setattr(secrets_store, "_cache_sig", None)
+    monkeypatch.delenv("KLINE_API_BASE_URL", raising=False)
+    monkeypatch.setattr(settings, "kline_api_base_url", "")
     monkeypatch.setattr(loader, "_PROVIDERS", {})
     monkeypatch.setattr(loader, "_PLUGIN_STATUS", {})
     monkeypatch.setattr(loader, "_LOAD_ERRORS", [])
@@ -243,6 +248,25 @@ def data_plan(store, spec):
         store.path("data"), FixedSourceResolver(provider, provider.configuration_digest)
     )
     return provider, engine, engine.plan_sync(spec.request)
+
+
+def gx_capture(feed, monkeypatch):
+    from test_gxquotes_provider import bar, response
+
+    monkeypatch.setenv("KLINE_API_BASE_URL", feed.cfg["url"].removesuffix("/bars"))
+    loader.load_bundled_manifest("gxquotes")
+    preferences.save({"daily_data_provider": "gxquotes"})
+    feed.gx_rows = [
+        dict(bar(20250701000000), OpenPrice=10_010_000, PeriodVolume=1250, PeriodTurnover=131_250_000)
+    ]
+
+    def reply(path, query, headers):
+        if query["Action"] == ["10006"]:
+            return 200, dict(StockCode=["600000"], MarketSN=[1], StockName=["sample"], max=1, start=0)
+        return 200, response(feed.gx_rows, key="DayKLine", code="600000")
+
+    feed.reply = reply
+    return routed().model_copy(update={"expected_provider": "gxquotes"})
 
 
 def factor_input(bars):
@@ -568,7 +592,7 @@ def test_daily_requires_explicit_source_before_default_adapter(feed, monkeypatch
     assert not calls and not feed.calls
 
 
-@pytest.mark.parametrize("mode", ["missing_selection", "external", "gxquotes", "missing_plugin", "changed"])
+@pytest.mark.parametrize("mode", ["missing_selection", "external", "missing_plugin", "changed"])
 def test_daily_gate_api_explains_failure_without_fetch_or_cache(feed, monkeypatch, mode):
 
     def forbidden(*args, **kwargs):
@@ -582,13 +606,6 @@ def test_daily_gate_api_explains_failure_without_fetch_or_cache(feed, monkeypatc
         preferences._invalidate_cache()
         spec = spec.model_copy(update={"expected_provider": "gxquotes"})
         message = "请先在数据源设置中明确选择日 K 来源"
-    elif mode == "gxquotes":
-        monkeypatch.setenv("KLINE_API_BASE_URL", "https://sample.invalid")
-        loader.load_bundled_manifest("gxquotes")
-        preferences.save({"daily_data_provider": "gxquotes"})
-        spec = spec.model_copy(update={"expected_provider": "gxquotes"})
-        expected_code = "UNSUPPORTED_CAPABILITY"
-        message = "GXQuotes 目前仅支持工作台行情"
     elif mode == "external":
         # Python providers use the managed handle's builtin flag, including external packages.
         monkeypatch.setattr(loader._PROVIDERS["desk"], "builtin", True)
@@ -654,8 +671,9 @@ def test_standalone_and_workbench_lock_the_same_source_declaration(feed, tmp_pat
     assert not root.exists() and not feed.calls
 
 
-def test_routed_daily_preserves_market_units_visibility_and_gaps(feed):
-    spec = routed()
+@pytest.mark.parametrize("source", ["desk", pytest.param("gxquotes", id="gx_capture")])
+def test_routed_daily_preserves_market_units_visibility_and_gaps(feed, monkeypatch, source):
+    spec = gx_capture(feed, monkeypatch) if source == "gxquotes" else routed()
     _, engine, plan = data_plan(feed.store, spec)
     before = datetime.now(UTC)
     candidate = engine.sync(plan)
@@ -670,9 +688,15 @@ def test_routed_daily_preserves_market_units_visibility_and_gaps(feed):
     assert coverage.issues[0].reason == "missing"
     assert "2025-07-02" in coverage.issues[0].detail
     assert version.contents.knowledge_basis == "latest_reconstruction"
-    assert len(feed.calls) == 1 and feed.calls[0]["symbols"] == ["600000.SH"]
-    assert feed.calls[0]["start_time"] == ["2025-07-01T00:00:00"]
-    assert feed.calls[0]["end_time"] == ["2025-07-02T23:59:59.999999"]
+    if source == "gxquotes":
+        assert [call["Action"] for call in feed.calls] == [["10006"], ["10002"]]
+        assert feed.calls[1]["begindate"] == ["20250701"]
+        assert feed.calls[1]["enddate"] == ["20250702"]
+        assert feed.calls[1]["cqtype"] == ["0"]
+    else:
+        assert len(feed.calls) == 1 and feed.calls[0]["symbols"] == ["600000.SH"]
+        assert feed.calls[0]["start_time"] == ["2025-07-01T00:00:00"]
+        assert feed.calls[0]["end_time"] == ["2025-07-02T23:59:59.999999"]
     snapshot = engine.create_snapshot((version.version_id,))
     with engine.open_reader(snapshot.snapshot_id) as reader:
         query = BarQuery(
@@ -692,6 +716,7 @@ def test_routed_daily_preserves_market_units_visibility_and_gaps(feed):
         "CNY",
     )
     assert bar.available_at == bar.ingested_at and before <= bar.ingested_at <= after
+    assert (bar.source_id, bar.price_basis, bar.quantity_unit) == (source, "raw", "share")
     assert (bar.bar_start.hour, bar.bar_start.minute, bar.bar_end.hour, bar.bar_end.minute) == (
         1,
         30,
@@ -719,6 +744,112 @@ def test_routed_daily_empty_and_invalid_observations(feed, rows):
     else:
         coverage = engine.sync(plan).version.contents.coverage
         assert coverage.status == "empty" and coverage.issues[0].reason == "missing"
+
+
+def test_gx_capture_locks_gateway_and_dependencies(feed, monkeypatch):
+    from app.services.engine_jobs.preparation import freeze
+
+    spec = gx_capture(feed, monkeypatch)
+    locked = freeze(feed.store, ResearchNode(node_id="daily", capture=CaptureRequest(datasets=(spec,))))
+    assert set(locked.requirements) == {"tivelo-data", "tivelo-market-cn", "httpx"}
+    assert "127.0.0.1" not in locked.model_dump_json()
+    original = locked.sources[0].plan
+    provider, engine, plan = data_plan(feed.store, spec)
+    assert plan == original
+    monkeypatch.setenv("KLINE_API_BASE_URL", "https://sample.invalid")
+    with pytest.raises(TiveloError) as error:
+        engine.sync(original)
+    assert error.value.code == ErrorCode.DATA_CONFLICT
+    provider.close()
+    changed, engine, plan = data_plan(feed.store, spec)
+    assert plan.plan_id != original.plan_id and "sample.invalid" not in plan.model_dump_json()
+    with pytest.raises(TiveloError) as error:
+        engine.sync(original)
+    assert error.value.code == ErrorCode.DATA_CONFLICT
+    changed.close()
+    assert not feed.calls
+
+
+def test_gx_requires_selection_even_with_usable_default(feed, monkeypatch):
+    spec = gx_capture(feed, monkeypatch)
+    preferences.save({"daily_data_provider": ""})
+    with pytest.raises(TiveloError) as error:
+        open_daily_source(feed.store, spec)
+    assert error.value.code == ErrorCode.SOURCE_UNAVAILABLE and not feed.calls
+
+
+def test_gx_capture_rejects_retired_gateway_alias_before_connection(feed, monkeypatch):
+    import socket
+
+    spec = gx_capture(feed, monkeypatch)
+    _, engine, plan = data_plan(feed.store, spec)
+    monkeypatch.setattr(
+        socket, "getaddrinfo",
+        lambda host, port, **kw: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "api.tickflow.org", ("127.0.0.1", port))
+        ],
+    )
+    with pytest.raises(TiveloError) as error:
+        engine.sync(plan)
+    assert error.value.code == ErrorCode.SOURCE_UNAVAILABLE and not feed.calls
+
+
+@pytest.mark.parametrize(
+    "status,code",
+    [
+        (401, ErrorCode.AUTHENTICATION_FAILED),
+        (403, ErrorCode.AUTHENTICATION_FAILED),
+        (429, ErrorCode.RATE_LIMITED),
+    ],
+)
+def test_gx_capture_reports_http_refusal(feed, monkeypatch, status, code):
+    spec = gx_capture(feed, monkeypatch)
+    feed.reply = lambda *_: (status, {"message": "private"})
+    _, engine, plan = data_plan(feed.store, spec)
+    with pytest.raises(TiveloError) as error:
+        engine.sync(plan)
+    assert error.value.code == code and len(feed.calls) == 1
+    assert "private" not in str(error.value)
+
+
+def test_gx_capture_guards_each_request_against_route_changes(feed, monkeypatch):
+    spec = gx_capture(feed, monkeypatch)
+    reply = feed.reply
+
+    def switch_after_catalog(*args):
+        preferences.save({"daily_data_provider": "desk"})
+        return reply(*args)
+
+    feed.reply = switch_after_catalog
+    _, engine, plan = data_plan(feed.store, spec)
+    with pytest.raises(TiveloError) as error:
+        engine.sync(plan)
+    assert error.value.code == ErrorCode.DATA_CONFLICT and len(feed.calls) == 1
+
+
+@pytest.mark.parametrize("case", ["duplicate", "out_of_range", "zero_price", "empty", "wrong_symbol"])
+def test_gx_capture_rejects_bad_gateway_data_and_counts_empty(feed, monkeypatch, case):
+    spec = gx_capture(feed, monkeypatch)
+    if case == "duplicate":
+        feed.gx_rows *= 2
+    elif case == "out_of_range":
+        feed.gx_rows[0]["Time"] = 20250703000000
+    elif case == "zero_price":
+        feed.gx_rows[0]["LowPrice"] = 0
+    elif case == "empty":
+        feed.gx_rows.clear()
+    else:
+        feed.reply = lambda *_: (
+            200, dict(StockCode=["000001"], MarketSN=[0], StockName=["sample"], max=1, start=0)
+        )
+    _, engine, plan = data_plan(feed.store, spec)
+    if case == "empty":
+        coverage = engine.sync(plan).version.contents.coverage
+        assert (coverage.status, coverage.completed_units, coverage.requested_units) == ("empty", 0, 2)
+        assert coverage.issues[0].reason == "missing"
+    else:
+        with pytest.raises(TiveloError):
+            engine.sync(plan)
 
 
 def test_source_change_and_cancellation_before_network(feed):
@@ -771,7 +902,7 @@ def _loopback_fuyao_worker(task, events, cancel):
         _worker_entry(task, events, cancel)
 
 
-@pytest.mark.parametrize("source_name", ["desk", "fuyao", "tdxquant"])
+@pytest.mark.parametrize("source_name", ["desk", "fuyao", "tdxquant", "gxquotes"])
 def test_capture_through_api_spawn_and_export(feed, monkeypatch, source_name):
     import app.services.heavy_job_limiter as limiter
 
@@ -785,6 +916,7 @@ def test_capture_through_api_spawn_and_export(feed, monkeypatch, source_name):
     expected_volume = Decimal("1250")
     if source_name == "desk":
         from test_source_packages import CODE, bundle, install
+
         from app.data_providers.custom import packages
         # A separate, already-installed v1 plugin has an upgrade pending a TSP restart.
         load_log = feed.store.data_dir / "provider-imports.txt"
@@ -797,6 +929,8 @@ def test_capture_through_api_spawn_and_export(feed, monkeypatch, source_name):
         previous_loads = load_log.read_text()
         installed = packages.read_state("demo_source")
         assert installed["active"] == "1.0.0" and installed["pending"] == "2.0.0"
+    elif source_name == "gxquotes":
+        spec = gx_capture(feed, monkeypatch)
     elif source_name in ("fuyao", "tdxquant"):
         from app.data_providers.custom.loader import load_bundled_manifest
         from app.services.engine_jobs.preparation import source_provider
@@ -935,6 +1069,8 @@ def test_capture_through_api_spawn_and_export(feed, monkeypatch, source_name):
                     "none",
                     2,
                 ]
+            elif source_name == "gxquotes":
+                assert [call["Action"] for call in feed.calls] == [["10006"], ["10002"]]
             else:
                 assert len(feed.calls) == 1
     finally:
@@ -1026,13 +1162,15 @@ def test_intraday_window_cannot_be_published_as_a_complete_daily_session(feed, s
     assert error.value.code == ErrorCode.DATA_COVERAGE_INSUFFICIENT and not feed.calls
 
 
-@pytest.mark.parametrize("factors", [False, True])
-def test_client_cannot_upgrade_source_provenance_or_start_strict_run(feed, factors):
+@pytest.mark.parametrize("kind", ["desk", "gxquotes", "factors"])
+def test_client_cannot_upgrade_source_provenance_or_start_strict_run(feed, monkeypatch, kind):
     from app.services.engine_jobs.artifacts import freeze_request
     from app.services.engine_jobs.preparation_models import PreparationRequest
     from app.services.engine_jobs.storage import JobError
 
-    source = factor_input(routed()) if factors else routed()
+    source = gx_capture(feed, monkeypatch) if kind == "gxquotes" else routed()
+    if kind == "factors":
+        source = factor_input(source)
     with pytest.raises(ValidationError):
         type(source).model_validate(
             {**source.model_dump(), "knowledge_basis": "historical_versions"}

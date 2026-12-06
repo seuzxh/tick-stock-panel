@@ -155,6 +155,7 @@ def freeze(store, request):
             required.update(("tivelo-market-cn", "httpx", "PyYAML"))
         if isinstance(source, (RoutedDailyInput, RoutedFactorInput)):
             dependencies = {
+                "gxquotes": ("httpx", "tivelo-market-cn"),
                 "fuyao": ("httpx", "tivelo-market-cn"),
                 "tdxquant": ("tdxaidata", "tivelo-market-cn"),
             }

@@ -5,7 +5,6 @@ versions and activation state only; it never installs into the host environment.
 """
 from __future__ import annotations
 
-from app.services.legacy_market import RetiredSourceError, is_retired
 import hashlib
 import importlib
 import json
@@ -23,6 +22,7 @@ from packaging.version import Version
 
 from app.config import settings
 from app.services.fs_utils import atomic_write_text
+from app.services.legacy_market import RetiredSourceError, is_retired
 from app.services.package_archive import MAX_EXPANDED as MAX_EXPANDED
 from app.services.package_archive import MAX_UPLOAD as MAX_UPLOAD
 from app.services.package_archive import compatibility, read_code_archive
@@ -389,6 +389,7 @@ _GX_DIGESTS = {
     "d082274f5c6e3ebf7d8f49244643c9dc9d767c4cc37026503fb89a4251d7436e",
     "59b8fac88fbd3140c0ba2dae77decea2d1c035753c80d6be2b4d452f7248572c",
     "7a154fb7d58f37fd7cdefd8573bb6cfe157d1d5b00660675fb4644e7cd7b8f0b",
+    "98697d93c800474a3cfaf4b3873d0211927e1daf60fbaf0d4747e9369da2c460",
 }
 
 

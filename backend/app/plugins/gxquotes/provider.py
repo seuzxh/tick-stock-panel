@@ -93,12 +93,13 @@ class Provider:
     name = "gxquotes"
     complete_instrument_types = ("stock", "etf", "index")
 
-    def __init__(self, *, client=None, batch_size=100):
+    def __init__(self, *, client=None, batch_size=100, strict_daily=False):
         from .universe import Universe
 
         if not 1 <= batch_size <= 100:
             raise DataError("Batch size must be between 1 and 100")
         self.batch_size = batch_size
+        self.strict_daily = strict_daily
         self.config = SimpleNamespace(datasets={key: {} for key in DATASETS})
         self._client = client or Client(os.environ.get("KLINE_API_BASE_URL", ""))
         self._universe = Universe(self._client, batch_size=batch_size)
@@ -212,10 +213,14 @@ class Provider:
                         "begindate": day.strftime("%Y%m%d"),
                         "enddate": stop.strftime("%Y%m%d"),
                     }
-                    frame, _ = self._page(sym, params, "DayKLine")
+                    frame, raw = self._page(sym, params, "DayKLine")
                     if frame.height > 365:
                         raise DataError("Unexpected daily window size")
+                    # Research must reject rows that display-oriented deduplication or
+                    # window clipping would otherwise hide from the observation.
                     frame = frame.filter(pl.col("date").is_between(day, stop))
+                    if self.strict_daily and frame.height != len(raw["DayKLine"][0]):
+                        raise DataError("Duplicate or out-of-scope daily observations")
                     if not frame.is_empty():
                         yield frame
                     day = stop + timedelta(days=1)

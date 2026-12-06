@@ -197,6 +197,12 @@ def test_share_scope_from_provider_through_publisher(tmp_path, monkeypatch, reas
     monkeypatch.setattr(ak, "run_isolated", lambda *a, **kw: [row])
     frame = ak.Provider().get_financials("shares", ["600519.SH"], latest_only=False)
     versions.publish_versions(tmp_path, "shares", "akshare", frame)
+    if reason == "定期报告":
+        # A later, non-filing announcement on the same effective date must not
+        # hide the periodic filing when selecting comparable evidence.
+        changed = frame.with_columns(disclosure_type=pl.lit("capital_change"),
+                                     announce_date=pl.lit(date(2025, 4, 6)))
+        versions.publish_versions(tmp_path, "shares", "akshare", changed)
     monkeypatch.setattr(custom, "get_provider", lambda name: Provider())
     monkeypatch.setattr(reference, "query", lambda *a, **kw: [SHARES])
     assert check_quarter_shares(tmp_path, "600519.SH", 2024, 4)["status"] == expected

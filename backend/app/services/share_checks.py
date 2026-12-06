@@ -31,7 +31,12 @@ def check_quarter_shares(root: Path, symbol: str, year: int, quarter: int) -> di
             (pl.col("source") == "akshare") & (pl.col("symbol") == symbol)
             & (pl.col("period_end").cast(pl.Date, strict=False) == reference["period_end"])
         )
-        known = select_known(matching, datetime.now(UTC))
+        now = datetime.now(UTC)
+        filings = (matching.filter(pl.col("disclosure_type") == "quarterly_report")
+                   if "disclosure_type" in matching.columns else matching.clear())
+        known = select_known(filings, now)
+        if known.is_empty():
+            known = select_known(matching, now)
         if not known.is_empty():
             local = known.row(-1, named=True)
 

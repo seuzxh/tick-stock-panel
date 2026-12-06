@@ -21,6 +21,22 @@ GXQuotes 内置行情插件见 [接口与改造总览](gxquotes/README.md) 和
 
 GXQuotes 内置插件实现独立标的目录、日 K、分钟 K、完整实时快照、批量当日分钟、五档盘口和当日 L1 聚合成交明细，沿用本页 Provider 契约。[源码与旧宿主打包](gxquotes/usage-and-layout.md) · [接口文档](gxquotes/README.md) · [验证记录与上线边界](gxquotes/validation.md)。启用旧分钟库前须完成原价基准迁移；该插件未提供除权因子或财务能力。
 
+## AKShare 财务与公司资料
+
+内置 `akshare` 仅声明 `financial`。用 Python 3.11.5 或更高版本在仓库根目录运行 `uv sync --directory backend --extra open-data`，再到数据源设置选择财务来源。缺少依赖时该插件不可用，其他来源可继续使用。[AKShare 的数据用途限于学术研究](https://github.com/akfamily/akshare#声明)，部署和分发前请另行核对上游授权。
+
+`get_financials(table, symbols, *, latest_only)` 按沪深京 A 股完整代码逐只查询。每次请求在独立工作进程中执行，超时、取消或上游异常时报告证券与表名。指标和新浪三表的 SDK 只提供单页历史，分别达到 200 或 1000 行上限时按失败处理，避免将截断数据当成完整历史。巨潮按变动日查询，东方财富股本结构由 SDK 逐页读取。每只股票按报告期倒序排列，`latest_only=True` 取各自最新有效记录。
+
+| 子表 | 来源和单位 |
+| --- | --- |
+| `metrics` | 东方财富按报告期指标。ROE、利润率、负债率与同比由百分数转小数。每股指标为元，经营现金与营收之比沿用原小数。净利润同比使用归母口径 |
+| `income`、`balance_sheet`、`cash_flow` | 新浪累计利润表、期末资产负债表和累计现金流量表。金额为元，银行和一般企业的归母净利润分别识别，与净利润分列 |
+| `shares` | 巨潮总股本和人民币普通股从万股精确换成股。只有 B、H 股均明确为零时才可用已流通股份补缺。否则核对同一变动日的东方财富已上市流通 A 股，证据不足或股数冲突时留空 |
+
+无法解析的数值、缺列和未知公告日保留为空。没有有效报告期或所有业务字段均缺失的记录跳过，并记录证券和子表。空结果仍保留字段类型。`period_end` 为报告期或股本变动日，`announce_date` 为来源公告日，`revision_date` 保留来源更新精度，`observed_at` 记录本次采集的 UTC 时间。新浪更正值可能带有较晚的公告日，未经核实不前移到其他来源的原公告日。历史可用性还需同步层保存首次观察时间和各次修订。
+
+`get_profile(symbol)` 校验巨潮 A 股代码和所属市场，返回 `listing_date`、`company_name` 和 `main_business`。东方财富主营构成按记录保留在 `business_segments`，其中 `period_end` 只表示报告期，不能用作披露日期。
+
 ## 快速上手
 
 如果插件已经供应工作台的 `adj_factor`，同一供应商也可以把单次除权事件提供给独立研究引擎。HTTP 接口可以使用 `cn.equity.ex-factor.events.v1` 声明，工作台研究任务通过 `tsp_factors` 使用该数据集的独立路由。需要执行专用 SDK 的第三方插件可实现并发行签名 `dataset_provider`，通过 `engine_data_provider` 接入。TSP 原有源码 ZIP 继续使用原插件安装器与接口。[HTTP 因子示例](../packages/tivelo-data/README.md#从数据源直接采集沪深除权因子) · [签名数据源示例](../packages/tivelo-data/examples/native-provider/README.md)

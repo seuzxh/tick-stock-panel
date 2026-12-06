@@ -3,6 +3,6 @@ display_name: AKShare
 runtime: none
 entry: app.plugins.akshare.provider:Provider
 check: app.plugins.akshare.provider:availability
-datasets: []
+datasets: [financial]
 description: AKShare 公开数据仅供学术研究，使用前请核对数据授权。
 install_hint: 请在 Python 3.11.5 或更高版本的后端安装 open-data 可选依赖。

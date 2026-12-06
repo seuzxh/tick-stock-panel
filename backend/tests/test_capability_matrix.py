@@ -73,7 +73,12 @@ def test_redetection_reloads_only_local_readiness(monkeypatch):
 
     plugins = []
     monkeypatch.setattr(custom, "list_plugins", lambda: plugins)
-    monkeypatch.setattr(custom, "load_all", lambda: plugins.append({
+    from app.data_providers.custom import loader, packages
+
+    monkeypatch.setattr(loader, "_PROVIDERS", {})
+    monkeypatch.setattr(loader, "_PLUGIN_STATUS", {})
+    monkeypatch.setattr(packages, "discover", lambda: pytest.fail("external plugin discovery"))
+    monkeypatch.setattr(loader, "load_bundled_manifest", lambda name: name == "gxquotes" and plugins.append({
         "name": "gxquotes", "datasets": ["daily"], "available": True,
     }))
     assert routes.capabilities() == {"label": "已就绪 0/9", "capabilities": {}}

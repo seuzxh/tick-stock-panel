@@ -96,22 +96,20 @@ _DATASET_CAPS = {
 
 def detect_capabilities(force: bool = False) -> CapabilitySet:
     from app.data_providers.capabilities import resolve_capability_sources
-    from app.services.provider_routing import migration_pending
 
     if force:
         from app.data_providers import custom
         from app.services.provider_routing import routing_lock
 
         with routing_lock:
-            custom.load_all()
+            custom.load_all(discover_external=False)
     result = CapabilitySet()
     rows = resolve_capability_sources()
     result.label = _readiness_label(rows)
-    if not migration_pending():
-        for row in rows:
-            if row["usable"]:
-                for cap in _DATASET_CAPS[row["id"]]:
-                    result.grant(cap)
+    for row in rows:
+        if row["usable"]:
+            for cap in _DATASET_CAPS[row["id"]]:
+                result.grant(cap)
     return result
 
 

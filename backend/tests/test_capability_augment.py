@@ -5,7 +5,6 @@ import pytest
 
 from app.data_providers import capabilities
 from app.data_providers.runtime import Cap, CapabilitySet, detect_capabilities, readiness_label
-from app.services import provider_routing
 
 
 @pytest.mark.parametrize(("dataset", "expected"), [
@@ -19,13 +18,10 @@ def test_ready_dataset_grants_its_own_capability(monkeypatch, dataset, expected,
     rows = [{"id": row["id"], "usable": row["id"] == dataset and usable}
             for row in capabilities.CAPABILITY_REGISTRY]
     monkeypatch.setattr(capabilities, "resolve_capability_sources", lambda: rows)
-    monkeypatch.setattr(provider_routing, "migration_pending", lambda: False)
     caps = detect_capabilities()
     assert caps.has(expected) == usable
     assert readiness_label() == f"已就绪 {int(usable)}/9"
     assert caps.has(Cap.INTRADAY_UNIVERSE) == (usable and dataset == "full_minute")
-    monkeypatch.setattr(provider_routing, "migration_pending", lambda: True)
-    assert not detect_capabilities().all()
 
 
 def test_update_data_providers_refreshes_capability_snapshot(monkeypatch):

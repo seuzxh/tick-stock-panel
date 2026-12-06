@@ -59,7 +59,7 @@ def data_sources_dir() -> Path:
     return settings.data_dir / "data_sources"
 
 
-def load_all(path: Path | None = None, *, include_plugins: bool = True) -> None:
+def load_all(path: Path | None = None, *, include_plugins: bool = True, discover_external: bool = True) -> None:
     """Load all custom provider YAML files into process memory."""
     global _PROVIDERS, _LOAD_ERRORS
     retained = {name: provider for name, provider in _PROVIDERS.items()
@@ -91,7 +91,7 @@ def load_all(path: Path | None = None, *, include_plugins: bool = True) -> None:
 
     # 内置可选插件 (plugins/ 目录)。与用户 YAML 源独立, 缺依赖只记状态不报错。
     if include_plugins:
-        _load_builtin_plugins()
+        _load_builtin_plugins(discover_external=discover_external)
 
 
 def list_sources() -> list[dict]:
@@ -610,7 +610,7 @@ def _sanitize_dataset(ds_name: str, ds_cfg: dict) -> dict:
 # 内置可选插件 (plugins/ 目录) 的发现与注册
 # ================================================================
 
-def _load_builtin_plugins() -> None:
+def _load_builtin_plugins(*, discover_external: bool = True) -> None:
     """扫描 plugins/ 目录下每个含 plugin.yaml 的子目录, 动态加载。
 
     缺依赖时记录 "不可用" 状态, 不抛异常, 不影响主流程。
@@ -623,8 +623,9 @@ def _load_builtin_plugins() -> None:
     for plugin_dir in sorted(pdir.iterdir()) if pdir.exists() else []:
         if plugin_dir.is_dir():
             load_bundled_manifest(plugin_dir.name)
-    from . import packages
-    packages.discover()
+    if discover_external:
+        from . import packages
+        packages.discover()
 
 
 def load_bundled_manifest(name: str) -> None:

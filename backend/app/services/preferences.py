@@ -374,9 +374,16 @@ def _configured_provider(pref_key: str) -> str:
     """保留失效源及旧非法值；仅从未设置的字段沿用默认源。"""
     from app.data_providers.capabilities import DEFAULT_ROUTES
 
+    from app.services.legacy_market import is_retired
+    from app.services.provider_routing import routing_version
+
     data = load()
-    default = "tickflow" if data.get("provider_routes_version") == 1 else DEFAULT_ROUTES[pref_key]
-    return str(data.get(pref_key, default) or "").lower()
+    version = routing_version(data)
+    default = DEFAULT_ROUTES[pref_key]
+    if version == 1 or (version == 2 and pref_key in ("financial_data_provider", "adj_factor_provider")):
+        default = ""
+    value = str(data.get(pref_key, default) or "").strip().lower()
+    return "" if is_retired(value) else value
 
 
 def configured_daily_data_provider() -> str:

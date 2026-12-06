@@ -8,8 +8,8 @@ from app.api import settings as api
 from app.config import Settings, settings
 from app.data_providers import custom
 from app.services import minute_adjust, preferences
-from app.tickflow import policy
-from app.data_providers.runtime import Cap, CapabilitySet
+from app.data_providers import runtime as policy
+from app.data_providers.runtime import Cap
 
 
 @pytest.fixture(autouse=True)
@@ -19,16 +19,15 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(custom, "list_plugins", lambda: [])
     monkeypatch.setattr(custom, "list_sources", lambda: [])
     monkeypatch.setattr(custom, "provider_has_dataset", lambda *_: False)
-    monkeypatch.setattr(policy, "_detect_tickflow_caps", lambda *_: pytest.fail("unexpected TickFlow probe"))
     yield
     preferences._invalidate_cache()
 
 
 def test_new_default_and_unconfigured_capabilities():
     matrix = api.get_capability_matrix()
-    assert not matrix["legacy_routes"]
+    assert not matrix["migration"]["pending"]
     for cap in matrix["capabilities"]:
-        default = "" if cap["id"] in {"adj_factor", "financial"} else "gxquotes"
+        default = {"adj_factor": "baostock", "financial": "akshare"}.get(cap["id"], "gxquotes")
         assert cap["default"] == cap["current"] == cap["effective"] == default
         assert not cap["usable"]
         if not default:
@@ -44,30 +43,11 @@ def test_gateway_env_is_not_exported(monkeypatch):
     assert "https://example.org" not in repr(cfg)
 
 
-def test_no_probe_even_if_tickflow_previously_configured(monkeypatch):
-    monkeypatch.setattr(policy.secrets_store, "get_tickflow_key", lambda: "sample")
-    monkeypatch.setattr(custom, "provider_has_dataset", lambda name, _: name == "gxquotes")
-    grants = policy.detect_capabilities()
-    assert grants.has(Cap.KLINE_DAILY_BATCH) and grants.has(Cap.INTRADAY_UNIVERSE)
-    assert not grants.has(Cap.ADJ_FACTOR) and not grants.has(Cap.FINANCIAL)
-    assert not policy.tickflow_selected()
-
-
-def test_explicit_single_tickflow_route_cannot_unlock_other_routes(monkeypatch):
-    calls = []
-    def probe(force):
-        calls.append(force)
-        grants = CapabilitySet()
-        for cap in Cap:
-            grants.grant(cap)
-        return grants
-
-    monkeypatch.setattr(policy, "_detect_tickflow_caps", probe)
-    assert not policy.detect_capabilities(force=True).all()
+def test_retired_route_is_never_activated():
     preferences.save({"adj_factor_provider": "tickflow"})
-    assert policy.tickflow_selected()
-    assert set(policy.detect_capabilities().all()) == {Cap.ADJ_FACTOR}
-    assert calls == [True, False]
+    assert preferences.get_adj_factor_provider() == ""
+    assert api.get_capability_matrix()["migration"]["pending"]
+    assert not policy.detect_capabilities().has(Cap.ADJ_FACTOR)
 
 
 def test_startup_fresh_then_restart(tmp_path):
@@ -78,7 +58,7 @@ def test_startup_fresh_then_restart(tmp_path):
     assert preferences.get_daily_data_provider() == "gxquotes"
     preferences.save({"realtime_data_provider": "other"})
     initialize_routes(tmp_path)
-    assert not api.get_capability_matrix()["legacy_routes"]
+    assert not api.get_capability_matrix()["migration"]["pending"]
     assert preferences.get_realtime_data_provider() == "other"
     assert preferences.get_daily_data_provider() == "gxquotes"
 
@@ -93,8 +73,8 @@ def test_startup_preserves_legacy_routes(tmp_path, trace):
     path.write_text(json.dumps({"realtime_data_provider": "other", "adj_factor_provider": None}))
     initialize_routes(tmp_path)
     initialize_routes(tmp_path)
-    assert api.get_capability_matrix()["legacy_routes"]
-    assert preferences.get_daily_data_provider() == "tickflow"
+    assert api.get_capability_matrix()["migration"]["pending"]
+    assert preferences.get_daily_data_provider() == ""
     if trace.endswith("preferences.json"):
         assert preferences.get_realtime_data_provider() == "other"
         assert preferences.get_adj_factor_provider() == ""
@@ -106,7 +86,7 @@ def test_partial_route_change_preserves_unrelated_sources():
     result = api.update_data_providers(api.DataProvidersIn(daily_data_provider="other"), req)
     assert result["daily_data_provider"] == "other"
     assert result["realtime_data_provider"] == "gxquotes"
-    assert result["financial_data_provider"] == ""
+    assert result["financial_data_provider"] == "akshare"
     assert not req.app.state.capabilities.all()
 
 
@@ -117,4 +97,4 @@ def test_persisted_legacy_key_is_an_upgrade_trace(tmp_path):
     (tmp_path / "user_data").mkdir(exist_ok=True)
     (tmp_path / "user_data/secrets.json").write_text('{"tickflow_api_key":"prior"}')
     initialize_routes(tmp_path)
-    assert preferences.get_daily_data_provider() == "tickflow"
+    assert preferences.get_daily_data_provider() == ""

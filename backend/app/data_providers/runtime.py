@@ -1,7 +1,4 @@
-"""Capability 定义(§5.1)。
-
-业务代码只依赖 CapabilitySet,不读 tiers.yaml,不感知"档位"。
-"""
+"""Capabilities granted by the selected, ready provider for each dataset."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -11,6 +8,8 @@ from enum import StrEnum
 class Cap(StrEnum):
     """所有 capability 的命名常量。新增能力时只在这里加一行。"""
 
+    INSTRUMENTS            = "instruments"
+    TRADE_DETAIL           = "trade_detail"
     QUOTE_BY_SYMBOL        = "quote.by_symbol"
     QUOTE_BATCH            = "quote.batch"
     QUOTE_POOL             = "quote.pool"
@@ -58,8 +57,6 @@ class CapabilitySet:
         return dict(self._caps)
 
     def grant(self, cap: Cap, limits: CapabilityLimits | None = None) -> None:
-        """补授一个能力 (不覆盖已有)。用于自定义数据源: 用户配了自定义分钟源时,
-        即使无 TickFlow Pro+ 也补上 KLINE_MINUTE_BATCH, 使所有 capset.has() 检查通过。"""
         if cap not in self._caps:
             self._caps[cap] = limits or CapabilityLimits()
 
@@ -79,5 +76,31 @@ class CapabilityDenied(Exception):
 
     def __init__(self, cap: Cap, suggestion: str | None = None) -> None:
         self.cap = cap
-        self.suggestion = suggestion or f"加购『{cap}』能力可解锁"
+        self.suggestion = suggestion or f"请在数据源设置中配置可提供 {cap} 的来源"
         super().__init__(f"capability not available: {cap}; {self.suggestion}")
+
+
+_DATASET_CAPS = {
+    "instruments": (Cap.INSTRUMENTS,),
+    "daily": (Cap.KLINE_DAILY_BATCH, Cap.KLINE_DAILY_BY_SYMBOL),
+    "minute": (Cap.KLINE_MINUTE_BATCH, Cap.KLINE_MINUTE_BY_SYMBOL, Cap.INTRADAY),
+    "realtime": (Cap.QUOTE_BY_SYMBOL, Cap.QUOTE_BATCH),
+    "full_minute": (Cap.INTRADAY_UNIVERSE,),
+    "financial": (Cap.FINANCIAL,),
+    "depth5": (Cap.DEPTH5_BATCH, Cap.DEPTH5),
+    "adj_factor": (Cap.ADJ_FACTOR,),
+    "trade_detail": (Cap.TRADE_DETAIL,),
+}
+
+
+def detect_capabilities() -> CapabilitySet:
+    from app.data_providers.capabilities import resolve_capability_sources
+    from app.services.provider_routing import migration_pending
+
+    result = CapabilitySet()
+    if not migration_pending():
+        for row in resolve_capability_sources():
+            if row["usable"]:
+                for cap in _DATASET_CAPS[row["id"]]:
+                    result.grant(cap)
+    return result

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from app.services.legacy_market import is_retired_url
 import ipaddress
 import os
 import socket
@@ -35,7 +36,8 @@ def validate_url(value: str) -> None:
         raise GatewayError("网关地址无效")
     url = httpx.URL(value)
     if (
-        url.scheme not in ("http", "https")
+        is_retired_url(value)
+        or url.scheme not in ("http", "https")
         or not url.host
         or (url.port is not None and not 1 <= url.port <= 65535)
     ):

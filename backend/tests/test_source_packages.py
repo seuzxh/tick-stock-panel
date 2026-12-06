@@ -534,8 +534,10 @@ def test_reload_picks_up_manually_changed_credentials(isolated):
         handle.get_realtime()
 
 
-def test_legacy_uninstall_preserves_implicit_minute_basis(isolated):
+def test_legacy_uninstall_never_restores_retired_source(isolated):
     install(bundle())
     preferences.save({"provider_routes_version": 1, "minute_data_provider": "demo_source"})
     packages.manage("demo_source", "remove", reset_routes=True)
-    assert preferences.get_minute_data_provider() == "tickflow"
+    assert preferences.get_minute_data_provider() == "gxquotes"
+    from app.services.provider_routing import migration_pending
+    assert migration_pending()

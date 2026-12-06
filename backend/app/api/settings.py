@@ -19,8 +19,8 @@ from app.data_providers.custom.config import MAX_TIMEOUT
 from app.services.preferences import STOCK_PREVIEW_DAILY_BARS_MAX
 from app.services.stock_info_bar import StockInfoBarLayout
 from app.tickflow import client as tf_client
+from app.data_providers.runtime import detect_capabilities
 from app.tickflow.policy import (
-    detect_capabilities,
     extras_caps,
     missing_caps,
     probe_log,
@@ -733,10 +733,8 @@ def get_preferences() -> dict:
 def list_data_sources() -> dict:
     """列出已加载的数据源 (内置 / 插件 / 用户自定义)。"""
     from app.data_providers import custom as custom_sources
-    from app.data_providers.capabilities import CAPABILITY_REGISTRY
     return {
-        "builtin": [{"name": "tickflow", "display_name": "TickFlow",
-                     "datasets": [cap["id"] for cap in CAPABILITY_REGISTRY if cap.get("tf_supported", True)]}],
+        "builtin": [],
         "plugins": custom_sources.list_plugins(),
         "custom": custom_sources.list_sources(),
         "errors": custom_sources.errors(),
@@ -746,20 +744,11 @@ def list_data_sources() -> dict:
 
 @router.get("/capability-matrix")
 def get_capability_matrix() -> dict:
-    """能力 x 源路由矩阵: 能力注册表 + 各源能力声明 + 当前路由偏好, 设置页一次拉全。
-
-    偏好值经 preferences getters 注入 (保留失效源, 能力矩阵标记不可用),
-    TickFlow 当前档位由 tickflow policy 注入 (候选按档位过滤),
-    组装逻辑在 data_providers.capabilities, 本层保持薄。
-    """
+    from app.config import settings
     from app.data_providers.capabilities import build_capability_matrix, current_routing
-    from app.services import preferences
-    from app.tickflow import policy
+    from app.services.provider_routing import migration_preview
 
-    return {
-        **build_capability_matrix(current_routing(), tickflow_tier=policy.base_tier_name()),
-        "legacy_routes": preferences.load().get("provider_routes_version") == 1,
-    }
+    return {**build_capability_matrix(current_routing()), "migration": migration_preview(settings.data_dir)}
 
 
 @router.post("/plugin-key")
@@ -934,6 +923,10 @@ def test_data_source(req: CustomSourceTestIn) -> dict:
     """试拉自定义数据源，不写盘。"""
     from app.data_providers import custom as custom_sources
 
+    from app.services.legacy_market import is_retired
+
+    if is_retired(req.provider) or (req.config and is_retired(req.config.name)):
+        raise HTTPException(422, "该行情源已停用")
     temporary = req.config is not None
     provider = None
     try:
@@ -995,8 +988,14 @@ def update_data_providers(req: DataProvidersIn, request: Request) -> dict:
     from app.data_providers.capabilities import current_routing
     from app.services import preferences, provider_routing
 
-    updates = req.model_dump(exclude_none=True)
+    from app.services.legacy_market import is_retired
+
+    updates = {key: value.strip() for key, value in req.model_dump(exclude_none=True).items()}
+    if any(is_retired(value) for value in updates.values()):
+        raise HTTPException(422, "该行情源已停用")
     with provider_routing.routing_lock, preferences.mutation():
+        if provider_routing.migration_pending():
+            raise HTTPException(409, "请先确认行情来源迁移")
         removing = {p["name"] for p in custom_sources.list_plugins() if p.get("pending_remove")}
         if any(provider.lower() in removing for provider in updates.values()):
             raise HTTPException(400, "该插件正在等待卸载，请选择其他数据源")

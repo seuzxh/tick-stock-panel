@@ -1,6 +1,7 @@
 """Persist the workspace's routing generation before any market job starts."""
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import shutil
@@ -9,7 +10,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from threading import RLock
 
-from app.services import minute_adjust, preferences
+from app.services import legacy_market, minute_adjust, preferences
 from app.services.fs_utils import atomic_write_text
 from app.services.heavy_job_limiter import shared_heavy_job_limiter
 
@@ -46,7 +47,7 @@ def _legacy_workspace(root: Path) -> bool:
     # Only persisted user/market data counts, never empty directories or a new auth file.
     from app import secrets_store
 
-    if secrets_store.load().get("tickflow_api_key"):
+    if set(secrets_store.load()).intersection(legacy_market.RETIRED_SECRETS):
         return True
     if any((root / name).is_file() for name in (
         "user_data/preferences.json", "user_data/watchlist.parquet", "capabilities.json",
@@ -61,28 +62,63 @@ def _legacy_workspace(root: Path) -> bool:
     )
 
 
-def initialize_routes(root: Path) -> None:
-    """Keep implicit legacy choices implicit, including research's explicit-selection check."""
+_unversioned_root: Path | None = None
+
+
+def routing_version(saved: dict) -> int:
+    from app.config import settings
+
+    return legacy_market.checked_version(saved, _unversioned_root == settings.data_dir)
+
+
+def migration_pending(saved: dict | None = None) -> bool:
+    from app.data_providers.capabilities import DEFAULT_ROUTES
+
+    saved = preferences.load() if saved is None else saved
+    return routing_version(saved) < 3 or any(legacy_market.is_retired(saved.get(k)) for k in DEFAULT_ROUTES)
+
+
+def migration_preview(root: Path) -> dict:
+    from app.data_providers.capabilities import DEFAULT_ROUTES
+    from app.plugins.gxquotes import gateway
+
+    saved = preferences.load()
+    version = routing_version(saved)
+    pending = migration_pending(saved)
+    target = legacy_market.plan_routes(
+        saved, legacy=version == 1, factors_verified=bool(DEFAULT_ROUTES["adj_factor_provider"]),
+    )
+    url, origin = gateway.configured_gateway()
+    blockers = []
+    if pending and "gxquotes" in target.values():
+        try:
+            gateway.validate_url(url)
+        except (ValueError, RuntimeError, gateway.httpx.InvalidURL):
+            blockers.append("请先配置可用的 GXQuotes 网关")
+    state = [version, {k: saved[k] for k in DEFAULT_ROUTES if k in saved}, target,
+             url, origin, minute_adjust.minute_basis_is_raw(root)]
+    revision = hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
+    return {"pending": pending, "revision": revision, "target": target, "blockers": blockers}
+
+
+def initialize_routes(root: Path) -> dict:
+    """Recover before activation. A preview never overwrites original user choices."""
+    global _unversioned_root
     with routing_lock, preferences.mutation():
-        path = root / "user_data" / "preferences.json"
-        saved = {}
-        if path.exists():
-            # Do not merge over unreadable user settings with the getter's empty fallback.
-            saved = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(saved, dict):
-                raise ValueError("偏好设置损坏，无法安全识别原行情源")
-            if "provider_routes_version" in saved and saved["provider_routes_version"] not in (1, 2):
-                raise ValueError("无法识别行情源配置版本")
         _recover_interrupted(root)
-        if "provider_routes_version" in saved:
+        path = root / "user_data" / "preferences.json"
+        saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        legacy_market.checked_version(saved, False)
+        _unversioned_root = None
+        if "provider_routes_version" not in saved:
+            if _legacy_workspace(root):
+                _unversioned_root = root
+            else:
+                minute_adjust.mark_minute_basis_raw(root)
+                preferences.save({"provider_routes_version": 3})
+        elif not migration_pending(saved):
             prepare_empty_minutes(root)
-            return
-        legacy = _legacy_workspace(root)
-        if not legacy:
-            minute_adjust.mark_minute_basis_raw(root)
-        preferences.save({"provider_routes_version": 1 if legacy else 2})
-        if legacy:
-            prepare_empty_minutes(root)
+        return migration_preview(root)
 
 
 class MigrationBlockedError(Exception):

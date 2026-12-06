@@ -1,6 +1,7 @@
 """Load custom data source definitions from user data files."""
 from __future__ import annotations
 
+from app.services.legacy_market import is_retired, is_retired_url
 import hashlib
 import importlib
 import json
@@ -436,7 +437,7 @@ def save_config(name: str, config: dict) -> Path:
     """把一份配置 dict 写成 data/data_sources/{name}.yaml, 返回写入路径。"""
     if name in _PLUGIN_STATUS:
         raise ValueError(f"'{name}' 是内置插件, 不可编辑")
-    if not _NAME_RE.match(name or ""):
+    if is_retired(name) or not _NAME_RE.match(name or ""):
         raise ValueError(f"invalid data source name: {name!r} (only lowercase a-z 0-9 _ allowed)")
     base = data_sources_dir()
     base.mkdir(parents=True, exist_ok=True)
@@ -466,7 +467,7 @@ def delete_config(name: str) -> bool:
     """删除 data/data_sources/{name}.yaml。返回是否真的删除了。"""
     if name in _PLUGIN_STATUS:
         raise ValueError(f"'{name}' 是内置插件, 不可删除")
-    if not _NAME_RE.match(name or ""):
+    if is_retired(name) or not _NAME_RE.match(name or ""):
         raise ValueError(f"invalid data source name: {name!r}")
     base = data_sources_dir().resolve()
     path = (base / f"{name}.yaml").resolve()
@@ -511,6 +512,8 @@ def _sanitize_for_yaml(config: dict) -> dict:
 def _sanitize_dataset(ds_name: str, ds_cfg: dict) -> dict:
     out: dict = {}
     url = str(ds_cfg.get("url", "") or "").strip()
+    if is_retired_url(url):
+        raise ValueError("不支持已停用的行情服务地址")
     if not url:
         return out
     out["url"] = url
@@ -670,7 +673,7 @@ def _manifest_status(manifest, available, reason, origin="builtin"):
 def _register_one_plugin(manifest: dict) -> None:
     """注册单个插件: 委托自检 → 可用则动态 import entry 注册进 _PROVIDERS。"""
     name = manifest.get("name")
-    if not name or not _NAME_RE.match(name):
+    if not name or is_retired(name) or not _NAME_RE.match(name):
         logger.warning("插件清单缺少合法 name: %r", name)
         return
     # hidden: 已加载但对 UI 隐藏 (功能未完成/暂不开放), 不注册不展示

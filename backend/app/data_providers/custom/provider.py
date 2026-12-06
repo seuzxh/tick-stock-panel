@@ -1,6 +1,7 @@
 """Generic HTTP provider for custom market data sources."""
 from __future__ import annotations
 
+from app.services.legacy_market import is_retired, is_retired_url
 import logging
 import os
 import time
@@ -121,6 +122,8 @@ class GenericHTTPProvider(CheckedDailyClient):
 
     def validate(self) -> list[str]:
         errors: list[str] = []
+        if is_retired(self.config.name):
+            errors.append("行情源名称已停用")
         if type(self) is GenericHTTPProvider and "trade_detail" in self.config.datasets:
             errors.append(
                 "trade_detail: direct YAML sources are unsupported; "
@@ -135,6 +138,8 @@ class GenericHTTPProvider(CheckedDailyClient):
                     errors.append(f"{dataset}: {error}")
             if cfg.research_profile == CN_EX_FACTOR_PROFILE and cfg.transforms:
                 errors.append(f"{dataset}: the research profile requires ISO ex-dates and untransformed event ratios")
+            if is_retired_url(cfg.url):
+                errors.append(f"{dataset}: 行情服务地址已停用")
             if not cfg.url:
                 errors.append(f"{dataset}: url is required")
             required = _REQUIRED.get(dataset)

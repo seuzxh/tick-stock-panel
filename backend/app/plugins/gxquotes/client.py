@@ -6,9 +6,18 @@ import logging
 import threading
 import time
 from contextlib import contextmanager
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import httpx
+
+
+def is_retired_url(url: str) -> bool:
+    try:
+        host = unquote(urlsplit(str(url).strip()).hostname or "").encode("idna").decode("ascii")
+    except (ValueError, UnicodeError):
+        return True
+    host = host.casefold().rstrip(".")
+    return host == "tickflow.org" or host.endswith(".tickflow.org")
 
 
 class GatewayError(RuntimeError):
@@ -53,7 +62,8 @@ class Client:
     def __init__(self, base_url, *, transport=None, interval=0.1, retries=2, timeout=10):
         parts = urlsplit(base_url)
         if (
-            parts.scheme not in ("http", "https")
+            is_retired_url(base_url)
+            or parts.scheme not in ("http", "https")
             or not parts.hostname
             or parts.username
             or parts.password

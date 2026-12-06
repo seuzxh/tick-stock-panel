@@ -5,6 +5,7 @@ versions and activation state only; it never installs into the host environment.
 """
 from __future__ import annotations
 
+from app.services.legacy_market import is_retired
 import hashlib
 import importlib
 import json
@@ -108,6 +109,8 @@ def manifest(name: str, version: str | None = None) -> dict | None:
 
 
 def validate_manifest(doc: dict):
+    if isinstance(doc, dict) and is_retired(doc.get("name")):
+        raise ValueError("行情源名称已停用")
     if not isinstance(doc, dict):
         raise ValueError("plugin.yaml 必须是对象")
     if not NAME.fullmatch(str(doc.get("name", ""))):
@@ -161,7 +164,7 @@ def inspect_archive(data: bytes) -> tuple[dict, dict[str, bytes]]:
                 raise ValueError(f"Python 文件语法错误: {name}") from exc
     errors = compatibility(doc)
     from . import loader
-    if (loader.plugins_dir() / doc["name"]).exists() or doc["name"] == "tickflow" or any(
+    if (loader.plugins_dir() / doc["name"]).exists() or is_retired(doc["name"]) or any(
         (loader.data_sources_dir() / f"{doc['name']}{suffix}").exists() for suffix in (".yaml", ".yml")
     ):
         raise ValueError("插件名称与内置插件或 HTTP 数据源冲突")
@@ -195,6 +198,8 @@ def load_entry(doc: dict, entry: str):
 
 
 def build_provider(doc: dict):
+    if is_retired(doc.get("name")):
+        raise ValueError("行情源名称已停用")
     issues = compatibility(doc)
     if issues:
         raise ValueError("；".join(issues))
@@ -334,7 +339,7 @@ def manage(name: str, action: str, *, reset_routes: bool = False) -> dict:
                 field = cap["field"]
                 if field and str(prefs.get(field, "")).lower() == name:
                     original_routes[field] = prefs[field]
-                    route_updates[field] = "tickflow" if prefs.get("provider_routes_version") == 1 else cap["default"]
+                    route_updates[field] = cap["default"]
         if action == "rollback":
             if not state.get("previous"):
                 raise ValueError("没有可回退版本")
@@ -381,6 +386,7 @@ def manage(name: str, action: str, *, reset_routes: bool = False) -> dict:
 # because ZIP metadata varies and the editable state.json is not proof of identity.
 _GX_FILES = ("README.md", "boards.py", "client.py", "normalize.py", "plugin.yaml", "provider.py", "universe.py")
 _GX_DIGESTS = {
+    "d082274f5c6e3ebf7d8f49244643c9dc9d767c4cc37026503fb89a4251d7436e",
     "59b8fac88fbd3140c0ba2dae77decea2d1c035753c80d6be2b4d452f7248572c",
     "7a154fb7d58f37fd7cdefd8573bb6cfe157d1d5b00660675fb4644e7cd7b8f0b",
 }
@@ -453,7 +459,7 @@ def discover():
                         write_state(name, state)
                 doc = manifest(name)
                 # Never let external packages shadow built-in or user YAML providers.
-                if (loader.plugins_dir() / name).exists() or name == "tickflow" or any(
+                if (loader.plugins_dir() / name).exists() or is_retired(name) or any(
                     (loader.data_sources_dir() / f"{name}{suffix}").exists() for suffix in (".yaml", ".yml")
                 ):
                     raise ValueError("插件名称冲突")

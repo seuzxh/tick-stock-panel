@@ -881,6 +881,9 @@ def save_data_source(req: CustomSourceIn) -> dict:
     amount 映射被拒, 以为存上了)。
     """
     from app.data_providers import custom as custom_sources
+    from app.services.legacy_market import is_retired, is_retired_url
+    if is_retired(req.name) or any(is_retired_url(ds.url) for ds in req.datasets.values()):
+        raise HTTPException(422, "行情源名称或地址已停用")
     config = req.model_dump()
     config["name"] = (config.get("name") or "").lower()
     probe = None

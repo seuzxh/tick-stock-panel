@@ -172,6 +172,8 @@ def run_instruments_sync(repo: KlineRepository) -> dict:
     维表含当日涨跌停价 (limit_up/down), 同步完成后刷新 enriched 内存缓存,
     确保跨天后连板梯队/策略等读到的是基于最新维表的数据 (而非前一交易日残留)。
     """
+    from app.services.provider_routing import ensure_market_ready
+    ensure_market_ready()
     rows = instrument_sync.sync_instruments(repo.store.data_dir)
     _refresh_instruments_view(repo)
     _invalidate("instruments")
@@ -200,6 +202,8 @@ def run_now(
         不再全市场重拉)。None = 全标的池。仅作用于日K (kline_daily) 阶段;
         ETF/指数族沿用各自的全量口径。
     """
+    from app.services.provider_routing import ensure_market_ready
+    ensure_market_ready()
     emit = on_progress or _noop
     skipped: list[str] = []
     # 阶段软失败累积: 下列阶段 try/except 吞异常以不中断管道, 但失败即代表数据可能陈旧。
@@ -872,6 +876,8 @@ def run_adj_factor_sync(
     """
     from datetime import datetime
 
+    from app.services.provider_routing import ensure_market_ready
+    ensure_market_ready()
     emit = on_progress or _noop
     if not kline_sync.adj_factor_available(capset):
         return {

@@ -44,3 +44,48 @@ def test_reject_damaged_workspace(tmp_path: Path, monkeypatch, saved):
     with pytest.raises(ValueError):
         provider_routing.initialize_routes(tmp_path)
     assert json.loads(p.read_text()) == saved
+
+
+def test_pending_workspace_blocks_catalog_and_manual_pipeline(monkeypatch, tmp_path):
+    from unittest.mock import Mock
+
+    from app.data_providers.base import ProviderRequestError
+    from app.data_providers.custom.managed import ManagedProvider
+    from app.jobs import daily_pipeline
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    preferences.save({"provider_routes_version": 1, "instruments_data_provider": "desk"})
+    probe = Mock()
+    with pytest.raises(ProviderRequestError):
+        ManagedProvider(probe).get_instruments("stock")
+    probe.get_instruments.assert_not_called()
+    with pytest.raises(ProviderRequestError):
+        daily_pipeline.run_now(Mock(), Mock())
+
+
+def test_preview_reads_supplied_root_strictly(tmp_path):
+    p = tmp_path / "user_data/preferences.json"
+    p.parent.mkdir()
+    p.write_text(json.dumps({"provider_routes_version": 2, "daily_data_provider": "desk"}))
+    assert provider_routing.migration_preview(tmp_path)["target"]["daily_data_provider"] == "desk"
+    p.write_text("{")
+    with pytest.raises(ValueError):
+        provider_routing.migration_preview(tmp_path)
+
+
+def test_dns_alias_cannot_reach_retired_endpoint(monkeypatch):
+    import socket
+
+    import httpx
+
+    from app.data_providers.base import ProviderRequestError
+    from app.data_providers.custom.provider import _check_destination
+    from app.plugins.gxquotes.gateway import PublicTransport
+
+    request = httpx.Request("GET", "https://alias.invalid")
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **kw: [(2, 1, 6, "api.tickflow.org.", ("8.8.8.8", 443))])
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", lambda *a: pytest.fail("connected"))
+    with pytest.raises(ProviderRequestError):
+        _check_destination(request)
+    with PublicTransport() as transport, pytest.raises(GatewayError):
+        transport.handle_request(request)

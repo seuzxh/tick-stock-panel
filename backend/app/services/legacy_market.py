@@ -8,6 +8,10 @@ RETIRED_SECRETS = ("tickflow_api_key", "tickflow_base_url")
 CURRENT_VERSION = 3
 
 
+class RetiredSourceError(ValueError):
+    """Persisted or submitted configuration names a decommissioned provider."""
+
+
 def is_retired(name: object) -> bool:
     return str(name or "").strip().casefold() == RETIRED_ID
 

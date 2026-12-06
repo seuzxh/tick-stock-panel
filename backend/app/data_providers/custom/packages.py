@@ -5,7 +5,7 @@ versions and activation state only; it never installs into the host environment.
 """
 from __future__ import annotations
 
-from app.services.legacy_market import is_retired
+from app.services.legacy_market import RetiredSourceError, is_retired
 import hashlib
 import importlib
 import json
@@ -110,7 +110,7 @@ def manifest(name: str, version: str | None = None) -> dict | None:
 
 def validate_manifest(doc: dict):
     if isinstance(doc, dict) and is_retired(doc.get("name")):
-        raise ValueError("行情源名称已停用")
+        raise RetiredSourceError("行情源名称已停用")
     if not isinstance(doc, dict):
         raise ValueError("plugin.yaml 必须是对象")
     if not NAME.fullmatch(str(doc.get("name", ""))):
@@ -199,7 +199,7 @@ def load_entry(doc: dict, entry: str):
 
 def build_provider(doc: dict):
     if is_retired(doc.get("name")):
-        raise ValueError("行情源名称已停用")
+        raise RetiredSourceError("行情源名称已停用")
     issues = compatibility(doc)
     if issues:
         raise ValueError("；".join(issues))

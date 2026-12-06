@@ -113,11 +113,23 @@ def _normalize_pct_units(
     return df
 
 
+def _check_destination(request) -> None:
+    import socket
+
+    host = request.url.raw_host.decode("ascii")
+    if is_retired_url(str(request.url)):
+        raise ProviderRequestError("行情服务地址已停用")
+    addresses = socket.getaddrinfo(host, request.url.port, type=socket.SOCK_STREAM, flags=socket.AI_CANONNAME)
+    if any(row[3] and is_retired_url("https://" + row[3]) for row in addresses):
+        raise ProviderRequestError("行情服务地址已停用")
+
+
 class GenericHTTPProvider(CheckedDailyClient):
     """HTTP-backed custom source. It only handles fetching and schema mapping."""
 
     def __init__(self, config: CustomSourceConfig) -> None:
         super().__init__(config, lambda name: _token_from_env(name))
+        self._client.event_hooks["request"].append(_check_destination)
 
 
     def validate(self) -> list[str]:

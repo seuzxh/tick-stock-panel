@@ -80,13 +80,20 @@ def migration_pending(saved: dict | None = None) -> bool:
     return routing_version(saved) < 3 or any(legacy_market.is_retired(saved.get(k)) for k in DEFAULT_ROUTES)
 
 
+def ensure_market_ready() -> None:
+    if migration_pending():
+        from app.data_providers.base import ProviderRequestError
+        raise ProviderRequestError("旧行情配置待迁移，请先在数据源设置中确认迁移")
+
+
 def migration_preview(root: Path) -> dict:
     from app.data_providers.capabilities import DEFAULT_ROUTES
     from app.plugins.gxquotes import gateway
 
-    saved = preferences.load()
-    version = routing_version(saved)
-    pending = migration_pending(saved)
+    path = root / "user_data" / "preferences.json"
+    saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    version = legacy_market.checked_version(saved, root == _unversioned_root)
+    pending = version < 3 or any(legacy_market.is_retired(saved.get(k)) for k in DEFAULT_ROUTES)
     target = legacy_market.plan_routes(
         saved, legacy=version == 1, factors_verified=bool(DEFAULT_ROUTES["adj_factor_provider"]),
     )

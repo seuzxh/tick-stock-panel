@@ -7,7 +7,7 @@ from app.api.auth import require_management
 from app.api.settings import _sync_financial_scheduler_caps
 from app.data_providers import custom
 from app.plugins.gxquotes import gateway
-from app.tickflow.policy import detect_capabilities
+from app.data_providers.runtime import detect_capabilities
 
 router = APIRouter(prefix="/api/settings/gxquotes", tags=["settings"])
 _MANAGE = [Depends(require_management)]

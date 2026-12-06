@@ -47,14 +47,20 @@ def validate_url(value: str) -> None:
 class PublicTransport(httpx.HTTPTransport):
     """Pin each UI-configured connection to a vetted address, retaining Host and TLS SNI."""
 
+    def __init__(self, *, public_only=True, **kwargs):
+        super().__init__(**kwargs)
+        self.public_only = public_only
+
     def handle_request(self, request):
         host = request.url.raw_host.decode("ascii")
         try:
-            addresses = socket.getaddrinfo(host, request.url.port, type=socket.SOCK_STREAM)
+            addresses = socket.getaddrinfo(host, request.url.port, type=socket.SOCK_STREAM, flags=socket.AI_CANONNAME)
+            if any(row[3] and is_retired_url("https://" + row[3]) for row in addresses):
+                raise GatewayError("行情服务地址已停用")
             ips = [ipaddress.ip_address(item[4][0]) for item in addresses]
         except (OSError, ValueError):
             raise GatewayError("网关域名解析失败") from None
-        if not ips or any(
+        if not ips or self.public_only and any(
             not ip.is_global
             or ip.is_multicast
             or ip.is_reserved
@@ -86,13 +92,13 @@ class BuiltinProvider(Provider):
     def __init__(self):
         url, source = configured_gateway()
         validate_url(url)
-        transport = PublicTransport(trust_env=False) if source == "local" else None
+        transport = PublicTransport(public_only=source == "local", trust_env=False)
         super().__init__(client=Client(url, transport=transport))
 
 
 def probe(url: str, *, public_only: bool) -> None:
     validate_url(url)
-    transport = PublicTransport(trust_env=False) if public_only else None
+    transport = PublicTransport(public_only=public_only, trust_env=False)
     with Client(url, transport=transport, retries=0, timeout=5) as client:
         if not Provider(client=client).get_realtime_symbols(["600519.SH"]):
             raise GatewayError("网关未返回有效快照")

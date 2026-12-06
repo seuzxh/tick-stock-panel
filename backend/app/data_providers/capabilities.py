@@ -1,7 +1,23 @@
 """Dataset declarations, selected routes and live provider readiness."""
 from __future__ import annotations
 
+from pathlib import Path
+
+import yaml
+
 from app.data_providers import custom as custom_sources
+
+
+def _factor_default() -> str:
+    # Only an accepted, bundled contract enables the default. Missing runtime
+    # dependencies affect readiness, never a user's selected route.
+    path = Path(__file__).resolve().parents[1] / "plugins/baostock/plugin.yaml"
+    try:
+        manifest = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return ""
+    return "baostock" if isinstance(manifest, dict) and "adj_factor" in (manifest.get("datasets") or []) else ""
+
 
 CAPABILITY_REGISTRY: list[dict] = [
     {
@@ -23,7 +39,7 @@ CAPABILITY_REGISTRY: list[dict] = [
         "label": "除权因子",
         "desc": "前复权计算基准",
         "field": "adj_factor_provider",
-        "default": "baostock",
+        "default": _factor_default(),
         # 独立路由 (曾经的「跟随日K」特殊值已下线: 每个能力单独配置,
         # 复权口径一致性改由未来的一致性警示保障, 不做路由耦合)
     },

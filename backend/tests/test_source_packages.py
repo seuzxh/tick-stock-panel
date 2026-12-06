@@ -339,7 +339,7 @@ def test_uninstall_restores_routes_and_provider_when_refresh_fails(isolated, mon
 
 
 def test_management_api_accepts_confirmed_route_reset_and_refreshes_capabilities(isolated, monkeypatch):
-    from app.tickflow import policy
+    from app.data_providers import runtime as policy
 
     monkeypatch.setattr("app.services.auth.is_configured", lambda: False)
     sentinel = object()

@@ -86,6 +86,9 @@ class ManagedProvider:
             return value
 
         def invoke(*args, **kwargs):
+            if name.startswith(("get_", "iter_", "query_")):
+                from app.services.provider_routing import ensure_market_ready
+                ensure_market_ready()
             with self._lock:
                 entry = self._current
                 if entry[2]:

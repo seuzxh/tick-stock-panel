@@ -24,10 +24,11 @@ def isolated(tmp_path, monkeypatch):
 
 
 def test_new_default_and_unconfigured_capabilities():
+    from app.data_providers.capabilities import DEFAULT_ROUTES
     matrix = api.get_capability_matrix()
     assert not matrix["migration"]["pending"]
     for cap in matrix["capabilities"]:
-        default = {"adj_factor": "baostock", "financial": "akshare"}.get(cap["id"], "gxquotes")
+        default = {"adj_factor": DEFAULT_ROUTES["adj_factor_provider"], "financial": "akshare"}.get(cap["id"], "gxquotes")
         assert cap["default"] == cap["current"] == cap["effective"] == default
         assert not cap["usable"]
         if not default:

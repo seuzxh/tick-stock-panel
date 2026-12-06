@@ -89,3 +89,39 @@ def test_dns_alias_cannot_reach_retired_endpoint(monkeypatch):
         _check_destination(request)
     with PublicTransport() as transport, pytest.raises(GatewayError):
         transport.handle_request(request)
+
+
+def test_preview_revision_tracks_supplied_gateway(tmp_path):
+    from app.plugins.gxquotes.gateway import SECRET
+
+    folder = tmp_path / "user_data"
+    folder.mkdir()
+    (folder / "preferences.json").write_text('{"provider_routes_version": 1}')
+    before = provider_routing.migration_preview(tmp_path)
+    (folder / "secrets.json").write_text(json.dumps({SECRET: "https://quotes.example.org"}))
+    after = provider_routing.migration_preview(tmp_path)
+    assert before["revision"] != after["revision"]
+    assert not after["blockers"]
+
+
+def test_probe_rejects_retired_url_before_opening():
+    from types import SimpleNamespace as NS
+
+    from fastapi import HTTPException
+
+    from app.api.settings import test_data_source
+
+    with pytest.raises(HTTPException) as caught:
+        test_data_source(NS(provider="desk", config=NS(name="desk", datasets={"daily": NS(url="https://api.tickflow.org")})))
+    assert caught.value.status_code == 422
+
+
+def test_research_clients_refuse_pending_workspace(monkeypatch, tmp_path):
+    from types import SimpleNamespace as NS
+
+    from app.services.engine_jobs import routed_daily
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    preferences.save({"provider_routes_version": 2})
+    with pytest.raises(routed_daily.TiveloError):
+        routed_daily.check_workspace(NS(data_dir=tmp_path.resolve()))

@@ -27,6 +27,7 @@ class CNDailyProvider(CNDailyObservation):
         config: CustomSourceConfig,
         *,
         resolve_token: Callable[[str], str | None] | None = None,
+        request_guard=None,
         now: Callable[[], datetime] | None = None,
     ):
         if config.name != source.expected_provider:
@@ -49,6 +50,7 @@ class CNDailyProvider(CNDailyObservation):
         # Source reloads or caller mutations cannot change the declaration after planning.
         self.config = replace(config, datasets={"daily": deepcopy(dataset)})
         self._resolve_token = resolve_token
+        self.request_guard = request_guard
         super().__init__(
             source,
             now or (lambda: datetime.now(UTC)),
@@ -100,7 +102,7 @@ class CNDailyProvider(CNDailyObservation):
             resolve = self._resolve_token or (
                 lambda ref: context.resolve_credentials(ref).get("token")
             )
-            self.client = CheckedDailyClient(self.config, resolve)
+            self.client = CheckedDailyClient(self.config, resolve, request_guard=self.request_guard)
 
     def _read(self, days, symbols, context):
         bindings = {entry.symbol: entry.instrument_id for entry in symbols}

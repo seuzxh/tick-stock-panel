@@ -98,7 +98,18 @@ def migration_preview(root: Path) -> dict:
     target = legacy_market.plan_routes(
         saved, legacy=version == 1, factors_verified=bool(DEFAULT_ROUTES["adj_factor_provider"]),
     )
-    url, origin = gateway.configured_gateway()
+    from app.config import settings
+
+    if root.resolve() == settings.data_dir.resolve():
+        url, origin = gateway.configured_gateway()
+    else:
+        secrets = root / "user_data" / "secrets.json"
+        values = json.loads(secrets.read_text(encoding="utf-8")) if secrets.exists() else {}
+        if not isinstance(values, dict):
+            raise ValueError("行情网关配置损坏")
+        local = str(values.get(gateway.SECRET) or "").strip()
+        url = local or os.getenv("KLINE_API_BASE_URL", settings.kline_api_base_url).strip()
+        origin = "local" if local else ("env" if url else "none")
     blockers = []
     if pending and "gxquotes" in target.values():
         try:

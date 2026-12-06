@@ -109,7 +109,18 @@ def _bundled_source(source, *, factors=False):
     return Provider(source, Config(), resolve_token=lambda _: get_api_key())
 
 
+def _check_request(request):
+    from app.services.provider_routing import ensure_market_ready
+
+    ensure_market_ready()
+    custom_http._check_destination(request)
+
+
 def check_workspace(store):
+    from app.services.provider_routing import migration_pending
+
+    if migration_pending():
+        raise TiveloError(ErrorCode.SOURCE_UNAVAILABLE, "请先确认行情源迁移")
     if store.data_dir != settings.data_dir.resolve():
         raise TiveloError(
             ErrorCode.DATA_CONFLICT, "Source routing belongs to a different workspace"
@@ -134,7 +145,7 @@ def open_minute_source(store, source):
         if exc.name not in {"tivelo_data.http.cn_minute", "tivelo_market_cn", "httpx"}:
             raise
         raise TiveloError(ErrorCode.UNSUPPORTED_CAPABILITY, "Installed Tivelo Data lacks the HTTP minute adapter") from None
-    return CNHTTPMinuteProvider(source, handle.config, resolve_token=custom_http._token_from_env)
+    return CNHTTPMinuteProvider(source, handle.config, request_guard=_check_request, resolve_token=custom_http._token_from_env)
 
 
 def open_factor_source(store, source):
@@ -157,7 +168,7 @@ def open_factor_source(store, source):
         raise TiveloError(ErrorCode.UNSUPPORTED_CAPABILITY, "Source has no checked factor adapter")
     from tivelo_data.http.cn_factors import CNHTTPFactorProvider
 
-    return CNHTTPFactorProvider(source, handle.config, resolve_token=custom_http._token_from_env)
+    return CNHTTPFactorProvider(source, handle.config, request_guard=_check_request, resolve_token=custom_http._token_from_env)
 
 
 def open_daily_source(store, source):
@@ -196,5 +207,5 @@ def open_daily_source(store, source):
     from tivelo_data.http.cn_daily import CNDailyProvider
 
     return CNDailyProvider(
-        source, config, resolve_token=custom_http._token_from_env, now=lambda: datetime.now(UTC)
+        source, config, request_guard=_check_request, resolve_token=custom_http._token_from_env, now=lambda: datetime.now(UTC)
     )

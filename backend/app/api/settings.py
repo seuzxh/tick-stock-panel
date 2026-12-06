@@ -541,8 +541,8 @@ def _minute_history_days() -> int | None:
     """
     from app.services import kline_sync, preferences
     provider_name = preferences.get_minute_data_provider()
-    provider, fallback, _err = kline_sync._resolve_minute_provider(provider_name)
-    if fallback or provider is None:
+    provider, _err = kline_sync._resolve_minute_provider(provider_name)
+    if provider is None:
         return None
     return getattr(provider, "minute_history_days", None)
 
@@ -926,9 +926,11 @@ def test_data_source(req: CustomSourceTestIn) -> dict:
     """试拉自定义数据源，不写盘。"""
     from app.data_providers import custom as custom_sources
 
-    from app.services.legacy_market import is_retired
+    from app.services.legacy_market import is_retired, is_retired_url
 
-    if is_retired(req.provider) or (req.config and is_retired(req.config.name)):
+    if is_retired(req.provider) or (req.config and (
+        is_retired(req.config.name) or any(is_retired_url(ds.url) for ds in req.config.datasets.values())
+    )):
         raise HTTPException(422, "该行情源已停用")
     temporary = req.config is not None
     provider = None

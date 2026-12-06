@@ -39,7 +39,7 @@ def _events(rows, fields):
 
 
 class CNHTTPFactorProvider(CNFactorObservation):
-    def __init__(self, source, config, *, resolve_token=None, now=None):
+    def __init__(self, source, config, *, resolve_token=None, request_guard=None, now=None):
         if config.name != source.expected_provider:
             raise TiveloError(ErrorCode.DATA_CONFLICT, "Source differs from the requested provider")
         dataset = config.datasets.get("adj_factor")
@@ -64,6 +64,7 @@ class CNHTTPFactorProvider(CNFactorObservation):
         self.fields = fields
         self.config = replace(config, datasets={"adj_factor": deepcopy(dataset)})
         self.resolve_token = resolve_token
+        self.request_guard = request_guard
         self.client = None
         super().__init__(
             source,
@@ -77,7 +78,7 @@ class CNHTTPFactorProvider(CNFactorObservation):
     def check_ready(self, context):
         super().check_ready(context)
         resolve = self.resolve_token or (lambda ref: context.resolve_credentials(ref).get("token"))
-        self.client = CheckedHTTPClient(self.config, resolve)
+        self.client = CheckedHTTPClient(self.config, resolve, request_guard=self.request_guard)
 
     def _read_window(self, symbols, lower, upper, context):
         # Match v1 HTTP requests: naive Beijing wall clock with both bounds inclusive.

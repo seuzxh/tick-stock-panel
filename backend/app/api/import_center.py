@@ -23,6 +23,7 @@ from app.services.engine_installation import EngineInstallation
 from app.services.engine_jobs.storage import JobError
 from app.services.engine_package_store import EnginePackageStore
 from app.services.ext_pages import PagePackStore
+from app.services.legacy_market import RetiredSourceError
 from app.services.package_archive import read_code_archive
 
 router = APIRouter(prefix="/api", tags=["import-center"])
@@ -38,6 +39,8 @@ async def inspect(request: Request, files: Annotated[list[UploadFile], File()]):
     try:
         uploads = await _uploads(files)
         return await run_in_threadpool(import_center.inspect_uploads, uploads, request.app.state.repo.store.data_dir)
+    except RetiredSourceError as exc:
+        raise HTTPException(422, str(exc)) from exc
     except (ValueError, OSError, TypeError, yaml.YAMLError) as exc:
         raise HTTPException(400, str(exc)) from exc
     except sqlite3.Error:
@@ -148,6 +151,8 @@ async def install(request: Request, file: Annotated[UploadFile, File()], digest:
         raise HTTPException(403, "请先确认扩展代码来源可信")
     try:
         return await run_in_threadpool(_store(request).install, await read_upload(file), digest, revision)
+    except RetiredSourceError as exc:
+        raise HTTPException(422, str(exc)) from exc
     except (ValueError, OSError, TypeError, yaml.YAMLError) as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -169,6 +174,8 @@ async def frontend_for_trial(request: Request, file: Annotated[UploadFile, File(
             raise ValueError("扩展包没有前端页面")
         files = await run_in_threadpool(read_code_archive, data, frontend=True)
         return Response(files[entry], media_type="text/javascript", headers={"Cache-Control": "no-store"})
+    except RetiredSourceError as exc:
+        raise HTTPException(422, str(exc)) from exc
     except (ValueError, OSError, TypeError, yaml.YAMLError) as exc:
         raise HTTPException(400, str(exc)) from exc
 

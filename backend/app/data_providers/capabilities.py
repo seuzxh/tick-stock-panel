@@ -196,10 +196,13 @@ def current_routing() -> dict[str, str]:
 
 
 def resolve_capability_sources() -> list[dict]:
+    from app.services.provider_routing import migration_pending
+
+    pending = migration_pending()
     return [
         {"id": row["id"], "label": row["label"], "field": row["field"],
          "source": row["effective"], "source_display": row["effective_display"],
-         "usable": row["usable"]}
+         "usable": row["usable"] and not pending}
         for row in build_capability_matrix(current_routing())["capabilities"]
     ]
 

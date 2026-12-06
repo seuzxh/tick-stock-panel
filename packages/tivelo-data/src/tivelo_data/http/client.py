@@ -26,12 +26,15 @@ class CheckedHTTPClient:
     """Fetch source pages using a caller-supplied credential resolver."""
 
     def __init__(
-        self, config: CustomSourceConfig, resolve_token: Callable[[str], str | None]
+        self, config: CustomSourceConfig, resolve_token: Callable[[str], str | None],
+        *, request_guard: Callable[[httpx.Request], None] | None = None,
     ) -> None:
         self.resolve_token = resolve_token
         self.config = config
         self.name = config.name
         self._client = httpx.Client(timeout=30.0)
+        if request_guard is not None:
+            self._client.event_hooks["request"].append(request_guard)
         self._minute_pacer = RequestPacer()
 
     def close(self) -> None:

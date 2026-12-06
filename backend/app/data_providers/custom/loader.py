@@ -1,7 +1,7 @@
 """Load custom data source definitions from user data files."""
 from __future__ import annotations
 
-from app.services.legacy_market import is_retired, is_retired_url
+from app.services.legacy_market import RetiredSourceError, is_retired, is_retired_url
 import hashlib
 import importlib
 import json
@@ -513,7 +513,7 @@ def _sanitize_dataset(ds_name: str, ds_cfg: dict) -> dict:
     out: dict = {}
     url = str(ds_cfg.get("url", "") or "").strip()
     if is_retired_url(url):
-        raise ValueError("不支持已停用的行情服务地址")
+        raise RetiredSourceError("不支持已停用的行情服务地址")
     if not url:
         return out
     out["url"] = url

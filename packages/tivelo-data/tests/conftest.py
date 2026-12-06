@@ -50,6 +50,7 @@ class MemoryProvider:
         *,
         record_type="bar",
         page_size=2,
+        source_id="fixture",
         coverage=None,
         knowledge_basis="historical_versions",
     ):
@@ -60,9 +61,9 @@ class MemoryProvider:
         self.coverage = coverage
         self.record_type = record_type
         self.descriptor = ProviderDescriptor(
-            provider_id="fixture",
+            provider_id=source_id,
             version="1",
-            source_ids=("fixture",),
+            source_ids=(source_id,),
             capabilities=(
                 ProviderCapability(
                     record_type=record_type,

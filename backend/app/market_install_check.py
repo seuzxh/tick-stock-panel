@@ -81,6 +81,8 @@ def check_installation() -> None:
             patch.object(socket, "getaddrinfo", side_effect=OSError("offline installation check")),
             TestClient(app) as client,
         ):
+            if app.state.extension_registry.get_ext_collector("market_news.events") is None:
+                raise RuntimeError("发行包缺少公告、新闻和研报采集器")
             response = client.get("/health")
             if response.status_code != 200 or response.json().get("status") != "ok":
                 raise RuntimeError("离线启动健康检查失败")

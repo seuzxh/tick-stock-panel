@@ -92,6 +92,7 @@ def test_open_data_plugins_in_desktop_and_server_distributions():
         assert f'"{name}"' in SPEC_CODE
     assert '"py_mini_racer"' in SPEC_CODE and '"mini-racer"' in SPEC_CODE
     assert '"app.plugins.sdk_worker"' in SPEC_CODE
+    assert '"app.plugins.akshare.news"' in SPEC_CODE
     assert "tiers.yaml" not in SPEC_CODE
     dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
     assert "ARG BACKEND_EXTRAS=open-data" in dockerfile

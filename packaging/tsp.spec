@@ -93,6 +93,7 @@ datas += [
 hiddenimports += [
     "app.plugins.sdk_worker",
     "app.plugins.akshare.provider",
+    "app.plugins.akshare.news",
     "app.plugins.baostock.provider",
     "app.plugins.gxquotes.gateway",
     "app.plugins.gxquotes.provider",

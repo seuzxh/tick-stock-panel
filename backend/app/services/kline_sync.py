@@ -1348,6 +1348,8 @@ def fetch_intraday_custom_batch(
         return (pl.DataFrame(), 0)
     try:
         df = _enforce_minute_beijing_wallclock(df, source=provider_name)
+        if not df.is_empty():
+            df = df.with_columns(pl.lit(provider_name).alias("source"))
     except Exception as e:  # noqa: BLE001
         logger.warning("custom full_minute datetime 契约校验失败 (%s): %s", provider_name, e)
         return (pl.DataFrame(), 0)
@@ -1376,6 +1378,8 @@ def fetch_intraday_custom_latest(
         return (pl.DataFrame(), 0)
     try:
         df = _enforce_minute_beijing_wallclock(df, source=provider_name)
+        if not df.is_empty():
+            df = df.with_columns(pl.lit(provider_name).alias("source"))
     except Exception as e:  # noqa: BLE001
         logger.warning("custom full_minute datetime 契约校验失败 (%s): %s", provider_name, e)
         return (pl.DataFrame(), 0)

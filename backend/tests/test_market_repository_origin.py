@@ -41,3 +41,39 @@ def test_unified_views_preserve_mixed_asset_origins(tmp_path, kind):
             + [("stock", "unknown")]
         )
         assert [r[0] for r in db.execute(f"describe {view}").fetchall()].count("source") == 1
+
+
+def test_streaming_daily_update_preserves_untouched_origin(tmp_path):
+    from app.market_repository import KlineRepository
+    from app.services.kline_sync import _persist_daily_chunks
+
+    store = DataStore(tmp_path, defer_database=True)
+    repo = KlineRepository(store)
+    day = date(2025, 1, 6)
+    values = dict(date=[day], open=[1.], high=[1.], low=[1.], close=[1.], volume=[10.], amount=[1000.])
+    repo.append_daily(pl.DataFrame({**values, "symbol": ["600519.SH"], "source": ["desk"]}))
+    _persist_daily_chunks([pl.DataFrame({**values, "symbol": ["000001.SZ"], "source": ["gxquotes"]})], repo)
+    rows = pl.read_parquet(tmp_path / "kline_daily/date=2025-01-06/part.parquet")
+    assert dict(rows.select("symbol", "source").iter_rows()) == {"600519.SH": "desk", "000001.SZ": "gxquotes"}
+
+
+def test_first_sourced_row_after_legacy_view_created(tmp_path):
+    from app.market_repository import KlineRepository
+    from app.parquet import parquet_glob
+
+    directory = tmp_path / "kline_daily"
+    directory.mkdir()
+    raw = pl.DataFrame(dict(symbol=["000001.SZ"], date=[date(2025, 1, 2)],
+                            open=[1.], high=[1.], low=[1.], close=[1.], volume=[10.], amount=[1000.]))
+    raw.write_parquet(directory / "old.parquet")
+    store = DataStore(tmp_path)
+    repo = KlineRepository(store)
+    try:
+        assert repo.execute_one("SELECT source FROM kline_daily_all") == ("unknown",)
+        raw.with_columns(pl.lit("desk").alias("source"), pl.lit(date(2025, 1, 3)).alias("date")).write_parquet(
+            directory / "new.parquet"
+        )
+        assert repo.refresh_view("kline_daily", parquet_glob(directory))
+        assert repo.execute_one("SELECT source FROM kline_daily_all ORDER BY date DESC LIMIT 1") == ("desk",)
+    finally:
+        store.db.close()

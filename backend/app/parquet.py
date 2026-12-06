@@ -20,6 +20,7 @@ DAILY_STORAGE_SCHEMA: dict[str, pl.DataType] = {
     "volume": pl.Float64,
     "amount": pl.Float64,
     "quote_ts": pl.Int64,
+    "source": pl.String,
 }
 
 ENRICHED_STORAGE_SCHEMA: dict[str, pl.DataType] = {
@@ -38,6 +39,7 @@ ENRICHED_STORAGE_SCHEMA: dict[str, pl.DataType] = {
     "consecutive_limit_ups": pl.UInt32,
     "consecutive_limit_downs": pl.UInt32,
     "quote_ts": pl.Int64,
+    "source": pl.String,
 }
 
 

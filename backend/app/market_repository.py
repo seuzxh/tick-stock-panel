@@ -418,6 +418,8 @@ class KlineRepository:
             cursor = self._new_cursor()
             try:
                 cursor.execute(_parquet_view_sql(name, glob))
+                if name.startswith(("kline_", "instruments")):
+                    self.store._register_unified_views(cursor)
                 return True
             except Exception as e:  # noqa: BLE001 — 空目录/权限问题降级为警告, 与既有刷新行为一致
                 logger.warning("refresh view %s failed: %s", name, e)
@@ -2309,7 +2311,7 @@ class KlineRepository:
         if df.is_empty():
             return
         from app.indicators.pipeline import ENRICHED_STORAGE_COLS
-        storage_cols = [c for c in (*ENRICHED_STORAGE_COLS, "source") if c in df.columns]
+        storage_cols = [c for c in ENRICHED_STORAGE_COLS if c in df.columns]
         df_storage = df.select(storage_cols)
         self._write_daily_partition(df_storage, "kline_daily_enriched")
 
@@ -2324,7 +2326,7 @@ class KlineRepository:
         if df.is_empty():
             return
         from app.indicators.pipeline import ENRICHED_STORAGE_COLS
-        storage_cols = [c for c in (*ENRICHED_STORAGE_COLS, "source") if c in df.columns]
+        storage_cols = [c for c in ENRICHED_STORAGE_COLS if c in df.columns]
         df_storage = df.select(storage_cols)
         self._write_daily_partition(df_storage, "kline_index_enriched")
 
@@ -2339,7 +2341,7 @@ class KlineRepository:
         if df.is_empty():
             return
         from app.indicators.pipeline import ENRICHED_STORAGE_COLS
-        storage_cols = [c for c in (*ENRICHED_STORAGE_COLS, "source") if c in df.columns]
+        storage_cols = [c for c in ENRICHED_STORAGE_COLS if c in df.columns]
         df_storage = df.select(storage_cols)
         self._write_daily_partition(df_storage, "kline_etf_enriched")
 
@@ -2811,7 +2813,7 @@ class KlineRepository:
         merged_cache = merged_cache.sort(["symbol"])
 
         from app.indicators.pipeline import ENRICHED_STORAGE_COLS
-        storage_cols = [c for c in (*ENRICHED_STORAGE_COLS, "source") if c in df.columns]
+        storage_cols = [c for c in ENRICHED_STORAGE_COLS if c in df.columns]
         df_storage = df.select(storage_cols).sort(["symbol"])
         base = self.store.data_dir / table
         ds = dt.isoformat() if hasattr(dt, "isoformat") else str(dt)
@@ -2884,7 +2886,7 @@ class KlineRepository:
             return
 
         from app.indicators.pipeline import ENRICHED_STORAGE_COLS
-        storage_cols = [c for c in (*ENRICHED_STORAGE_COLS, "source") if c in df.columns]
+        storage_cols = [c for c in ENRICHED_STORAGE_COLS if c in df.columns]
         df_storage = df.select(storage_cols).sort(["symbol"])
         base = self.store.data_dir / table
         ds = dt.isoformat() if hasattr(dt, "isoformat") else str(dt)

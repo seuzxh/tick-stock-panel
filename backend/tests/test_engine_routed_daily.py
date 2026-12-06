@@ -2,7 +2,7 @@ import json
 import os
 import threading
 from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
+import polars as pl
 import pytest
 import yaml
 from fastapi import FastAPI
@@ -39,7 +40,7 @@ from app.services.engine_jobs.preparation_models import (
     DailySymbol,
     RoutedDailyInput,
 )
-from app.services.engine_jobs.routed_daily import open_daily_source
+from app.services.engine_jobs.routed_daily import open_daily_source, open_factor_source
 from app.services.engine_jobs.storage import JobStore
 
 FIELDS = {
@@ -284,6 +285,143 @@ def factor_input(bars):
     )
 
 
+def test_confirmed_empty_is_distinct_from_missing():
+    from app.services.engine_jobs.bao_factors import factor_rows
+
+    assert factor_rows(pl.DataFrame(), set()) == []
+    assert factor_rows(pl.DataFrame(), {"600000.SH"}) == [("600000.SH", None, None)]
+    frame = pl.DataFrame({"symbol": ["600000.SH"], "trade_date": [date(2025, 7, 1)], "ex_factor": [1.25]})
+    assert factor_rows(frame, set()) == [("600000.SH", date(2025, 7, 1), Decimal("1.25"))]
+
+
+def bao_capture(bars):
+    from importlib.util import find_spec
+
+    if find_spec("baostock") is None:
+        pytest.skip("BaoStock runtime lock requires the open-data extra")
+    loader.load_bundled_manifest("baostock")
+    preferences.save({"adj_factor_provider": "baostock"})
+    return factor_input(bars).model_copy(update={"expected_provider": "baostock"})
+
+
+@pytest.mark.parametrize("mode", ["implicit", "empty", "changed", "unavailable", "unregistered", "external"])
+def test_bao_factor_selection_must_be_explicit_and_available(feed, mode, monkeypatch):
+    from app.plugins.baostock import provider
+
+    spec = factor_input(routed()).model_copy(update={"expected_provider": "baostock"})
+    monkeypatch.setattr(provider, "find_spec", lambda _: None if mode == "unavailable" else object())
+    loader.load_bundled_manifest("baostock")
+    if mode != "implicit":
+        preferences.save({"adj_factor_provider": {"empty": "", "changed": "other"}.get(mode, "baostock")})
+    if mode == "unregistered":
+        loader._PROVIDERS.pop("baostock").close()
+    elif mode == "external":
+        loader._PLUGIN_STATUS["baostock"]["origin"] = "external"
+    with pytest.raises(TiveloError) as err:
+        open_factor_source(feed.store, spec)
+    expected = {"changed": ErrorCode.DATA_CONFLICT, "external": ErrorCode.UNSUPPORTED_CAPABILITY}
+    assert err.value.code == expected.get(mode, ErrorCode.SOURCE_UNAVAILABLE)
+
+
+def test_bao_capture_locks_semantics_and_confirms_each_empty_history(feed, monkeypatch):
+    from app.plugins.baostock import session
+    from app.services.engine_jobs.preparation import freeze
+
+    calls = []
+
+    def query(method, *, code, start_date, end_date, cancel):
+        calls.append((code, end_date, cancel))
+        if code == "sz.000001":
+            return []
+        return [
+            dict(code=code, dividOperateDate="2025-06-30", backAdjustFactor="3"),
+            dict(code=code, dividOperateDate="2025-07-01", backAdjustFactor="4"),
+        ]
+
+    monkeypatch.setattr(session, "query", query)
+    spec = bao_capture(routed(symbols=("600000.SH", "000001.SZ")))
+    locked = freeze(feed.store, ResearchNode(node_id="prices", capture=CaptureRequest(datasets=(spec,))))
+    assert set(locked.requirements) == {"tivelo-data", "tivelo-market-cn", "baostock"}
+    assert any(p.name == "baostock" and p.version for p in locked.packages)
+    assert not calls
+    plan = locked.sources[0].plan
+    assert plan.capability.knowledge_basis == "latest_reconstruction"
+    events = spec.model_copy(update={"representation": "event_ratio", "baseline_date": None})
+    provider = open_factor_source(feed.store, events)
+    assert provider.configuration_digest != plan.source_configuration_digest
+    context = local_context()
+    provider.check_ready(context)
+    page = provider.fetch(events.request, None, context)
+    assert [(r.instrument_id, r.value) for r in page.records] == [("security-0", Decimal("1.333333333333"))]
+    assert page.coverage.completed_units == 2
+    assert [(code, end) for code, end, _ in calls] == [("sh.600000", "2025-07-02"), ("sz.000001", "2025-07-02")]
+    assert all(cancel.is_set() for _, _, cancel in calls)
+
+
+@pytest.mark.parametrize("case, code", [
+    ("cancel", ErrorCode.CANCELLED),
+    ("failure", ErrorCode.SOURCE_UNAVAILABLE),
+    (403, ErrorCode.AUTHENTICATION_FAILED),
+    (429, ErrorCode.RATE_LIMITED),
+    ("changed", ErrorCode.DATA_CONFLICT),
+    ("migration", ErrorCode.SOURCE_UNAVAILABLE),
+])
+def test_bao_discards_interrupted_capture_and_closes_handle(feed, monkeypatch, case, code):
+    from app.data_providers.base import ProviderRequestError
+    from app.plugins.baostock import session
+    from app.plugins.sdk_worker import SDKRequestError
+
+    handles = []
+    cancelled = threading.Event()
+
+    def query(method, *, cancel, **kwargs):
+        handles.append(cancel)
+        if case == "cancel":
+            cancelled.set()
+        elif case == "failure":
+            raise ProviderRequestError("private")
+        elif isinstance(case, int):
+            raise SDKRequestError(case)
+        elif case == "migration":
+            preferences.save({"provider_routes_version": 2})
+        else:
+            preferences.save({"adj_factor_provider": "other"})
+        return []
+
+    monkeypatch.setattr(session, "query", query)
+    spec = bao_capture(routed())
+    provider = open_factor_source(feed.store, spec)
+    engine = DataEngine(feed.store.path("data"), FixedSourceResolver(provider, provider.configuration_digest))
+    context = SyncContext(local_context().resolve_credentials, cancelled.is_set, lambda *_: None)
+    with pytest.raises(TiveloError) as error:
+        engine.sync(engine.plan_sync(spec.request), context)
+    assert error.value.code == code
+    assert "private" not in str(error.value)
+    assert len(handles) == 1 and handles[0].is_set()
+
+
+@pytest.mark.parametrize("case", ["untyped_empty", "null_day", "zero", "outside", "wrong_symbol"])
+def test_bao_invalid_responses_never_confirm_empty(feed, monkeypatch, case):
+    from app.plugins.baostock.provider import Provider
+
+    frame = pl.DataFrame({
+        "symbol": ["000001.SZ" if case == "wrong_symbol" else "600000.SH"],
+        "trade_date": [{"null_day": None, "outside": date(2025, 7, 3)}.get(case, date(2025, 7, 2))],
+        "ex_factor": [0.0 if case == "zero" else 1.25],
+    }, schema_overrides={"trade_date": pl.Date})
+    if case == "untyped_empty":
+        frame = pl.DataFrame()
+    monkeypatch.setattr(Provider, "get_adj_factors", lambda *args, **kwargs: frame)
+    spec = bao_capture(routed())
+    provider = open_factor_source(feed.store, spec)
+    engine = DataEngine(feed.store.path("data"), FixedSourceResolver(provider, provider.configuration_digest))
+    with pytest.raises(TiveloError) as err:
+        engine.sync(engine.plan_sync(spec.request))
+    assert err.value.code == (
+        ErrorCode.DATA_CONFLICT if case in ("outside", "wrong_symbol") else ErrorCode.CONTRACT_INVALID
+    )
+
+
 def test_routed_factor_permission_and_source_change(feed):
     from app.services.engine_jobs.preparation import source_provider
 
@@ -334,7 +472,24 @@ def test_prior_data_release_keeps_bundled_daily_if_factor_adapter_is_missing(
         daily.close()
 
 
-@pytest.mark.parametrize("factor_source", ["dividends", "fuyao", "tdxquant"])
+def _offline_bao_worker(task, events, cancel):
+    from unittest.mock import patch
+
+    from app.backtest.worker import _worker_entry
+    from app.plugins.baostock import session
+
+    def query(method, *, code, start_date, end_date, cancel):
+        assert code == "sh.600000" and end_date == "2025-07-03"
+        return [
+            dict(code=code, dividOperateDate=f"2025-07-0{day}", backAdjustFactor=value)
+            for day, value in [(1, "1"), (2, "2"), (3, "2.5")]
+        ]
+
+    with patch.object(session, "query", query):
+        _worker_entry(task, events, cancel)
+
+
+@pytest.mark.parametrize("factor_source", ["dividends", "fuyao", "tdxquant", "baostock"])
 def test_different_daily_and_factor_sources_reach_both_free_views_through_workers(
     feed, monkeypatch, factor_source
 ):
@@ -350,7 +505,21 @@ def test_different_daily_and_factor_sources_reach_both_free_views_through_worker
     factors = factor_input(bars).model_copy(update={"expected_provider": factor_source})
     endpoint = feed.cfg["url"].removesuffix("/bars")
     paths_expected = ["/bars"]
-    if factor_source in ("fuyao", "tdxquant"):
+    if factor_source == "baostock":
+        from test_gxquotes_provider import bar
+
+        from app.backtest import worker
+
+        gx_capture(feed, monkeypatch)
+        bars = bars.model_copy(update={"expected_provider": "gxquotes"})
+        feed.gx_rows = [
+            dict(bar(20250700000000 + day * 1000000, price), OpenPrice=price, HighPrice=price, LowPrice=price)
+            for day, price in [(1, 10_000_000), (2, 5_500_000), (3, 4_800_000)]
+        ]
+        factors = bao_capture(bars)
+        monkeypatch.setattr(worker, "_worker_entry", _offline_bao_worker)
+        paths_expected = []
+    elif factor_source in ("fuyao", "tdxquant"):
         from app.data_providers.custom.loader import load_bundled_manifest
         from app.services.engine_jobs.preparation import source_provider
 
@@ -469,7 +638,8 @@ def test_different_daily_and_factor_sources_reach_both_free_views_through_worker
             }
         }
 
-    feed.reply = reply
+    if factor_source != "baostock":
+        feed.reply = reply
     job = JobRequest(
         idempotency_key="two-routed-sources",
         nodes=(ResearchNode(node_id="prices", capture=CaptureRequest(datasets=(factors, bars))),),
@@ -535,7 +705,7 @@ def test_different_daily_and_factor_sources_reach_both_free_views_through_worker
                 assert not reader.factors(q.model_copy(update={"as_of": scope.end}))
                 assert [p.value for p in points] == [1, 2, Decimal("2.5")]
                 assert {p.source_id for p in points} == {factor_source}
-                assert {bar.source_id for bar in prices} == {"desk"}
+                assert {bar.source_id for bar in prices} == {bars.expected_provider}
                 for mode, index, closes in (
                     ("qfq", -1, ["4", "4.4", "4.8"]),
                     ("hfq", 0, ["10", "11", "12"]),
@@ -1240,7 +1410,8 @@ def test_new_observation_needed_only_for_unsealed_live_sync(feed):
         assert manager.shutdown()
 
 
-def test_retry_after_publication_failure_reuses_sealed_facts(feed):
+@pytest.mark.parametrize("kind", ["daily", "baostock"])
+def test_retry_after_publication_failure_reuses_sealed_facts(feed, monkeypatch, kind):
     from test_engine_jobs import drain, inline_worker
 
     from app.backtest.worker import BacktestWorkerError
@@ -1255,7 +1426,17 @@ def test_retry_after_publication_failure_reuses_sealed_facts(feed):
             raise BacktestWorkerError("test publication interruption", code="RESOURCE_LIMIT")
         return inline_worker(task, *args, **kwargs)
 
-    capture = CaptureRequest(datasets=(routed(),))
+    source = routed()
+    if kind == "baostock":
+        from app.plugins.baostock import session
+
+        def query(method, **kwargs):
+            feed.calls.append(method)
+            return []
+
+        monkeypatch.setattr(session, "query", query)
+        source = bao_capture(source)
+    capture = CaptureRequest(datasets=(source,))
     request = JobRequest(
         idempotency_key="reuse-capture", nodes=(ResearchNode(node_id="prices", capture=capture),)
     )
@@ -1265,7 +1446,7 @@ def test_retry_after_publication_failure_reuses_sealed_facts(feed):
         first = drain(manager, job_id)
         assert first["nodes"]["prices.sync_00"]["status"] == "succeeded"
         assert first["status"] == "failed" and len(feed.calls) == 1
-        preferences.save({"daily_data_provider": "tickflow"})
+        preferences.save({"daily_data_provider": "tickflow", "adj_factor_provider": "other"})
         manager.retry(job_id)
         done = drain(manager, job_id)
         assert done["status"] == "succeeded" and len(feed.calls) == 1

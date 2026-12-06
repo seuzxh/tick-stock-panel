@@ -98,19 +98,36 @@ def open_minute_source(store, source):
     return CNHTTPMinuteProvider(source, handle.config, request_guard=_check_request, resolve_token=custom_http._token_from_env)
 
 
+def check_factor_route(expected):
+    selected = preferences.load().get("adj_factor_provider")
+    if not isinstance(selected, str) or not selected.strip():
+        raise DailySourceError(ErrorCode.SOURCE_UNAVAILABLE, "请先在数据源设置中明确选择除权因子来源")
+    if selected.lower() != expected:
+        raise DailySourceError(ErrorCode.DATA_CONFLICT, "除权因子来源已变更，请重新检查研究输入")
+    route = next(row for row in resolve_capability_sources() if row["id"] == "adj_factor")
+    if (
+        route["source"] != expected
+        or not route["usable"]
+        or not custom_sources.provider_has_dataset(expected, "adj_factor")
+    ):
+        raise DailySourceError(ErrorCode.SOURCE_UNAVAILABLE, "所选除权因子来源不可用，请检查数据源配置和依赖")
+    if expected == "baostock" and not custom_sources.is_builtin(expected):
+        raise DailySourceError(ErrorCode.UNSUPPORTED_CAPABILITY, "研究除权因子仅支持内置 BaoStock 适配器")
+
+
 def open_factor_source(store, source):
     from tivelo_data.adapters import cn_daily
 
     if is_retired(source.expected_provider):
         raise TiveloError(ErrorCode.SOURCE_UNAVAILABLE, "研究任务的原行情来源已停用，请重新选择来源")
     check_workspace(store)
-    if preferences.configured_adj_factor_provider() != source.expected_provider:
-        raise TiveloError(ErrorCode.DATA_CONFLICT, "The selected factor source changed")
+    check_factor_route(source.expected_provider)
     if not hasattr(cn_daily, "CNFactorRequest"):
         raise TiveloError(ErrorCode.UNSUPPORTED_CAPABILITY, "This Tivelo Data release has no live factor adapter")
-    selected = next(row for row in resolve_capability_sources() if row["id"] == "adj_factor")
-    if selected["source"] != source.expected_provider or not selected["usable"]:
-        raise TiveloError(ErrorCode.SOURCE_UNAVAILABLE, "The selected factor source is unavailable")
+    if source.expected_provider == "baostock":
+        from .bao_factors import BaoFactorObservation
+
+        return BaoFactorObservation(source, now=lambda: datetime.now(UTC))
     if source.expected_provider in ("fuyao", "tdxquant"):
         return _bundled_source(source, factors=True)
     handle = custom_sources.get_provider(source.expected_provider)

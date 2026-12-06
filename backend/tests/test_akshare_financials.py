@@ -91,38 +91,14 @@ def test_uncertain_shares_are_not_rounded_or_assumed_to_be_a_shares(amount):
 @pytest.fixture
 def sdk(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(tmp_path))
-    (tmp_path / "akshare.py").write_text(
+    package = tmp_path / "akshare"
+    package.mkdir()
+    (package / "__init__.py").write_text(
         """
 class Frame(list):
     def to_dict(self, orient):
         assert orient == "records"
         return list(self)
-
-def stock_financial_analysis_indicator_em(symbol, indicator):
-    assert indicator == "按报告期"
-    if symbol == "601001.SH":
-        return Frame([{"REPORT_DATE": "20240930", "BPS": 3}] * 200)
-    if symbol == "601002.SH":
-        return Frame([{"REPORT_DATE": "20240930", "BPS": 3, "SECUCODE": "600519.SH"}])
-    if symbol == "600000.SH":
-        raise RuntimeError("secret")
-    if symbol == "920001.BJ":
-        return Frame()
-    latest = "20241231" if symbol == "600519.SH" else "20240930"
-    return Frame([
-        {"REPORT_DATE": "20240630", "NOTICE_DATE": "20240801", "BPS": 12},
-        {"REPORT_DATE": "not-a-date", "BPS": 60},
-        {"REPORT_DATE": latest, "NOTICE_DATE": "20250115", "BPS": 20},
-        {"REPORT_DATE": "20250331", "BPS": float("nan")},
-    ])
-
-def stock_financial_report_sina(symbol, indicator):
-    assert symbol == "sh600519"
-    return Frame([{"报告日":"20240930","公告日期":"20241030", **{
-        "利润表": {"营业收入": 8000},
-        "资产负债表": {"资产总计": 200000, "所有者权益(或股东权益)合计": 120000},
-        "现金流量表": {"经营活动产生的现金流量净额": -230},
-    }[indicator]}])
 
 def stock_share_change_cninfo(symbol, start_date, end_date):
     if symbol == "600519":
@@ -140,14 +116,77 @@ def stock_zh_a_gbjg_em(symbol):
                   {"变更日期":"20240929", "已上市流通A股":500000}])
 
 def stock_profile_cninfo(symbol):
-    assert symbol == "000001"
     return Frame([{"A股代码":symbol,"所属市场":"深交所主板","公司名称":"样本银行",
                    "上市日期":"1991-04-03","主营业务":"零售金融"}])
+""",
+        encoding="utf-8",
+    )
+    (package / "utils.py").write_text(
+        """
+from datetime import date, timedelta
+from types import SimpleNamespace
 
-def stock_zygc_em(symbol):
-    assert symbol == "SZ000001"
-    return Frame([{"股票代码":"000001","报告日期":"20240630","分类类型":"按产品分类",
-                   "主营构成":"零售","主营收入":250,"收入比例":0.35}])
+class Response:
+    def __init__(self, data):
+        self.data = data
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self.data
+
+def metrics(symbol, page):
+    if symbol == "601001.SH":
+        rows = [{"REPORT_DATE": str(date(2024, 9, 30) - timedelta(days=i)), "BPS": 3}
+            for i in range(200)] if page == 1 else []
+        return 201, rows
+    if symbol == "601002.SH":
+        return 1, [{"REPORT_DATE": "20240930", "BPS": 3, "SECUCODE": "600519.SH"}]
+    if symbol == "600000.SH":
+        raise RuntimeError("secret")
+    if symbol == "920001.BJ":
+        return 0, []
+    if symbol == "601003.SH":
+        return 2, [{"REPORT_DATE": "20240930", "BPS": 4}]
+    if page == 2:
+        return 4, [{"REPORT_DATE": "20240630", "NOTICE_DATE": "20240801", "BPS": 12}]
+    latest = "20241231" if symbol == "600519.SH" else "20240930"
+    return 4, [
+        {"REPORT_DATE": "not-a-date", "BPS": 60},
+        {"REPORT_DATE": latest, "NOTICE_DATE": "20250115", "BPS": 20},
+        {"REPORT_DATE": "20250331", "BPS": float("nan")},
+    ]
+
+def get(url, params, timeout):
+    assert 0 < timeout <= 30
+    if "BusinessAnalysis" in url:
+        if params["code"] == "SZ000002":
+            return Response({"zygcfx": []})
+        if params["code"] == "SZ000003":
+            raise OSError("private-url")
+        assert params["code"] == "SZ000001"
+        return Response({"zygcfx": [{"SECURITY_CODE":"000001","REPORT_DATE":"20240630",
+            "MAINOP_TYPE":"2","ITEM_NAME":"零售","MAIN_BUSINESS_INCOME":250,"MBI_RATIO":0.35}]})
+    if "eastmoney" in url:
+        assert params["type"] == "RPT_F10_FINANCE_MAINFINADATA"
+        count, rows = metrics(params["filter"].split('"')[1], int(params["p"]))
+        return Response({"success":True, "result":{"count":count,"data":rows}})
+    assert params["paperCode"] in ("sh600519", "sz000001")
+    page = int(params["page"])
+    period = {1:"20240930",2:"20240630"}[page]
+    items = {
+        "lrb": {"营业收入": 8000} if page == 1 else {"净利润": 600, "营业收入": 7000},
+        "fzb": {"资产总计": 200000, "所有者权益(或股东权益)合计": 120000},
+        "llb": {"经营活动产生的现金流量净额": -230},
+    }[params["source"]]
+    return Response({"result":{"status":{"code":0},"data":{
+        "report_count":"2", "report_date":[{"date_value":period}],
+        "report_list": {period: {"publish_date":"20241030", "rCurrency":"CNY",
+            "update_time":1793356805, "data":[{"item_title":k,"item_value":v}
+                for k,v in items.items()]}}}}})
+
+http = SimpleNamespace(get=get)
 """,
         encoding="utf-8",
     )
@@ -214,8 +253,8 @@ def test_typed_empty_error_and_cancel(sdk):
         sdk.get_financials("income", ["600519.SH"], latest_only=False)
 
 
-@pytest.mark.parametrize("symbol", ["601001.SH", "601002.SH"])
-def test_history_rejects_capped_response_and_mismatched_symbol(sdk, symbol):
+@pytest.mark.parametrize("symbol", ["601001.SH", "601002.SH", "601003.SH"])
+def test_history_rejects_missing_or_repeated_pages_and_mismatched_symbol(sdk, symbol):
     with pytest.raises(ProviderRequestError, match="metrics"):
         sdk.get_financials("metrics", [symbol], latest_only=False)
 
@@ -253,3 +292,86 @@ def test_listed_a_shares_take_precedence_over_mixed_total():
 def test_missing_update_is_not_a_verified_revision_date():
     r = normalize("cash_flow", "600519.SH", {"报告日": "20240930", "公告日期": "20241030"})
     assert r["revision_date"] is None
+
+
+def test_sina_each_period_uses_its_own_labels(monkeypatch):
+    pytest.importorskip("akshare")
+    from akshare.utils import http
+
+    from app.plugins.akshare.financials import fetch_financials
+
+    layouts = {
+        "20241231": [("净利润", "15"), ("营业收入", "205")],
+        "20240930": [("营业收入", "120"), ("净利润", "11")],
+    }
+    reports = {
+        period: {
+            "publish_date": "20250315",
+            "rCurrency": "CNY",
+            "update_time": 1793356805,
+            "data_source": "定期报告",
+            "is_audit": "未审计",
+            "rType": "合并期末",
+            "data": [{"item_title": key, "item_value": value} for key, value in items],
+        }
+        for period, items in layouts.items()
+    }
+
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {
+                "result": {
+                    "status": {"code": 0},
+                    "data": {
+                        "report_count": "2",
+                        "report_date": [{"date_value": d} for d in layouts],
+                        "report_list": reports,
+                    },
+                }
+            }
+
+    monkeypatch.setattr(http, "get", lambda *a, **kw: Response())
+    rows = fetch_financials("income", "600519.SH")
+    assert [(r["revenue"], r["net_income"]) for r in rows] == [(205, 15), (120, 11)]
+    assert rows[0]["revision_date"] == "2026-10-30T18:40:05+08:00"
+    reports["20241231"]["data"].insert(0, {"item_title": "新科目", "item_value": "1234"})
+    rows = fetch_financials("income", "600519.SH")
+    assert [(r["revenue"], r["net_income"]) for r in rows] == [(205, 15), (120, 11)]
+
+
+def test_latest_only_accepts_a_full_newest_page(sdk):
+    df = sdk.get_financials("metrics", ["601001.SH"], latest_only=True)
+    assert df["bps"].item() == 3
+
+
+@pytest.mark.parametrize(
+    "table, field, expected",
+    [
+        ("income", "revenue", [8000, 7000]),
+        ("metrics", "bps", [20, 12]),
+    ],
+)
+def test_history_follows_each_security_page_count(sdk, table, field, expected):
+    df = sdk.get_financials(table, ["600519.SH", "000001.SZ"], latest_only=False)
+    for symbol in ("600519.SH", "000001.SZ"):
+        assert df.filter(pl.col("symbol") == symbol)[field].to_list() == expected
+
+
+def test_other_circulating_shares_prevent_using_total():
+    row = normalize(
+        "shares",
+        "000001.SZ",
+        {"已流通股份": 100, "境内上市外资股-B股": 0, "境外上市外资股-H股": 0, "其他流通股": 8},
+    )
+    assert row["float_shares"] is None
+
+
+def test_confirmed_empty_segments_keep_profile_and_transport_failure_is_explicit(sdk):
+    profile = sdk.get_profile("000002.SZ")
+    assert profile["listing_date"] == date(1991, 4, 3)
+    assert profile["business_segments"] == []
+    with pytest.raises(ProviderRequestError, match="profile"):
+        sdk.get_profile("000003.SZ")

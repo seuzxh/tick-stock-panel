@@ -4,9 +4,9 @@ from datetime import UTC, date, datetime
 from decimal import Decimal, DecimalException
 from math import isfinite
 
-from app.market_time import cn_today
+from app.market_time import CN_TZ, cn_today
 
-_STATEMENTS = {"income": "利润表", "balance_sheet": "资产负债表", "cash_flow": "现金流量表"}
+_STATEMENTS = {"income": "lrb", "balance_sheet": "fzb", "cash_flow": "llb"}
 _PERCENTAGES = {
     "roe": "ROEJQ",
     "roa": "ZZCJLL",
@@ -101,6 +101,8 @@ def _float_shares(row: dict) -> int | None:
     if listed_a is not None:
         return listed_a
     # 已流通股份 also includes foreign shares. A missing class is not evidence of zero.
+    if number(row.get("其他流通股")) not in (None, 0):
+        return None
     if all(number(row.get(key)) == 0 for key in ("境外上市外资股-H股", "境内上市外资股-B股")):
         return _shares(row.get("已流通股份"))
     return None
@@ -157,34 +159,124 @@ def _complete_float_shares(ak, symbol: str, rows: list[dict]) -> None:
             row["observed_at"] = datetime.now(UTC)
 
 
-def fetch_financials(table: str, symbol: str) -> list[dict]:
-    import akshare as ak
+def request_json(url: str, params: dict) -> dict:
+    from akshare.utils import http
 
+    response = http.get(url, params=params, timeout=10)
+    response.raise_for_status()
+    return response.json()
+
+
+def _metrics_page(symbol: str, page: int) -> tuple[int, list[dict]]:
+    # stock_financial_analysis_indicator_em drops the total and hardcodes page 1.
+    payload = request_json(
+        "https://datacenter.eastmoney.com/securities/api/data/get",
+        {
+            "type": "RPT_F10_FINANCE_MAINFINADATA",
+            "sty": "APP_F10_MAINFINADATA",
+            "quoteColumns": "",
+            "filter": f'(SECUCODE="{symbol}")',
+            "p": str(page),
+            "ps": "200",
+            "sr": "-1",
+            "st": "REPORT_DATE",
+            "source": "HSF10",
+            "client": "PC",
+        },
+    )
+    if payload.get("success") is not True:
+        raise ValueError("财务指标查询失败")
+    result = payload["result"]
+    return int(result["count"]), result["data"]
+
+
+def _statement_page(table: str, symbol: str, page: int) -> tuple[int, list[dict]]:
     code, exchange = symbol.split(".")
-    if table == "metrics":
-        frame = ak.stock_financial_analysis_indicator_em(symbol=symbol, indicator="按报告期")
-        limit = 200
-    elif table == "shares":
-        frame = ak.stock_share_change_cninfo(
-            symbol=code, start_date="19900101", end_date=cn_today().strftime("%Y%m%d")
-        )
-        limit = None
-    else:
-        frame = ak.stock_financial_report_sina(
-            symbol=exchange.lower() + code, indicator=_STATEMENTS[table]
-        )
-        limit = 1000
-    # The pinned SDK exposes a single history page for indicators and statements.
-    # An exact page cannot establish completeness. Never publish a truncated history.
-    if limit and len(frame) >= limit:
-        raise ValueError("财务历史达到接口上限")
+    result = request_json(
+        "https://quotes.sina.cn/cn/api/openapi.php/CompanyFinanceService.getFinanceReport2022",
+        {
+            "paperCode": exchange.lower() + code,
+            "source": _STATEMENTS[table],
+            "type": "0",
+            "page": str(page),
+            "num": "200",
+        },
+    )["result"]
+    if result["status"]["code"] != 0:
+        raise ValueError("财务报表查询失败")
+    data = result["data"]
     rows = []
-    for raw in frame.to_dict("records"):
-        if raw.get("SECUCODE", symbol) != symbol or raw.get("证券代码", code) != code:
-            raise ValueError("证券代码不一致")
-        if raw.get("CURRENCY", raw.get("币种", "CNY")) != "CNY":
-            raise ValueError("财务币种不是人民币")
-        rows.append(normalize(table, symbol, raw))
+    for item in data["report_date"]:
+        period = item["date_value"]
+        report = data["report_list"][period]
+        # stock_financial_report_sina labels every period by the last period's
+        # row positions. Read each period's own (title, value) pairs instead.
+        row = {}
+        for entry in report["data"]:
+            title = entry["item_title"]
+            value = number(entry["item_value"])
+            if title in row and value != row[title]:
+                # Repeated headings with conflicting values cannot be attributed.
+                row[title] = None
+            else:
+                row[title] = value
+        updated = report.get("update_time")
+        row.update(
+            {
+                "报告日": period,
+                "公告日期": report.get("publish_date"),
+                "币种": report["rCurrency"],
+                "更新日期": datetime.fromtimestamp(updated, CN_TZ).isoformat() if updated else None,
+            }
+        )
+        rows.append(row)
+    return int(data["report_count"]), rows
+
+
+def valid_record(table: str, row: dict) -> bool:
+    return row["period_end"] is not None and any(row[k] is not None for k in FIELDS[table])
+
+
+def fetch_financials(table: str, symbol: str, *, latest_only: bool = False) -> list[dict]:
+    code = symbol.split(".")[0]
     if table == "shares":
+        import akshare as ak
+
+        records = ak.stock_share_change_cninfo(
+            symbol=code, start_date="19900101", end_date=cn_today().strftime("%Y%m%d")
+        ).to_dict("records")
+        if any(r.get("证券代码", code) != code for r in records):
+            raise ValueError("股本证券代码不一致")
+        rows = [normalize(table, symbol, raw) for raw in records]
         _complete_float_shares(ak, symbol, rows)
+        return rows
+
+    rows = []
+    total = None
+    seen = set()
+    page = 1
+    while total is None or len(rows) < total:
+        if table == "metrics":
+            count, batch = _metrics_page(symbol, page)
+        else:
+            count, batch = _statement_page(table, symbol, page)
+        if (total is not None and count != total) or len(rows) + len(batch) > count:
+            raise ValueError("财务历史分页数量不一致")
+        if not batch and count:
+            raise ValueError("财务历史分页缺失")
+        total = count
+        for raw in batch:
+            if raw.get("SECUCODE", symbol) != symbol or raw.get("SECURITY_CODE", code) != code:
+                raise ValueError("证券代码不一致")
+            if raw.get("CURRENCY", raw.get("币种", "CNY")) != "CNY":
+                raise ValueError("财务币种不是人民币")
+            row = normalize(table, symbol, raw)
+            period = row["period_end"]
+            if period and period in seen:
+                raise ValueError("财务历史分页重复")
+            seen.add(period)
+            rows.append(row)
+        if latest_only and any(valid_record(table, row) for row in rows):
+            break
+        page += 1
     return rows

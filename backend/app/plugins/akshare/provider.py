@@ -11,7 +11,7 @@ import polars as pl
 from app.data_providers.base import ProviderRequestError
 from app.plugins.sdk_worker import run_isolated
 
-from .financials import FIELDS, fetch_financials
+from .financials import FIELDS, fetch_financials, valid_record
 from .profile import fetch_profile
 
 logger = logging.getLogger(__name__)
@@ -58,12 +58,12 @@ class Provider:
         for symbol in dict.fromkeys(symbols):
             try:
                 _check_symbol(symbol)
-                batch = run_isolated(fetch_financials, table, symbol, cancel=self._closed)
+                batch = run_isolated(
+                    fetch_financials, table, symbol, latest_only=latest_only, cancel=self._closed
+                )
             except ProviderRequestError as exc:
                 raise ProviderRequestError(f"AKShare {table} {symbol} 请求失败，{exc}") from exc
-            valid = [
-                r for r in batch if r["period_end"] and any(r[k] is not None for k in FIELDS[table])
-            ]
+            valid = [r for r in batch if valid_record(table, r)]
             if (
                 not valid
                 or len(valid) != len(batch)

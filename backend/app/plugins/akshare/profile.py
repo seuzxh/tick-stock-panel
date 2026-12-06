@@ -1,6 +1,6 @@
 """CNInfo company profile and independently dated Eastmoney business segments."""
 
-from .financials import as_date, number
+from .financials import as_date, number, request_json
 
 
 def _text(value) -> str | None:
@@ -19,18 +19,27 @@ def fetch_profile(symbol: str) -> dict:
     if row.get("A股代码") != code or market not in str(row.get("所属市场")):
         raise ValueError("公司资料与证券身份不一致")
     segments = []
-    for item in ak.stock_zygc_em(symbol=exchange + code).to_dict("records"):
-        if item.get("股票代码") != code:
+    # stock_zygc_em raises KeyError on a successful empty list. Inspect the
+    # upstream array so a missing key or transport error still fails the request.
+    items = request_json(
+        "https://emweb.securities.eastmoney.com/PC_HSF10/BusinessAnalysis/PageAjax",
+        {"code": exchange + code},
+    )["zygcfx"]
+    if not isinstance(items, list):
+        raise ValueError("主营构成数据格式错误")
+    categories = {"1": "按行业分类", "2": "按产品分类", "3": "按地区分类"}
+    for item in items:
+        if item.get("SECURITY_CODE") != code:
             raise ValueError("主营构成与证券身份不一致")
-        day = as_date(item.get("报告日期"))
+        day = as_date(item.get("REPORT_DATE"))
         if day:
             segments.append(
                 {
                     "period_end": day,
-                    "category": _text(item.get("分类类型")),
-                    "name": _text(item.get("主营构成")),
-                    "revenue": number(item.get("主营收入")),
-                    "revenue_ratio": number(item.get("收入比例")),
+                    "category": categories.get(str(item.get("MAINOP_TYPE"))),
+                    "name": _text(item.get("ITEM_NAME")),
+                    "revenue": number(item.get("MAIN_BUSINESS_INCOME")),
+                    "revenue_ratio": number(item.get("MBI_RATIO")),
                 }
             )
     return {

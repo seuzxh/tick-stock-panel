@@ -75,5 +75,5 @@ def quarter_shares(symbol: str, year: int, quarter: int, *, cancel: Event | None
         return {}
     return {
         "symbol": symbol, "asset_type": "stock", "period_end": period, "announce_date": announcement,
-        "total_shares": total, "float_shares": floating,
+        "total_shares": total, "float_shares": floating, "float_scope": "circulating_total",
     }

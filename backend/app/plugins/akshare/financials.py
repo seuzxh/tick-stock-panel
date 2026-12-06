@@ -127,8 +127,19 @@ def normalize(table: str, symbol: str, row: dict) -> dict:
     }
     if table == "shares":
         total = _shares(row.get("总股本"))
-        result.update(total_shares=total, float_shares=_valid_float(_float_shares(row), total),
-                      disclosure_type="capital_change", float_scope="circulating_a")
+        floating = _valid_float(_float_shares(row), total)
+        # 巨潮 code 015019 is a periodic filing. Other capital changes on a
+        # quarter boundary still do not establish a quarterly disclosure.
+        filing = (row.get("变动原因") == "定期报告"
+                  and str(row.get("变动原因编码", "")).strip() == "015019")
+        # Compare with BaoStock's total circulating shares only when the
+        # independently reported circulating total equals listed A shares.
+        all_listed = (floating is not None and floating == _shares(row.get("已流通股份"))
+                      and all(number(row.get(key)) in (None, 0) for key in
+                              ("其他流通股", "境外上市外资股-H股", "境内上市外资股-B股")))
+        result.update(total_shares=total, float_shares=floating,
+                      disclosure_type="quarterly_report" if filing else "capital_change",
+                      float_scope="circulating_total" if all_listed else "circulating_a")
         return result
     for field, keys in FIELDS[table].items():
         value = None

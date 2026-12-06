@@ -175,3 +175,28 @@ def test_verification_does_not_inherit_previous_fields(tmp_path):
     latest = pl.read_parquet(tmp_path / "financials/shares/part.parquet")
     assert latest["status"].item() == "missing"
     assert latest["akshare_float_shares"].item() is None
+
+
+@pytest.mark.parametrize(("reason", "listed", "expected"), [
+    ("定期报告", "125619.78", "matched"),
+    ("定期报告", "125619.77", "conflict"),
+    ("解除限售", "125619.78", "incomparable"),
+    ("定期报告", "125619.76", "incomparable"),
+])
+def test_share_scope_from_provider_through_publisher(tmp_path, monkeypatch, reason, listed, expected):
+    from app.plugins.akshare import provider as ak
+    from app.plugins.akshare.financials import normalize
+    from app.services.share_checks import check_quarter_shares
+
+    mixed = listed == "125619.76"
+    row = normalize("shares", "600519.SH", {
+        "变动日期": "2024-12-31", "公告日期": "2025-04-03", "总股本": "125619.78",
+        "人民币普通股": listed, "已流通股份": "125619.78" if mixed else listed,
+        "变动原因": reason, "变动原因编码": "015019" if reason == "定期报告" else "",
+    })
+    monkeypatch.setattr(ak, "run_isolated", lambda *a, **kw: [row])
+    frame = ak.Provider().get_financials("shares", ["600519.SH"], latest_only=False)
+    versions.publish_versions(tmp_path, "shares", "akshare", frame)
+    monkeypatch.setattr(custom, "get_provider", lambda name: Provider())
+    monkeypatch.setattr(reference, "query", lambda *a, **kw: [SHARES])
+    assert check_quarter_shares(tmp_path, "600519.SH", 2024, 4)["status"] == expected

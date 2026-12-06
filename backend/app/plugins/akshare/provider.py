@@ -54,6 +54,8 @@ class Provider:
             "observed_at": pl.Datetime("us", "UTC"),
             **dict.fromkeys(FIELDS[table], pl.Int64 if table == "shares" else pl.Float64),
         }
+        if table == "shares":
+            schema.update(disclosure_type=pl.String, float_scope=pl.String)
         rows = []
         for symbol in dict.fromkeys(symbols):
             try:

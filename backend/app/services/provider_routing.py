@@ -6,6 +6,7 @@ import json
 import logging
 import shutil
 import time
+import uuid
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from threading import RLock
@@ -18,6 +19,7 @@ logger = logging.getLogger(__name__)
 routing_lock = RLock()
 _HISTORY = {"kline_daily_enriched": "stock", "kline_etf_enriched": "etf"}
 _MINUTE_TABLES = ("kline_minute", "kline_etf_minute")
+_FACTORS = ("adj_factor", "adj_factor_etf")
 
 
 def needs_minute_migration(root: Path) -> bool:
@@ -105,10 +107,10 @@ def initialize_routes(root: Path) -> dict:
     """Recover before activation. A preview never overwrites original user choices."""
     global _unversioned_root
     with routing_lock, preferences.mutation():
-        _recover_interrupted(root)
         path = root / "user_data" / "preferences.json"
         saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
         legacy_market.checked_version(saved, False)
+        _recover_interrupted(root)
         _unversioned_root = None
         if "provider_routes_version" not in saved:
             if _legacy_workspace(root):
@@ -133,33 +135,50 @@ def prepare_empty_minutes(root: Path) -> None:
         minute_adjust.mark_minute_basis_raw(root)
 
 
-def _job_dir(root: Path) -> Path:
-    job = root / "provider_migrations" / "gxquotes-v2"
-    if job.parent.is_symlink() or job.is_symlink() or (job / "previous").is_symlink():
-        raise MigrationBlockedError("迁移目录不能使用符号链接")
-    return job
+def _finish_publication(root: Path, job: Path) -> None:
+    """Preferences are committed. Cleanup is idempotent and retried before startup."""
+    from app import secrets_store
+
+    try:
+        if set(secrets_store.load()).intersection(legacy_market.RETIRED_SECRETS):
+            secrets_store.clear(*legacy_market.RETIRED_SECRETS)
+        (root / "capabilities.json").unlink(missing_ok=True)
+        (job / "publishing").unlink(missing_ok=True)
+    except OSError:
+        logger.warning("迁移已发布，重启时将重试旧配置清理")
 
 
 def _recover_interrupted(root: Path) -> None:
-    """The atomic preferences write is the commit point. Recover before starting readers."""
-    job = _job_dir(root)
-    if not (job / "publishing").is_file():
-        return
-    if preferences.load().get("provider_routes_version") == 2:
-        (job / "publishing").unlink()
-        return
-    for table in (*_MINUTE_TABLES, *_HISTORY):
-        old = job / "previous" / table
-        if old.is_dir():
-            live = root / table
-            if live.exists():
-                live.rename(job / ("aborted-" + table))
-            old.rename(live)
-            if table in _HISTORY:
-                from app.enriched_generation import bump_enriched_generation
-                bump_enriched_generation(root, _HISTORY[table])
-    (job / "publishing").unlink()
-    job.rename(job.with_name("aborted-" + str(time.time_ns())))
+    base = root / "provider_migrations"
+    if base.is_symlink():
+        raise MigrationBlockedError("迁移目录不能使用符号链接")
+    for job in [base / "gxquotes-v2", *sorted(base.glob("gxquotes-v3-*"))]:
+        if job.is_symlink() or (job / "previous").is_symlink():
+            raise MigrationBlockedError("迁移目录不能使用符号链接")
+        marker = job / "publishing"
+        if not marker.is_file():
+            continue
+        saved = preferences.load()
+        if job.name == "gxquotes-v2" and saved.get("provider_routes_version") in (2, 3):
+            marker.unlink()
+            continue
+        if saved.get("provider_migration_id") == job.name and saved.get("provider_routes_version") == 3:
+            _finish_publication(root, job)
+            continue
+        for table in (*_MINUTE_TABLES, *_HISTORY, *_FACTORS):
+            old = job / "previous" / table
+            if old.is_symlink():
+                raise MigrationBlockedError("原分区备份不能使用符号链接")
+            if old.is_dir():
+                live = root / table
+                if live.exists():
+                    live.rename(job / ("aborted-" + table))
+                old.rename(live)
+                if table in _HISTORY:
+                    from app.enriched_generation import bump_enriched_generation
+                    bump_enriched_generation(root, _HISTORY[table])
+        marker.unlink()
+        job.rename(job.with_name("aborted-" + str(time.time_ns())))
 
 
 @contextmanager
@@ -234,23 +253,19 @@ def _stage_raw_history(root: Path, job: Path) -> list[str]:
     return tables
 
 
-def migrate_routes(state, expected: dict[str, str], keep_tickflow_extras: bool) -> dict[str, str]:
-    """Only the confirmed preview can publish the new defaults and converted tables."""
-    from app.data_providers.capabilities import (
-        DEFAULT_ROUTES,
-        build_capability_matrix,
-        current_routing,
-    )
+def migrate_routes(state, expected_revision: str) -> dict[str, str]:
+    """Publish a confirmed preview with the preferences file as the commit point."""
+    from app.data_providers.capabilities import DEFAULT_ROUTES, build_capability_matrix
 
     root = state.repo.store.data_dir
     with routing_lock, _pause_writers(state), preferences.mutation():
-        if preferences.load().get("provider_routes_version") != 1 or expected != current_routing():
+        _recover_interrupted(root)
+        preview = migration_preview(root)
+        if not preview["pending"] or expected_revision != preview["revision"]:
             raise MigrationBlockedError("行情源设置已变更，请刷新后重新确认")
-        target = {
-            field: default if expected[field] in ("", "tickflow") and (default or not keep_tickflow_extras)
-            else expected[field]
-            for field, default in DEFAULT_ROUTES.items()
-        }
+        if preview["blockers"]:
+            raise MigrationBlockedError(preview["blockers"][0])
+        target = preview["target"]
         rows = build_capability_matrix(target)["capabilities"]
         if any(r["effective"] == "gxquotes" and not r["usable"] for r in rows):
             raise MigrationBlockedError("请先配置并验证内置 GXQuotes 网关，再迁移行情源")
@@ -264,40 +279,49 @@ def migrate_routes(state, expected: dict[str, str], keep_tickflow_extras: bool) 
             except Exception:  # noqa: BLE001 — never expose upstream addresses or credentials
                 raise MigrationBlockedError("GXQuotes 网关测试失败，原行情源已保留") from None
 
-        job = _job_dir(root)
-        if job.exists():
-            raise MigrationBlockedError("已有迁移备份，请先检查数据目录中的 provider_migrations")
+        job = root / "provider_migrations" / ("gxquotes-v3-" + uuid.uuid4().hex)
         previous = job / "previous"
         previous.mkdir(parents=True)
         try:
-            atomic_write_text(job / "publishing", "gxquotes-v2", durable=True)
             prefs = preferences.load()
             keys = {*DEFAULT_ROUTES, "provider_routes_version", "last_fetch_ms"}
             snapshot = {k: prefs[k] for k in keys if k in prefs}
             atomic_write_text(previous / "routes.json", json.dumps(snapshot), durable=True)
+            atomic_write_text(job / "publishing", job.name, durable=True)
             tables = []
             if not minute_adjust.minute_basis_is_raw(root):
                 _stage_minutes(root, job)
                 tables.extend(_MINUTE_TABLES)
-            if expected["adj_factor_provider"] and not target["adj_factor_provider"]:
+            # Never combine historical factors from different origins. Keep the old
+            # partitions as private backups and publish raw prices until backfill.
+            old_factor = prefs.get("adj_factor_provider", legacy_market.RETIRED_ID if routing_version(prefs) == 1 else "")
+            if (old_factor or "") != target["adj_factor_provider"]:
                 tables.extend(_stage_raw_history(root, job))
+                for name in _FACTORS:
+                    if (root / name).is_symlink():
+                        raise MigrationBlockedError("因子目录不能使用符号链接")
+                    if (root / name).is_dir():
+                        (job / "stage" / name).mkdir(parents=True)
+                        tables.append(name)
             if config != gateway.configured_gateway():
                 raise MigrationBlockedError("迁移期间网关配置已变更，请重试")
+            if migration_preview(root)["revision"] != expected_revision:
+                raise MigrationBlockedError("行情源设置已变更，请刷新后重新确认")
             for table in tables:
                 (root / table).rename(previous / table)
                 (job / "stage" / table).rename(root / table)
                 if table in _HISTORY:
                     from app.enriched_generation import bump_enriched_generation
                     bump_enriched_generation(root, _HISTORY[table])
-            preferences.save({**target, "provider_routes_version": 2, "last_fetch_ms": 0})
+            # Implicit defaults remain implicit. Research jobs require an explicit selection.
+            updates = {k: v for k, v in target.items() if k in prefs or v != DEFAULT_ROUTES[k]}
+            preferences.save({**updates, "provider_routes_version": 3,
+                              "provider_migration_id": job.name, "last_fetch_ms": 0})
         except Exception:
-            if any((previous / table).exists() for table in (*_MINUTE_TABLES, *_HISTORY)):
-                _recover_interrupted(root)
-            else:
-                shutil.rmtree(job, ignore_errors=True)
+            _recover_interrupted(root)
             raise
-        try:
-            (job / "publishing").unlink(missing_ok=True)
-        except OSError:
-            logger.warning("迁移已完成，重启时将清理迁移标记")
+        _finish_publication(root, job)
+        rebuild = getattr(state.repo, "rebuild_views", None)
+        if rebuild:
+            rebuild()
     return target

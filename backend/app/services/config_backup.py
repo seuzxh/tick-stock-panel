@@ -299,6 +299,16 @@ def _export_payload(path: Path, category: str, *, include_secrets: bool) -> byte
     if len(raw) > MAX_FILE_BYTES:
         logger.warning("config backup skip oversized %s (%d bytes)", path.name, len(raw))
         return None
+    if category == "preferences":
+        from app.data_providers.capabilities import DEFAULT_ROUTES
+        from app.services.legacy_market import is_retired
+        data = json.loads(raw)
+        _filter_retired(data)
+        data.pop("provider_migration_id", None)
+        for field in DEFAULT_ROUTES:
+            if is_retired(data.get(field)):
+                data.pop(field)
+        raw = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
     if not include_secrets:
         if category == "preferences":
             data = json.loads(raw)
@@ -324,6 +334,17 @@ def _normalize_selection(categories: Iterable[str] | None) -> frozenset[str] | N
     return frozenset(k for k in categories if k in _CATEGORY_LABELS)
 
 
+def _filter_retired(document: dict) -> None:
+    from app.services.legacy_market import RETIRED_SECRETS, is_retired_url
+
+    for key in list(document):
+        if key.strip().casefold() in RETIRED_SECRETS:
+            document.pop(key)
+    url = document.get("gxquotes_gateway_url")
+    if url and is_retired_url(url):
+        document.pop("gxquotes_gateway_url")
+
+
 def _backup_secrets(data_dir: Path) -> dict[str, Any]:
     """备份生效的凭据, 包含环境变量后备值, 不回写源设备或复制整个 .env。"""
     from app import secrets_store
@@ -331,9 +352,7 @@ def _backup_secrets(data_dir: Path) -> dict[str, Any]:
     from app.services.ext_data import ext_api_key_field, get_ext_api_key
 
     payload = secrets_store.load()
-    tickflow_key = secrets_store.get_tickflow_key()
-    if tickflow_key:
-        payload["tickflow_api_key"] = tickflow_key
+    _filter_retired(payload)
     ai_key = secrets_store.get_ai_key()
     if ai_key:
         payload["ai_api_key"] = ai_key
@@ -544,7 +563,13 @@ def _validate_preferences(payload: bytes) -> dict:
 
     document = _validate_json_object(payload, what="偏好设置 ")
     # A configuration ZIP does not contain the corresponding price partitions.
+    from app.services.legacy_market import is_retired
     document.pop("provider_routes_version", None)
+    document.pop("provider_migration_id", None)
+    _filter_retired(document)
+    for field in DEFAULT_ROUTES:
+        if is_retired(document.get(field)):
+            document.pop(field)
     if (any(str(document.get(k, "")).lower() == "gxquotes" for k in DEFAULT_ROUTES)
             and needs_minute_migration(_data_dir())):
         raise ConfigBackupError("恢复 GXQuotes 路由前，请在数据源设置中完成旧分钟库迁移")
@@ -692,6 +717,7 @@ def apply_archive(data: bytes, *, allow_overwrite: bool = False, categories: Ite
                 continue
             if entry.category == "secrets":
                 secrets_payload = _validate_json_object(payload, what="密钥文件 ")
+                _filter_retired(secrets_payload)
                 continue
             if entry.target.exists() and not allow_overwrite:
                 _result(entry.category)["skipped_conflict"] += 1

@@ -63,29 +63,31 @@ def _sample(root: Path, *, etf=False, daily=True, partial=False):
     return part
 
 
-def _body(keep=False):
-    return {"expected_routes": capabilities.current_routing(), "keep_tickflow_extras": keep}
+def _body():
+    return {"expected_revision": provider_routing.migration_preview(settings.data_dir)["revision"]}
 
 
-@pytest.mark.parametrize("keep", [False, True])
-def test_migration_publishes_verified_stock_etf_together(tmp_path, client, keep):
+@pytest.mark.parametrize("version", [1, 2])
+def test_migration_publishes_verified_stock_etf_together(tmp_path, client, version):
+    preferences.save({"provider_routes_version": version})
+    target = provider_routing.migration_preview(tmp_path)["target"]
     parts = [_sample(tmp_path), _sample(tmp_path, etf=True)]
     original = [p.read_bytes() for p in parts]
-    response = client.post(URL, json=_body(keep))
+    response = client.post(URL, json=_body())
     assert response.status_code == 200, response.text
     result = response.json()
     assert result["realtime_data_provider"] == "another"
     for field, default in capabilities.DEFAULT_ROUTES.items():
         if field != "realtime_data_provider":
-            assert result[field] == (default or ("tickflow" if keep else ""))
+            assert result[field] == target[field]
     assert preferences.load()["dashboard_layout"] == ["untouched"]
-    assert not api.get_capability_matrix()["legacy_routes"]
+    assert not api.get_capability_matrix()["migration"]["pending"]
     assert minute_adjust.minute_basis_is_raw(tmp_path)
     for p, prior in zip(parts, original, strict=True):
         df = pl.read_parquet(p).sort("close")
         assert df["close"].to_list() == [10., 12.]
         assert df["amount"].to_list() == [2000., 5000.]
-        backup = tmp_path / "provider_migrations/gxquotes-v2/previous" / p.relative_to(tmp_path)
+        backup = next((tmp_path / "provider_migrations").glob("gxquotes-v3-*/previous")) / p.relative_to(tmp_path)
         assert backup.read_bytes() == prior
     provider_routing.initialize_routes(tmp_path)
     assert preferences.get_daily_data_provider() == "gxquotes"
@@ -117,7 +119,7 @@ def test_no_direct_switch_past_legacy_minutes(tmp_path, client):
     _sample(tmp_path)
     r = client.put("/api/settings/preferences/data-providers", json={"daily_data_provider": "gxquotes"})
     assert r.status_code == 409
-    assert preferences.get_daily_data_provider() == "tickflow"
+    assert preferences.get_daily_data_provider() == ""
 
 
 def test_empty_workspace_legacy_switch_marks_raw(tmp_path, client):
@@ -137,7 +139,7 @@ def test_recover_interrupted_publish_on_next_launch(tmp_path, client):
     (job / "publishing").touch()
     provider_routing.initialize_routes(tmp_path)
     assert part.read_bytes() == original
-    assert preferences.get_daily_data_provider() == "tickflow"
+    assert preferences.get_daily_data_provider() == ""
 
 
 def test_retry_after_interruption_while_staging(tmp_path, client, monkeypatch):
@@ -146,10 +148,10 @@ def test_retry_after_interruption_while_staging(tmp_path, client, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(provider_routing, "_stage_minutes", Mock(side_effect=KeyboardInterrupt))
         with pytest.raises(KeyboardInterrupt):
-            provider_routing.migrate_routes(client.app.state, _body()["expected_routes"], False)
+            provider_routing.migrate_routes(client.app.state, _body()["expected_revision"])
     provider_routing.initialize_routes(tmp_path)
     assert part.read_bytes() == original
-    assert preferences.get_daily_data_provider() == "tickflow"
+    assert preferences.get_daily_data_provider() == ""
     assert client.post(URL, json=_body()).status_code == 200
 
 
@@ -173,7 +175,7 @@ def test_migration_verifies_configured_gateway_before_writes(tmp_path, client, m
     response = client.post(URL, json=_body())
     assert response.status_code == 409 and "secret" not in response.text
     probe.assert_called_once_with("https://sample.invalid", public_only=False)
-    assert preferences.get_daily_data_provider() == "tickflow"
+    assert preferences.get_daily_data_provider() == ""
     assert not (tmp_path / "provider_migrations").exists()
 
 
@@ -193,7 +195,7 @@ def test_disabled_factors_rebuild_legacy_daily_prices(tmp_path, client, asset):
     response = client.post(URL, json=_body())
     assert response.status_code == 200, response.text
     assert pl.read_parquet(tmp_path / table / part)["close"].item() == 20.
-    old = tmp_path / "provider_migrations/gxquotes-v2/previous" / table / part
+    old = next((tmp_path / "provider_migrations").glob("gxquotes-v3-*/previous")) / table / part
     assert pl.read_parquet(old)["close"].item() == 10.
 
 
@@ -207,19 +209,55 @@ def test_missing_raw_daily_history_keeps_adjusted_and_minute_tables(tmp_path, cl
     assert response.status_code == 409
     assert "原价日线" in response.json()["detail"]
     assert part.read_bytes() == before and not minute_adjust.minute_basis_is_raw(tmp_path)
-    assert preferences.get_adj_factor_provider() == "tickflow"
+    assert preferences.get_adj_factor_provider() == ""
     assert pl.read_parquet(orphan)["close"].item() == 99.
-    assert client.post(URL, json=_body(keep=True)).status_code == 200
+    assert client.post(URL, json={**_body(), "keep_tickflow_extras": True}).status_code == 422
 
 
 def test_changed_gateway_during_staging_aborts_switch(tmp_path, client, monkeypatch):
     part = _sample(tmp_path)
     before = part.read_bytes()
-    monkeypatch.setattr(gateway, "configured_gateway", Mock(side_effect=[
-        ("https://first.invalid", "env"), ("https://next.invalid", "env"),
-    ]))
-    response = client.post(URL, json=_body())
+    body = _body()
+    original = provider_routing._stage_minutes
+
+    def switch_gateway(root, job):
+        original(root, job)
+        monkeypatch.setattr(gateway, "configured_gateway", lambda: ("https://next.invalid", "env"))
+
+    monkeypatch.setattr(provider_routing, "_stage_minutes", switch_gateway)
+    response = client.post(URL, json=body)
     assert response.status_code == 409
     assert "网关配置已变更" in response.json()["detail"]
     assert part.read_bytes() == before
-    assert preferences.get_daily_data_provider() == "tickflow"
+    assert preferences.get_daily_data_provider() == ""
+
+
+def test_success_is_durable_when_credential_cleanup_interrupted(tmp_path, client, monkeypatch):
+    from app import secrets_store
+
+    secrets_store.save({"tickflow_api_key": "obsolete", "ai_api_key": "retain-me"})
+    (tmp_path / "capabilities.json").write_text("old")
+    with monkeypatch.context() as patch:
+        patch.setattr(secrets_store, "clear", Mock(side_effect=OSError("busy")))
+        assert client.post(URL, json=_body()).status_code == 200
+    for _ in range(2):
+        provider_routing.initialize_routes(tmp_path)
+        assert preferences.load()["provider_routes_version"] == 3
+        assert secrets_store.load() == {"ai_api_key": "retain-me"}
+        assert not (tmp_path / "capabilities.json").exists()
+
+
+def test_second_rename_failure_restores_first_publication(tmp_path, client, monkeypatch):
+    paths = [_sample(tmp_path), _sample(tmp_path, etf=True)]
+    before = [p.read_bytes() for p in paths]
+    rename = Path.rename
+
+    def interrupt(path, dest):
+        if path == tmp_path / "kline_etf_minute":
+            raise OSError("simulated rename failure")
+        return rename(path, dest)
+
+    monkeypatch.setattr(Path, "rename", interrupt)
+    assert client.post(URL, json=_body()).status_code == 500
+    assert [p.read_bytes() for p in paths] == before
+    assert provider_routing.migration_pending()

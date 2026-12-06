@@ -949,8 +949,7 @@ def test_data_source(req: CustomSourceTestIn) -> dict:
 
 class GXQuotesMigrationIn(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    expected_routes: dict[str, str]
-    keep_tickflow_extras: bool = False
+    expected_revision: str
 
 
 def _refresh_routing(state) -> None:
@@ -968,7 +967,7 @@ def migrate_gxquotes(req: GXQuotesMigrationIn, request: Request) -> dict:
     from app.services.provider_routing import MigrationBlockedError, migrate_routes
 
     try:
-        routes = migrate_routes(request.app.state, req.expected_routes, req.keep_tickflow_extras)
+        routes = migrate_routes(request.app.state, req.expected_revision)
     except MigrationBlockedError as exc:
         raise HTTPException(409, str(exc)) from exc
     except HeavyJobLimitTimeoutError as exc:

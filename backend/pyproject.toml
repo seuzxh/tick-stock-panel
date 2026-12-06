@@ -51,6 +51,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+open-data = [
+    "akshare==1.20.74; python_full_version >= '3.11.5'",
+    "baostock==0.9.4",
+]
+
 # Legacy CPU runtime: install the Polars compatibility kernel on
 # machines without AVX2/FMA support.
 # Enable with: uv sync --extra legacy-cpu

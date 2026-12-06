@@ -32,6 +32,7 @@ from app.data_providers.custom.provider import (
     GenericHTTPProvider,
     _token_from_env,
 )
+from app.plugins.sdk_worker import PROCESS_NAME as SDK_PROCESS_NAME
 from app.services.engine_jobs import ENGINE_NODE_PROCESS_NAME
 from app.services.fs_utils import atomic_write_text
 
@@ -45,6 +46,7 @@ _LOAD_ERRORS: list[dict] = []
 _PLUGIN_STATUS: dict[str, dict] = {}
 
 _NAME_RE = re.compile(r"^[a-z0-9_]+$")
+_OPEN_DATA_PLUGINS = {"akshare", "baostock"}
 
 
 def plugins_dir() -> Path:
@@ -78,7 +80,10 @@ def load_all(path: Path | None = None, *, include_plugins: bool = True) -> None:
                 _LOAD_ERRORS.append({"path": str(file), "name": config.name, "errors": errors})
                 provider.close()
                 continue
+            old = _PROVIDERS.get(config.name)
             _PROVIDERS[config.name] = ManagedProvider(provider, builtin=False)
+            if old is not None:
+                old.close()
         except Exception as e:  # noqa: BLE001
             logger.warning("custom data source load failed %s: %s", file, e)
             _LOAD_ERRORS.append({"path": str(file), "errors": [str(e)]})
@@ -675,13 +680,18 @@ def _register_one_plugin(manifest: dict) -> None:
     runtime = str(manifest.get("runtime", "none")).lower()
     # 委托检测: 调用插件自己的 check 函数 (node 型/python 型各自实现)
     blocked = ""
-    if name == "gxquotes":
+    display_name = manifest.get("display_name", name)
+    if name == "gxquotes" or name in _OPEN_DATA_PLUGINS:
         from . import packages
-        blocked = packages.gxquotes_block_reason()
+        external_dir = packages.root() / name
+        if name == "gxquotes":
+            blocked = packages.gxquotes_block_reason()
+        elif external_dir.exists() or external_dir.is_symlink():
+            blocked = f"同名 {display_name} 外部插件冲突，请备份并移出旧插件目录后重试"
         if (name in _PROVIDERS and not _PROVIDERS[name].builtin) or any(
             (data_sources_dir() / f"{name}{suffix}").exists() for suffix in (".yaml", ".yml")
         ):
-            blocked = "同名 GXQuotes HTTP 数据源冲突，请备份并移出旧配置"
+            blocked = f"同名 {display_name} HTTP 数据源冲突，请备份并移出旧配置"
     available, reason = (False, blocked) if blocked else _call_check(manifest.get("check"))
     _PLUGIN_STATUS[name] = _manifest_status(manifest, available, reason)
     if not available:
@@ -703,8 +713,11 @@ def _register_one_plugin(manifest: dict) -> None:
     except Exception as e:  # noqa: BLE001
         # 声称可用但 import 失败 → 标记不可用, 避免启动崩溃
         _PLUGIN_STATUS[name]["available"] = False
-        if name == "gxquotes":
-            _PLUGIN_STATUS[name]["status"] = "GXQuotes 加载失败，请检查网关配置"
+        if name == "gxquotes" or name in _OPEN_DATA_PLUGINS:
+            _PLUGIN_STATUS[name]["status"] = (
+                "GXQuotes 加载失败，请检查网关配置" if name == "gxquotes"
+                else f"{display_name} 加载失败，请检查 open-data 可选依赖"
+            )
             old = _PROVIDERS.pop(name, None)
             if old is not None:
                 old.close()
@@ -838,7 +851,8 @@ def refresh_plugin(name, *, manifest_doc=None, strict=False):
     publish_external(doc, provider, reason)
 
 
-# TSP exposes providers before startup. A spawned research node only loads its
-# locked inputs. Discovering TSP plugins here would also apply pending upgrades.
-if current_process().name not in {ENGINE_NODE_PROCESS_NAME, "tivelo-native-probe", "tivelo-data-provider"}:
+# Discovery applies pending upgrades and must only run in the host process.
+if current_process().name not in {
+    ENGINE_NODE_PROCESS_NAME, SDK_PROCESS_NAME, "tivelo-native-probe", "tivelo-data-provider",
+}:
     _load_builtin_plugins()

@@ -1,0 +1,8 @@
+name: baostock
+display_name: BaoStock
+runtime: none
+entry: app.plugins.baostock.provider:Provider
+check: app.plugins.baostock.provider:availability
+datasets: []
+description: 使用 BaoStock 匿名会话按需查询公开数据。
+install_hint: 请在后端安装 open-data 可选依赖。

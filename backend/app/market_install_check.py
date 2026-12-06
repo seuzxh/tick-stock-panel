@@ -1,12 +1,14 @@
 """Offline release check for the installed workbench and its native dependencies."""
 
 import os
+import socket
 import sys
 from importlib import import_module
 from importlib.metadata import PackageNotFoundError, version
 from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 
 def check_installation() -> None:
@@ -18,6 +20,7 @@ def check_installation() -> None:
             TSP_ENV_FILE=str(Path(tmp) / "empty.env"),
             KLINE_API_BASE_URL="https://gateway.invalid",
         )
+        from fastapi.testclient import TestClient
         from py_mini_racer import mini_racer
 
         from app.data_providers.capabilities import CAPABILITY_REGISTRY
@@ -61,6 +64,26 @@ def check_installation() -> None:
             for name in names:
                 if name in loader.names():
                     loader.get_provider(name).close()
+
+        # Exercise first start and shutdown inside the packaged interpreter.
+        # Allow the event loop's local socket pair, but no outgoing connections.
+        from app.main import app
+
+        original = socket.socket.connect
+
+        def offline(sock, address):
+            if sock.family in (socket.AF_INET, socket.AF_INET6):
+                raise OSError("offline installation check")
+            return original(sock, address)
+
+        with (
+            patch.object(socket.socket, "connect", offline),
+            patch.object(socket, "getaddrinfo", side_effect=OSError("offline installation check")),
+            TestClient(app) as client,
+        ):
+            response = client.get("/health")
+            if response.status_code != 200 or response.json().get("status") != "ok":
+                raise RuntimeError("离线启动健康检查失败")
 
 
 if __name__ == "__main__":

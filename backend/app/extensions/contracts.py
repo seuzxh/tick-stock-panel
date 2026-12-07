@@ -38,6 +38,17 @@ class MarketAccess(Protocol):
 
     def get_excluded_non_stock_symbols(self) -> set[str]: ...
 
+    def get_stock_symbols(self) -> set[str]: ...
+
+    def get_auction_stocks(self) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """Verified auction rows plus source, semantics_verified and batch counts.
+
+        Optional capability: consumers must fail closed when absent. Prices are
+        raw yuan, auction_volume is lots with auction_volume_unit='lots', and
+        timestamp is exchange epoch milliseconds, never request completion time.
+        """
+        ...
+
 
 @dataclass(frozen=True)
 class ExtensionContext:
@@ -108,6 +119,7 @@ class ExtCollectorResult:
     partial_errors: tuple[str, ...] = ()
     skipped_reason: str | None = None
     replace_partition: bool = True
+    completion_metadata: Mapping[str, Any] | None = None
 
 
 class ExtCollector(ABC):

@@ -3,12 +3,12 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { ExtDataConfig, ExtDataRowsResult } from '@/lib/api'
+import type { ExtDataConfig, AuctionScanPayload } from '@/lib/api'
 import { AUCTION_SCAN_CONFIG_ID, AuctionScanCard } from './AuctionScanCard'
 
 const mocks = vi.hoisted(() => ({
   extDataList: vi.fn(),
-  extDataRows: vi.fn(),
+  auctionScan: vi.fn(),
   extDataPullConfig: vi.fn(),
   extDataPullRun: vi.fn(),
 }))
@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/api', () => ({
   api: {
     extDataList: mocks.extDataList,
-    extDataRows: mocks.extDataRows,
+    auctionScan: mocks.auctionScan,
     extDataPullConfig: mocks.extDataPullConfig,
     extDataPullRun: mocks.extDataPullRun,
   },
@@ -49,16 +49,11 @@ function makeConfig(overrides: Partial<ExtDataConfig> = {}): ExtDataConfig {
   }
 }
 
-function makeRows(overrides: Partial<ExtDataRowsResult> = {}): ExtDataRowsResult {
+function makeRows(overrides: Partial<AuctionScanPayload> = {}): AuctionScanPayload {
   return {
-    id: AUCTION_SCAN_CONFIG_ID,
-    label: '9:25 全市场竞价扫描',
-    mode: 'timeseries',
-    date: '2026-04-15',
-    dates: ['2026-04-15', '2026-04-14'],
-    total: 1,
-    limit: 500,
-    fields: [],
+    state: 'success', message: '', source: 'gxquotes', enabled: false,
+    rule: 'GXQuotes 09:25 · 高开 ≥5% 且竞价量比 ≥10',
+    trade_date: '2026-04-15', dates: ['2026-04-15', '2026-04-14'],
     rows: [
       {
         symbol: '000001.SZ',
@@ -126,14 +121,15 @@ afterEach(() => {
 
 it('未启用态展示待启用引导，点击开启发送 collector 启用配置', async () => {
   mocks.extDataList.mockResolvedValue({ items: [makeConfig()] })
+  mocks.auctionScan.mockResolvedValue(makeRows({ state: 'source_unavailable', trade_date: null, dates: [], rows: [], message: '自动采集未启用；GXQuotes 待现场验收。' }))
   mocks.extDataPullConfig.mockResolvedValue({ status: 'ok', pull: {} })
 
   await renderCard()
-  await waitForText('待采集任务启用')
+  await waitForText('现场验收')
 
   expect(container.textContent).toContain('待采集任务启用')
   expect(container.textContent).toContain('开启 9:25 自动扫描')
-  expect(mocks.extDataRows).not.toHaveBeenCalled()
+  expect(container.textContent).toContain('现场验收')
 
   const enableBtn = [...container.querySelectorAll('button')].find(b =>
     b.textContent?.includes('开启 9:25 自动扫描'),
@@ -163,7 +159,7 @@ it('采集中状态显示正在扫描提示', async () => {
       pull: { ...makeConfig().pull!, enabled: true },
     })],
   })
-  mocks.extDataRows.mockResolvedValue(makeRows({ date: null, dates: [], rows: [], total: 0 }))
+  mocks.auctionScan.mockResolvedValue(makeRows({ state: 'not_collected', trade_date: null, dates: [], rows: [] }))
 
   await renderCard()
   await waitForText('采集中')
@@ -179,10 +175,9 @@ it('今日无命中时明确区分空命中态并展示累计天数', async () =
       pull: { ...makeConfig().pull!, enabled: true, last_status: 'success', last_rows: 0 },
     })],
   })
-  mocks.extDataRows.mockResolvedValue(makeRows({
-    date: '2026-04-15',
+  mocks.auctionScan.mockResolvedValue(makeRows({
+    state: 'empty', trade_date: '2026-04-15',
     dates: ['2026-04-15', '2026-04-14'],
-    total: 0,
     rows: [],
   }))
 
@@ -200,10 +195,10 @@ it('今日有命中展示列表、支持点开个股详情与切换历史交易�
       pull: { ...makeConfig().pull!, enabled: true, last_status: 'success', last_rows: 2 },
     })],
   })
-  mocks.extDataRows.mockImplementation((_id: string, opts?: { date?: string }) => {
-    if (opts?.date === '2026-04-14') {
+  mocks.auctionScan.mockImplementation((date?: string) => {
+    if (date === '2026-04-14') {
       return Promise.resolve(makeRows({
-        date: '2026-04-14',
+        trade_date: '2026-04-14',
         rows: [
           {
             symbol: '600519.SH',
@@ -220,7 +215,6 @@ it('今日有命中展示列表、支持点开个股详情与切换历史交易�
       }))
     }
     return Promise.resolve(makeRows({
-      total: 2,
       rows: [
         ...makeRows().rows,
         {
@@ -272,7 +266,7 @@ it('今日有命中展示列表、支持点开个股详情与切换历史交易�
   expect(container.textContent).toContain('+6.20%')
 })
 
-it('部分批次失败同时展示告警与已保留命中列表', async () => {
+it('部分批次失败只展示上次完整扫描并标明日期', async () => {
   mocks.extDataList.mockResolvedValue({
     items: [makeConfig({
       date_range: ['2026-04-15', '2026-04-15'],
@@ -285,12 +279,12 @@ it('部分批次失败同时展示告警与已保留命中列表', async () => {
       },
     })],
   })
-  mocks.extDataRows.mockResolvedValue(makeRows())
+  mocks.auctionScan.mockResolvedValue(makeRows())
 
   await renderCard()
   await waitForText('平安银行')
 
-  expect(container.textContent).toContain('部分批次失败，已保留已成功结果')
+  expect(container.textContent).toContain('部分批次失败，本次未发布')
   expect(container.textContent).toContain('第3批超时')
   expect(container.textContent).toContain('平安银行')
 })
@@ -302,12 +296,32 @@ it('历史读取失败展示错误提示而非伪装空态', async () => {
       pull: { ...makeConfig().pull!, enabled: true, last_status: 'success', last_rows: 1 },
     })],
   })
-  mocks.extDataRows.mockRejectedValue(new Error('parquet 读取异常'))
+  mocks.auctionScan.mockRejectedValue(new Error('parquet 读取异常'))
 
   await renderCard()
   await waitForText('历史记录读取失败')
 
   expect(container.textContent).toContain('历史记录读取失败')
   expect(container.textContent).toContain('parquet 读取异常')
+  expect(container.textContent).not.toContain('当日无符合条件标的')
+})
+
+
+it('关闭自动采集且配置未列历史时仍读取已验收分区', async () => {
+  mocks.extDataList.mockResolvedValue({ items: [makeConfig()] })
+  mocks.auctionScan.mockResolvedValue(makeRows())
+  await renderCard()
+  await waitForText('平安银行')
+  expect(container.textContent).toContain('平安银行')
+  expect(container.textContent).toContain('2026-04-15')
+  expect(container.textContent).toContain('高开 ≥5% 且竞价量比 ≥10')
+})
+
+it.each(['not_collected', 'source_unavailable'] as const)('未成功状态 %s 不能显示零命中', async state => {
+  mocks.extDataList.mockResolvedValue({ items: [makeConfig({ pull: { ...makeConfig().pull!, enabled: true } })] })
+  mocks.auctionScan.mockResolvedValue(makeRows({ state, rows: [], message: '指定日未采集到已验收扫描' }))
+  await renderCard()
+  await waitForText('指定日未采集')
+  expect(container.textContent).toContain('指定日未采集')
   expect(container.textContent).not.toContain('当日无符合条件标的')
 })

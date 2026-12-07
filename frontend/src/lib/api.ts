@@ -853,6 +853,22 @@ export interface DragonTigerPayload {
 }
 
 // ===== 盘前风向标 (fuyao 专有, 复盘页) =====
+export interface AuctionScanPayload {
+  state: 'success' | 'empty' | 'not_collected' | 'source_unavailable'
+  trade_date: string | null
+  dates: string[]
+  rows: Array<{
+    symbol: string; trade_date: string; name?: string | null
+    open_gap_pct: number; auction_vol_ratio: number; auction_price: number
+    prev_close: number; auction_volume: number; collected_at: string
+  }>
+  message: string
+  source: string
+  rule: string
+  enabled: boolean
+  metadata?: { boards: Record<string, { expected: number; received: number }>; sample_count: number; coverage: number }
+}
+
 export interface AuctionBenchmarkItem {
   thscode: string
   ticker?: string | null
@@ -4839,6 +4855,10 @@ export const api = {
       `/api/market-recap/dragon-tiger${date ? `?date=${encodeURIComponent(date)}` : ''}`,
       { timeoutMs: 100_000 },
     ),
+
+  /** 只读已验收竞价扫描；指定日期不回退。 */
+  auctionScan: (date?: string) =>
+    request<AuctionScanPayload>(`/api/market-recap/auction-scan${date ? `?date=${encodeURIComponent(date)}` : ''}`),
 
   /** 盘前风向标 (fuyao 专有; 同花顺竞价筛选名单, 含当日/次日真实收益) */
   auctionBenchmark: (date?: string) =>

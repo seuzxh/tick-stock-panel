@@ -4,11 +4,11 @@
 - 扩展发现注册、默认关闭配置初始化、不覆盖用户配置、不伪造历史
 - 筛选精确边界 (高开 == 5% 且量比 == 10 命中；低于任一阈值不命中；含浮点精度边界)
 - 停牌/无量/缺失昨收/异常快照/非正股代码/无基准量容错
-- 非交易日陈旧快照 fail-closed 跳过
+- 非交易日、缺时间戳或窗口外快照 fail-closed 拒绝
 - 缺少本地日K基准 fail-closed 报错
-- 部分批次失败保留成功结果并记录 partial 状态；整批失败记 error，不伪装空成功
+- 部分批次失败不写分区，保留最后完整成功结果
 - 同日重复触发幂等 + 多日历史倒序查询 (最新日 & 指定日)
-- 独立于 Fuyao 数据源（使用 TdxQuant 等通用 realtime 源正常工作）
+- 来源必须提供已核验竞价契约；未验收或异源不发布
 """
 from __future__ import annotations
 
@@ -19,9 +19,7 @@ from types import SimpleNamespace
 import polars as pl
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
-from app.api.ext_data import router as ext_router
 from app.custom import auction_scan
 from app.extensions.contracts import (
     BACKEND_EXTENSION_API_VERSION,
@@ -46,6 +44,12 @@ def _seed_kline_daily(data_dir: Path, rows: list[dict]) -> None:
         pl.col("volume").cast(pl.Float64),
     ).write_parquet(out_dir / "part.parquet")
 
+
+@pytest.fixture(autouse=True)
+def _auction_clock(monkeypatch):
+    from app.services import trading_day
+    monkeypatch.setattr(auction_scan, "cn_now", lambda: datetime(2026, 4, 15, 9, 25, 5, tzinfo=CN_TZ))
+    monkeypatch.setattr(trading_day, "is_trading_day", lambda now=None: now.weekday() < 5)
 
 # ── 1. 筛选边界与容错 (纯函数) ────────────────────────────────────────────
 
@@ -95,6 +99,10 @@ def test_scan_boundaries_exact_5pct_and_10x_and_fault_tolerance():
         {"symbol": ""},
     ]
 
+    for item in snapshots:
+        if isinstance(item, dict):
+            item.update(auction_price=item.get("open"), auction_volume=item.get("volume"),
+                        auction_volume_unit="lots", timestamp=_ts_ms(target))
     matched, stats = auction_scan.scan_auction_snapshots(
         snapshots,
         vol_ma5_map,
@@ -161,11 +169,19 @@ def test_extension_loads_and_seeds_disabled_config_without_history(tmp_path):
 
 class _StubMarket:
     def __init__(self, snapshots, vol_ma5=None, names=None, excluded=None, partial_errors=()):
-        self._snapshots = snapshots
+        self._snapshots = [dict(r, auction_price=r.get("open"), auction_volume=r.get("volume"),
+                                auction_volume_unit="lots") for r in snapshots]
         self._vol_ma5 = vol_ma5 or {}
         self._names = names or {}
         self._excluded = excluded or set()
         self._partial_errors = tuple(partial_errors)
+
+    def get_auction_stocks(self):
+        return self._snapshots, {"source": "gxquotes", "semantics_verified": True,
+                                 "failed_batches": len(self._partial_errors), "total_batches": 1}
+
+    def get_stock_symbols(self):
+        return {r["symbol"] for r in self._snapshots}
 
     def get_realtime_stocks(self):
         return self._snapshots, self._partial_errors
@@ -193,15 +209,13 @@ def test_collector_skips_stale_non_trading_day_snapshots(tmp_path):
         }
     ]
     collector = auction_scan.AuctionScanCollector()
-    res = collector.collect(ExtCollectorContext(
-        api_version=BACKEND_EXTENSION_API_VERSION,
-        data_dir=tmp_path,
-        target_date=date(2026, 4, 15),
-        config_id=auction_scan.EXT_CONFIG_ID,
-        market=_StubMarket(stale_snaps, vol_ma5={"000001.SZ": 24_000.0}),
-    ))
-    assert res.skipped_reason is not None
-    assert res.rows == ()
+    with pytest.raises(RuntimeError, match=r"时间|窗口"):
+        collector.collect(ExtCollectorContext(
+            api_version=BACKEND_EXTENSION_API_VERSION, data_dir=tmp_path,
+            target_date=date(2026, 4, 15), config_id=auction_scan.EXT_CONFIG_ID,
+            market=_StubMarket(stale_snaps, vol_ma5={"000001.SZ": 24_000.0}),
+        ))
+
 
 
 def test_collector_fails_closed_when_local_kline_baseline_missing(tmp_path):
@@ -268,107 +282,176 @@ def test_collector_supports_custom_threshold_params(tmp_path):
 
 # ── 4. 端到端: 部分批次失败保留结果 + 重复触发幂等 + 多日倒序积累 ───────────
 
-def test_auction_scan_e2e_partial_batch_idempotency_and_history(tmp_path, monkeypatch):
+@pytest.mark.parametrize('count', [1, 2, 3, 4])
+def test_ma5_requires_five_distinct_prior_days(tmp_path, count):
+    from app.extensions.market_access import CoreMarketAccess
     _seed_kline_daily(tmp_path, [
-        {"symbol": "000001.SZ", "date": date(2026, 4, 10), "volume": 24_000.0},
-        {"symbol": "000001.SZ", "date": date(2026, 4, 13), "volume": 24_000.0},
-        {"symbol": "600519.SH", "date": date(2026, 4, 10), "volume": 12_000.0},
-        {"symbol": "600519.SH", "date": date(2026, 4, 13), "volume": 12_000.0},
+        {'symbol': '000001.SZ', 'date': date(2026, 4, day), 'volume': 24000.0}
+        for day in [7, 8, 9, 10, 13][:count]
+    ] + [{'symbol': '000001.SZ', 'date': date(2026, 4, 14), 'volume': 90000.0}])
+    assert CoreMarketAccess(tmp_path).get_vol_ma5_baseline(date(2026, 4, 14)) == {}
+
+
+def test_scan_never_substitutes_final_open_for_auction_price():
+    rows, _ = auction_scan.scan_auction_snapshots(
+        [{'symbol': '000001.SZ', 'open': 20, 'last_price': 20, 'volume': 100000,
+          'auction_price': 10.5, 'auction_volume': 1000, 'auction_volume_unit': 'lots',
+          'prev_close': 10, 'timestamp': _ts_ms(date(2026, 4, 15))}],
+        {'000001.SZ': 24000}, {}, target_date=date(2026, 4, 15), collected_at='test',
+    )
+    assert rows[0]['auction_price'] == 10.5
+    assert rows[0]['auction_volume'] == 1000
+
+
+@pytest.mark.parametrize('stamp', [None, _ts_ms(date(2026, 4, 14)),
+                                   _ts_ms(date(2026, 4, 15), 9, 24),
+                                   _ts_ms(date(2026, 4, 15), 9, 30),
+                                   _ts_ms(date(2026, 4, 15), 15, 0)])
+def test_scan_rejects_each_invalid_timestamp(stamp):
+    rows, stats = auction_scan.scan_auction_snapshots(
+        [{'symbol': '000001.SZ', 'open': 11, 'volume': 1000, 'prev_close': 10,
+          'auction_price': 11, 'auction_volume': 1000, 'auction_volume_unit': 'lots',
+          'timestamp': stamp}], {'000001.SZ': 24000}, {},
+        target_date=date(2026, 4, 15), collected_at='test',
+    )
+    assert rows == []
+    assert stats.skipped_invalid == 1
+
+
+def test_scan_rejects_shares_without_normalization():
+    rows, _ = auction_scan.scan_auction_snapshots(
+        [{'symbol': '000001.SZ', 'open': 11, 'volume': 100000, 'prev_close': 10,
+          'auction_price': 11, 'auction_volume': 100000, 'auction_volume_unit': 'shares',
+          'timestamp': _ts_ms(date(2026, 4, 15))}], {'000001.SZ': 24000}, {},
+        target_date=date(2026, 4, 15), collected_at='test',
+    )
+    assert rows == []
+
+
+@pytest.mark.parametrize("failure", ["partial", "coverage", "baseline", "duplicate", "unverified", "source"])
+def test_incomplete_scan_never_returns_publishable_result(tmp_path, failure):
+    target = date(2026, 4, 15)
+    snaps = [{"symbol": "000001.SZ", "open": 11, "volume": 1000,
+              "prev_close": 10, "timestamp": _ts_ms(target)}]
+    market = _StubMarket(snaps, vol_ma5={"000001.SZ": 24000})
+    if failure == "partial":
+        market._partial_errors = ("failed",)
+    elif failure == "coverage":
+        market.get_stock_symbols = lambda: {"000001.SZ", "600519.SH"}
+    elif failure == "baseline":
+        market._vol_ma5 = {}
+    elif failure == "duplicate":
+        market._snapshots *= 2
+    else:
+        meta = {"source": "other" if failure == "source" else "gxquotes",
+                "semantics_verified": failure != "unverified", "failed_batches": 0, "total_batches": 1}
+        market.get_auction_stocks = lambda: (market._snapshots, meta)
+    with pytest.raises(RuntimeError):
+        auction_scan.AuctionScanCollector().collect(ExtCollectorContext(
+            BACKEND_EXTENSION_API_VERSION, tmp_path, target, auction_scan.EXT_CONFIG_ID, market=market))
+
+
+@pytest.mark.parametrize("now", [datetime(2026, 4, 15, 9, 24, tzinfo=CN_TZ),
+                                 datetime(2026, 4, 15, 9, 30, tzinfo=CN_TZ),
+                                 datetime(2026, 4, 16, 9, 25, tzinfo=CN_TZ)])
+def test_manual_collection_cannot_bypass_window(tmp_path, monkeypatch, now):
+    monkeypatch.setattr(auction_scan, "cn_now", lambda: now)
+    market = _StubMarket([{"symbol": "000001.SZ", "open": 11, "volume": 1000,
+                           "prev_close": 10, "timestamp": _ts_ms(date(2026, 4, 15))}],
+                         vol_ma5={"000001.SZ": 24000})
+    with pytest.raises(RuntimeError, match="窗口"):
+        auction_scan.AuctionScanCollector().collect(ExtCollectorContext(
+            BACKEND_EXTENSION_API_VERSION, tmp_path, date(2026, 4, 15),
+            auction_scan.EXT_CONFIG_ID, market=market))
+
+
+def test_ma5_ignores_duplicates_and_target_day_in_both_engines(tmp_path):
+    import duckdb
+
+    from app.extensions.market_access import CoreMarketAccess
+    rows = [{'symbol': '000001.SZ', 'date': date(2026, 4, d), 'volume': 24000.0}
+            for d in [7, 8, 9, 10, 13]]
+    rows += [rows[0], {'symbol': '000001.SZ', 'date': date(2026, 4, 14), 'volume': 999999.0}]
+    _seed_kline_daily(tmp_path, rows)
+    assert CoreMarketAccess(tmp_path).get_vol_ma5_baseline(date(2026, 4, 14)) == {'000001.SZ': 24000.0}
+    conn = duckdb.connect()
+    try:
+        frame = pl.DataFrame(rows)
+        conn.register('kline_daily', frame)
+        repo = SimpleNamespace(execute_all=lambda sql, params: conn.execute(sql, params).fetchall())
+        assert CoreMarketAccess(tmp_path, repo).get_vol_ma5_baseline(date(2026, 4, 14)) == {'000001.SZ': 24000.0}
+    finally:
+        conn.close()
+
+
+async def test_ext_pull_publishes_marker_and_failure_retains_success(tmp_path, monkeypatch):
+    from app.extensions.market_access import CoreMarketAccess
+    from app.services import auction_scan_context as svc
+    target = date(2026, 4, 15)
+    monkeypatch.setattr(svc, 'cn_now', lambda: datetime(2026, 4, 15, 9, 25, 10, tzinfo=CN_TZ))
+    market = _StubMarket([{'symbol': '000001.SZ', 'open': 10.5, 'volume': 1000,
+                           'prev_close': 10, 'timestamp': _ts_ms(target)}],
+                         vol_ma5={'000001.SZ': 24000})
+    for method in ['get_auction_stocks', 'get_stock_symbols', 'get_vol_ma5_baseline',
+                   'get_name_map', 'get_excluded_non_stock_symbols']:
+        monkeypatch.setattr(CoreMarketAccess, method, lambda self, *a, _method=method, **kw: getattr(market, _method)(*a, **kw))
+    cfg = auction_scan.ensure_auction_scan_config(tmp_path)
+    state = SimpleNamespace(extension_registry=SimpleNamespace(
+        get_ext_collector=lambda _: SimpleNamespace(implementation=auction_scan.AuctionScanCollector())))
+    first = await ext_pull.fetch_and_ingest(cfg, tmp_path, target, app_state=state)
+    assert first.status == 'success'
+    assert svc.get_auction_scan(tmp_path)['rows'][0]['auction_price'] == 10.5
+    await ext_pull.fetch_and_ingest(cfg, tmp_path, target, app_state=state)
+    assert len(svc.get_auction_scan(tmp_path)['rows']) == 1
+    market._partial_errors = ('failed',)
+    with pytest.raises(RuntimeError):
+        await ext_pull.fetch_and_ingest(cfg, tmp_path, target, app_state=state)
+    assert len(svc.get_auction_scan(tmp_path)['rows']) == 1
+    market._partial_errors = ()
+    market._snapshots[0]['auction_price'] = 10.1
+    await ext_pull.fetch_and_ingest(cfg, tmp_path, target, app_state=state)
+    assert svc.get_auction_scan(tmp_path)['state'] == 'empty'
+
+
+@pytest.mark.parametrize('repository', [False, True])
+def test_ma5_does_not_fill_missing_recent_day_with_older_volume(tmp_path, repository):
+    import duckdb
+
+    from app.extensions.market_access import CoreMarketAccess
+    rows = [{'symbol': '000001.SZ', 'date': date(2026, 4, d), 'volume': 24000.0}
+            for d in [6, 7, 8, 9, 10]]
+    # Latest trading day exists, but this security has no valid volume on it.
+    rows += [{'symbol': '600519.SH', 'date': date(2026, 4, 13), 'volume': 12000.0}]
+    _seed_kline_daily(tmp_path, rows)
+    if not repository:
+        actual = CoreMarketAccess(tmp_path).get_vol_ma5_baseline(date(2026, 4, 14))
+    else:
+        conn = duckdb.connect()
+        try:
+            frame = pl.DataFrame(rows)
+            conn.register('kline_daily', frame)
+            repo = SimpleNamespace(execute_all=lambda sql, params: conn.execute(sql, params).fetchall())
+            actual = CoreMarketAccess(tmp_path / 'no-fallback', repo).get_vol_ma5_baseline(date(2026, 4, 14))
+        finally:
+            conn.close()
+    assert actual == {}
+
+
+def test_ma5_rejects_stale_history_even_when_five_old_dates_exist(tmp_path):
+    from app.extensions.market_access import CoreMarketAccess
+    _seed_kline_daily(tmp_path, [
+        {'symbol': '000001.SZ', 'date': date(2026, 4, d), 'volume': 24000.0}
+        for d in [6, 7, 8, 9, 10]
     ])
+    assert CoreMarketAccess(tmp_path).get_vol_ma5_baseline(date(2026, 4, 14)) == {}
 
-    app = FastAPI()
-    app.include_router(ext_router)
-    registry, _ = configure_backend_extensions(app)
-    repo = SimpleNamespace(
-        store=SimpleNamespace(data_dir=tmp_path),
-        refresh_views=lambda: None,
-        clear_cache=lambda: None,
-        get_name_map=lambda _s=None: {"000001.SZ": "平安银行", "600519.SH": "贵州茅台"},
-        get_index_symbol_set=lambda: {"000001.SH"},
-        get_etf_instruments=lambda: pl.DataFrame(schema={"symbol": pl.Utf8}),
-    )
-    app.state.extension_registry = registry
-    app.state.repo = repo
-    start_backend_extensions(
-        ExtensionContext(BACKEND_EXTENSION_API_VERSION, tmp_path, repo),
-        registry,
-    )
 
-    # 模拟非 Fuyao 通用实时源 (如 TdxQuant): 不依赖 Fuyao 配置
-    fake_provider = SimpleNamespace(
-        last_realtime_meta=None,
-        get_realtime=lambda: [],
-    )
+def test_public_volume_baseline_accepts_sixty_sessions(tmp_path):
+    from datetime import timedelta
 
-    from app.data_providers import custom as custom_sources
-    from app.services import preferences
-
-    monkeypatch.setattr(preferences, "get_realtime_data_provider", lambda: "tdx")
-    monkeypatch.setattr(preferences, "load", lambda: {"realtime_data_provider": "tdx"})
-    monkeypatch.setattr(custom_sources, "provider_has_dataset", lambda name, ds: name == "tdx" and ds == "realtime")
-    monkeypatch.setattr(custom_sources, "get_provider", lambda name: fake_provider)
-
-    client = TestClient(app)
-
-    # Day 1 (2026-04-14): 1 只命中，连续触发两次必须幂等不重复
-    d1 = date(2026, 4, 14)
-    monkeypatch.setattr(ext_pull, "cn_today", lambda: d1)
-    fake_provider.get_realtime = lambda: [
-        {"symbol": "000001.SZ", "open": 10.60, "last_price": 10.60, "prev_close": 10.00, "volume": 1200, "timestamp": _ts_ms(d1)},
-        {"symbol": "600519.SH", "open": 101.0, "last_price": 101.0, "prev_close": 100.0, "volume": 200, "timestamp": _ts_ms(d1)},
-    ]
-    fake_provider.last_realtime_meta = {"requested": 2, "received": 2, "failed_batches": 0, "total_batches": 1, "errors": []}
-
-    r1 = client.post(f"/api/ext-data/{auction_scan.EXT_CONFIG_ID}/pull/run")
-    assert r1.status_code == 200 and r1.json()["rows"] == 1
-    r1_again = client.post(f"/api/ext-data/{auction_scan.EXT_CONFIG_ID}/pull/run")
-    assert r1_again.status_code == 200 and r1_again.json()["rows"] == 1
-
-    day1_rows = client.get(f"/api/ext-data/{auction_scan.EXT_CONFIG_ID}/rows?date=2026-04-14").json()
-    assert day1_rows["total"] == 1
-    assert day1_rows["rows"][0]["symbol"] == "000001.SZ"
-
-    # Day 2 (2026-04-15): 部分批次失败但有一批成功 -> 保留成功命中且状态为 partial
-    d2 = date(2026, 4, 15)
-    monkeypatch.setattr(ext_pull, "cn_today", lambda: d2)
-    fake_provider.get_realtime = lambda: [
-        {"symbol": "600519.SH", "open": 107.0, "last_price": 107.0, "prev_close": 100.0, "volume": 800, "timestamp": _ts_ms(d2)},
-    ]
-    fake_provider.last_realtime_meta = {
-        "requested": 5500,
-        "received": 2500,
-        "failed_batches": 2,
-        "total_batches": 6,
-        "errors": ["第3批(1000只): 连接超时", "第4批(1000只): 连接超时"],
-    }
-
-    r2 = client.post(f"/api/ext-data/{auction_scan.EXT_CONFIG_ID}/pull/run")
-    assert r2.status_code == 200
-    body2 = r2.json()
-    assert body2["status"] == "partial"
-    assert body2["rows"] == 1
-    assert "连接超时" in body2["message"]
-
-    # 历史接口: 倒序日期 + 默认最新日 + 可切指定日
-    latest = client.get(f"/api/ext-data/{auction_scan.EXT_CONFIG_ID}/rows").json()
-    assert latest["date"] == "2026-04-15"
-    assert latest["dates"] == ["2026-04-15", "2026-04-14"]
-    assert latest["total"] == 1
-    assert latest["rows"][0]["symbol"] == "600519.SH"
-
-    # 整批完全失败 -> 必须返回 400 且记 error，不得展示为成功空数据
-    d3 = date(2026, 4, 16)
-    monkeypatch.setattr(ext_pull, "cn_today", lambda: d3)
-    fake_provider.get_realtime = lambda: []
-    fake_provider.last_realtime_meta = {
-        "requested": 5500,
-        "received": 0,
-        "failed_batches": 6,
-        "total_batches": 6,
-        "errors": ["全批次超时"],
-    }
-    r3 = client.post(f"/api/ext-data/{auction_scan.EXT_CONFIG_ID}/pull/run")
-    assert r3.status_code == 400
-    cfg_after = ExtConfigStore(tmp_path).get(auction_scan.EXT_CONFIG_ID)
-    assert cfg_after.pull.last_status == "error"
-    assert not (tmp_path / "ext_data" / auction_scan.EXT_CONFIG_ID / "timeseries" / "date=2026-04-16").exists()
+    from app.extensions.market_access import CoreMarketAccess
+    target = date(2026, 4, 15)
+    dates = [target - timedelta(days=n) for n in range(1, 100)
+             if (target - timedelta(days=n)).weekday() < 5][:60]
+    _seed_kline_daily(tmp_path, [{'symbol': '000001.SZ', 'date': day, 'volume': 24000.0} for day in dates])
+    assert CoreMarketAccess(tmp_path).get_vol_ma5_baseline(target, lookback_days=60) == {'000001.SZ': 24000.0}

@@ -1,4 +1,4 @@
-"""AI 大盘复盘 API — 流式复盘 + 报告持久化 + 龙虎榜 + 盘前风向标。
+"""AI 大盘复盘 API — 流式复盘、报告持久化、龙虎榜与竞价扫描。
 
 路由前缀: /api/market-recap
 
@@ -9,6 +9,7 @@
   DELETE /reports/{report_id}  删除一条复盘报告
   GET  /dragon-tiger           龙虎榜总榜、机构榜与营业部榜 (AKShare)
   GET  /auction-benchmark      盘前风向标 (GXQuotes 能力未核验，明确不可用)
+  GET  /auction-scan           已验收竞价扫描结果 (只读)
 """
 from __future__ import annotations
 
@@ -68,6 +69,18 @@ def get_auction_benchmark(
     return auction_benchmark.get_auction_benchmark(
         request.app.state.repo.store.data_dir, target
     )
+
+
+@router.get("/auction-scan")
+def get_auction_scan(request: Request, date: str | None = Query(default=None)):
+    """Read checksum-verified GXQuotes scans; an explicit date never falls back."""
+    from app.services.auction_scan_context import get_auction_scan as read_scan
+
+    try:
+        target = date_cls.fromisoformat(date) if date is not None else None
+    except ValueError:
+        raise HTTPException(400, "date 格式应为 YYYY-MM-DD") from None
+    return read_scan(request.app.state.repo.store.data_dir, target)
 
 
 @router.post("/analyze")

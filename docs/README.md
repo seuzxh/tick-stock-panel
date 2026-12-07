@@ -22,6 +22,7 @@
 - [默认路由与升级](gxquotes-routing.md) · [GXQuotes 接口](gxquotes/README.md) · [研究采集与重放](gxquotes-engine-daily.md)
 - [实时行情](market-data-realtime-flow.md) · [日线与分钟](market-data-kline-flow.md) · [聚合分析](market-data-analysis-flow.md)
 - [验证记录](gxquotes/validation.md) · [交易日复验](gxquotes-trading-day.md)
+- [旧源接口与能力迁移日志](gxquotes/source-migration-log.md)
 
 ### 历史调研（迁移前）
 

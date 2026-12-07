@@ -34,6 +34,7 @@ nav:
           - 接口与改造总览: gxquotes/README.md
           - 早期接入计划: gxquotes/integration-plan.md
           - 验证记录: gxquotes/validation.md
+          - 旧源接口与能力迁移日志: gxquotes/source-migration-log.md
           - 接口说明:
               - 证券清单: gxquotes/instruments.md
               - 日 K 线: gxquotes/daily-kline.md

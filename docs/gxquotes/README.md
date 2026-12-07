@@ -4,7 +4,7 @@
 
 每个接口页都按“官方依据 → 请求格式 → 响应示例 → TSP 标准输出 → 校验与失败语义”组织。示例中的网关地址统一使用环境变量占位符，数字样本只用于说明结构和单位，不代表实时行情或长期固定数量。
 
-工作台已内置 GXQuotes。新库的七项行情能力使用该插件，财务使用 AKShare，复权因子使用 BaoStock。先按[使用说明](usage-and-layout.md)配置网关或升级，再核对[九项能力和扩展接口](../market-data-interface-catalog.md)。
+工作台已内置 GXQuotes。新库的七项行情能力使用该插件，财务使用 AKShare，复权因子使用 BaoStock。先按[使用说明](usage-and-layout.md)配置网关或升级，再核对[九项能力和扩展接口](../market-data-interface-catalog.md)。旧源接口与能力的处理结果见[迁移日志](source-migration-log.md)。
 
 ## 能力导航
 
@@ -75,6 +75,7 @@ GET {KLINE_API_BASE_URL}/reqxml?Action=<功能号>&outtype=1&...
 
 - [接入计划](integration-plan.md)
 - [实施与验证报告](validation.md)
+- [旧源接口与能力迁移日志](source-migration-log.md)
 - [行情架构与缓存设计](../market-data-architecture.md)
 - [Provider 开发契约](../plugin-development.md)
 - [内置实现](../../backend/app/plugins/gxquotes/provider.py) · [旧宿主 ZIP](../../examples/gxquotes-data-source/README.md)

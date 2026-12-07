@@ -2,6 +2,7 @@
 
 import logging
 import re
+from datetime import date
 from importlib.util import find_spec
 from threading import Event
 from types import SimpleNamespace
@@ -11,6 +12,7 @@ import polars as pl
 from app.data_providers.base import ProviderRequestError
 from app.plugins.sdk_worker import run_isolated
 
+from .dragon_tiger import fetch_dragon_tiger_day
 from .financials import FIELDS, fetch_financials, valid_record
 from .profile import fetch_profile
 
@@ -93,3 +95,9 @@ class Provider:
             return run_isolated(fetch_profile, symbol, cancel=self._closed)
         except ProviderRequestError as exc:
             raise ProviderRequestError(f"AKShare profile {symbol} 请求失败，{exc}") from exc
+
+    def get_dragon_tiger_day(self, trade_date: date) -> dict[str, list[dict]]:
+        """专题只读接口，独立于通用行情能力路由。"""
+        return run_isolated(
+            fetch_dragon_tiger_day, trade_date.strftime("%Y%m%d"), cancel=self._closed,
+        )

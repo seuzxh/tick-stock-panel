@@ -70,6 +70,18 @@ def get_auction_benchmark(
     )
 
 
+@router.get("/auction-scan")
+def get_auction_scan(request: Request, date: str | None = Query(default=None)):
+    """Read checksum-verified GXQuotes scans; an explicit date never falls back."""
+    from app.services.auction_scan_context import get_auction_scan as read_scan
+
+    try:
+        target = date_cls.fromisoformat(date) if date is not None else None
+    except ValueError:
+        raise HTTPException(400, "date 格式应为 YYYY-MM-DD") from None
+    return read_scan(request.app.state.repo.store.data_dir, target)
+
+
 @router.post("/analyze")
 async def analyze_market(request: Request, req: AnalyzeRequest):
     """AI 大盘复盘 — NDJSON 流式返回。

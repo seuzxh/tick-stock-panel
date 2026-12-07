@@ -1472,3 +1472,9 @@ def test_probe_honors_every_requested_sample(monkeypatch, capsys, gx):
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+def test_auction_capability_rejects_unverified_live_semantics(gx):
+    provider = object.__new__(gx.provider.Provider)
+    with pytest.raises(Exception, match='现场验收'):
+        provider.get_auction_snapshots()

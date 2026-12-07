@@ -88,3 +88,15 @@
 - [ ] 复用 Task 3 的只读服务构建指定日期摘要，注明 GXQuotes、09:25 及 5%/10 倍规则；失败或缺数据返回空串，不调用旧 `auction_benchmark.build_recap_context`。将复盘 `as_of` 传入龙虎榜与竞价上下文。
 - [ ] 用 Task 1 通过后的样本验证页面、扩展表查询、AI 摘要日期和价格/手数；若交易日现场条件暂未满足，记录阻断项并保持采集器关闭，不宣称生产可用。
 - [ ] 运行 `uv run --directory backend --extra dev pytest tests/test_auction_scan_extension.py tests/test_market_recap_prompt.py tests/test_auction_benchmark.py -q`、`pnpm --dir frontend exec vitest run src/custom/auction-scan/AuctionScanCard.test.tsx`、`pnpm --dir frontend build`、`git diff --check`；更新文档状态与验收记录，DCO 签署提交。
+
+## 2026-12-07 执行状态
+
+本次按用户指定在独立 `feat/gxquotes-auction-scan` 分支实施，覆盖上文旧的
+`feat/gxquotes-default` 分支约束。
+
+- Task 1：完成官方协议/当前适配器预检和可重复只读步骤；13:14 开始时已过交易窗口，**现场验收未执行**。
+- Task 2：完成整批完整性门槛、严格前五交易日量基准、原子成功标记与回归；GXQuotes 独立竞价字段映射**仍待现场证明**，当前入口固定拒绝发布，配置保持默认关闭。
+- Task 3：完成只读接口、已验收日期选择、状态区分与原插槽主卡片，移除旧名单及收益文案。
+- Task 4：完成同日 AI 摘要、离线接口/组件验证及文档；**真实页面/扩展表/AI 端到端对照仍待 Task 1 通过**。
+
+[现场验收及离线证据](../../validation/gxquotes-auction-scan-acceptance.md)；历史样本与合成测试均不作为生产门槛通过依据。

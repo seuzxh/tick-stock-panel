@@ -33,6 +33,6 @@ def get_dragon_tiger(data_dir: Path, target: date | None = None) -> dict:
     return {"state": "source_unavailable", "message": _UNAVAILABLE_MESSAGE}
 
 
-def build_recap_context(data_dir: Path) -> str:
+def build_recap_context(data_dir: Path, target: date | None = None) -> str:
     """让复盘明确说明缺口，避免把旧源缓存作为当前行情。"""
     return _UNAVAILABLE_MESSAGE

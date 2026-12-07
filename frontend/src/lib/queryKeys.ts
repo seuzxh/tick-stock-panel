@@ -21,7 +21,7 @@ export const MINUTE_DATA_QUERY_PREFIXES = new Set([
 
 /** 扩展数据写入后的结构、序列和列表消费方。日K仅刷新携带扩展列的查询。 */
 export const EXT_DATA_QUERY_PREFIXES = new Set([
-  'ext-data', 'ext-data-rows', 'ext-data-schema-all', 'ext-schema-all', 'ext-series',
+  'auction-scan', 'ext-data', 'ext-data-rows', 'ext-data-schema-all', 'ext-schema-all', 'ext-series',
   'watchlist-enriched', 'screener-cached', 'dimension-members', 'dimension-intraday',
   'table-schema', 'custom-signals-options',
 ])
@@ -29,6 +29,9 @@ export const EXT_DATA_QUERY_PREFIXES = new Set([
 const screenerCachedPrefix = ['screener-cached'] as const
 
 export const QK = {
+  auctionScanRoot: ['auction-scan'] as const,
+  auctionScanConfig: ['auction-scan', 'config'] as const,
+  auctionScan: (date: string, run: string) => ['auction-scan', 'rows', date || 'latest', run] as const,
   engineJobsRoot: ['engine-jobs'] as const,
   engineInputs: ['engine-jobs', 'inputs'] as const,
   enginePriceViews: ['engine-jobs', 'price-views'] as const,

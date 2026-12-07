@@ -382,6 +382,14 @@ class Provider:
             # Raising skips the service's partial-symbol supplement on an empty full round.
             raise ProviderRequestError(str(exc)) from None
 
+    def get_auction_snapshots(self):
+        """Fail closed until a live 09:25 acceptance proves the batch mapping.
+
+        Do not infer auction fields from Open/QuoteLast/Volume or enable this
+        through preferences. See docs/validation/gxquotes-auction-scan-acceptance.md.
+        """
+        raise ProviderRequestError("GXQuotes 竞价价量映射待 09:25 现场验收")
+
     def get_realtime_symbols(self, symbols, *, asset_type="stock"):
         try:
             return self._snapshots(symbols)

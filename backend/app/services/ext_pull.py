@@ -576,6 +576,14 @@ async def fetch_and_ingest(
         rows = list(result.rows)
         if not rows and not result.allow_empty:
             raise ValueError(result.message or "采集到的行数为 0")
+        if pull.collector == "auction_scan.market_925":
+            from app.services.auction_scan_context import publish_scan
+
+            n = await run_ext_data_io(
+                publish_scan, result, config, Path(data_dir), day,
+                keep_strategy_cache=keep_strategy_cache,
+            )
+            return PullOutcome(n, day.isoformat(), status="success", message=result.message)
         if pull.collector == MARKET_NEWS_COLLECTOR:
             # 滚动窗口可能同时包含多天的事件。按发布时间落盘，跨日重拉仍命中原事件。
             partitions: dict[date, list[dict]] = {}

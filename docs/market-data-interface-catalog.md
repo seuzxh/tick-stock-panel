@@ -361,3 +361,19 @@ GXQuotes 板块身份使用 `gxquotes:<category>:<code>` 和原生市场信息�
 新增通用能力时，同步核对注册表、偏好路由、方法、消费方、字段契约和能力矩阵测试，并更新本清单。仅增加供应商私有方法时，先放入“通用路由之外”，写清是否已有宿主消费和发布流程。
 
 维护覆盖矩阵时以当前源码和清单为依据，在线可用性另记验证日期与部署条件。不要用历史实测数量、默认参数、旧设计文档或供应商宣传替代本版本的实际接入范围。
+
+
+### 已验收竞价扫描读写链路（2026-12-07）
+
+新增 `GET /api/market-recap/auction-scan`，页面与 AI 共用同一只读服务，只认
+`ext_auction_scan` 同日 GXQuotes、`auction-925-v1`、5%/10 倍规则与 SHA-256
+匹配的完成标记。缺省取最新成功日期；指定日期无分区时不回退。
+`success/empty/not_collected/source_unavailable` 区分命中、完整零命中、指定日未采集和无可用来源。
+旧 `/auction-benchmark` 仍返回不可用，页面不请求它，也不继承其历史收益结论。
+
+**生产门槛未通过。** 当前 GXQuotes `get_auction_snapshots` 固定拒绝，避免将普通
+`open/last_price/volume` 冒充竞价字段；采集器默认关闭。已实现离线完整性、成功标记、
+页面和指定日 AI 链路，不等同于完成现场验证。交易日 `[09:25,09:30)` 必须以本地目录
+为分母取得总体及每板块 ≥95% 覆盖、零失败批次、全部有效行窗口内时间戳及完整前五日量基准。
+见 [验收步骤](validation/gxquotes-auction-scan-acceptance.md) 与
+[实施及兼容边界](gxquotes-market-recap.md#2026-12-07-竞价扫描实施与上线门槛)。

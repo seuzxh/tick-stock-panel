@@ -1,4 +1,4 @@
-"""实时行情开关的 HTTP 契约: fuyao 独立于 TickFlow 档位, 数据门禁仍生效。"""
+"""实时行情开关的 HTTP 契约: fuyao 按自身能力启用, 数据门禁仍生效。"""
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta

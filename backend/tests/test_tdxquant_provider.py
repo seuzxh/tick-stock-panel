@@ -596,7 +596,7 @@ def test_datasets_declaration():
     assert set(p.config.datasets) == {"realtime", "depth5", "daily", "adj_factor", "minute", "full_minute"}
     assert p.name == "tdxquant" and p.config.builtin is True
     for absent in ("financial",):
-        assert absent not in p.config.datasets  # 未声明 → provider_has_dataset False → 回退 tickflow
+        assert absent not in p.config.datasets  # 未声明 → provider_has_dataset False
 
 
 # ---------------------------------------------------------------- minute / full_minute

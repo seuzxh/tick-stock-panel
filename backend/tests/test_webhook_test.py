@@ -93,7 +93,7 @@ def test_custom_webhook_sends_saved_url_and_secret(monkeypatch):
     calls = {}
     monkeypatch.setattr(
         "app.services.preferences.get_custom_webhook_url",
-        lambda: "https://example.com/tickflow",
+        lambda: "https://example.com/webhook",
     )
     monkeypatch.setattr("app.secrets_store.get_custom_webhook_secret", lambda: "secret")
     monkeypatch.setattr(
@@ -111,7 +111,7 @@ def test_custom_webhook_sends_saved_url_and_secret(monkeypatch):
 
     assert result["ok"] is True
     assert calls == {
-        "url": "https://example.com/tickflow",
+        "url": "https://example.com/webhook",
         "event_type": "test",
         "secret": "secret",
         "max_attempts": 1,

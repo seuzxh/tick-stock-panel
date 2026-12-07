@@ -380,7 +380,7 @@ async def test_backfill_aborts_after_consecutive_429(tmp_path, fake_http, monkey
     assert len(result["failed"]) == 5 and len(aborts) == 3  # 剩余未请求的日标记为可续补
 
 
-# ── 404 无快照日 (tickflow-hub 契约) ──────────────────────
+# ── 404 无快照日 ──────────────────────
 
 
 def _err_404(url: str) -> httpx.HTTPStatusError:

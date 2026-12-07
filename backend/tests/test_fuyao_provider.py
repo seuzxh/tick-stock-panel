@@ -3,7 +3,7 @@
 不依赖真实网络: 用假 FuyaoClient 返回样例快照页/历史K线/dump, 验证字段映射、
 单位口径 (CONTRIBUTING §3.1: 百分数→小数、volume 股→手)、日K取数分档
 (10d dump / 单标的接口)、除权因子推导 (交易所公式 + half-up 舍入 +
-同日合并 + 涨跌停自检)、能力声明 (未声明数据集回退 tickflow) 与设置页试拉。
+同日合并 + 涨跌停自检)、能力声明 (未声明数据集不可用) 与设置页试拉。
 """
 
 from __future__ import annotations
@@ -336,7 +336,7 @@ def test_client_requires_api_key():
 
 
 def test_datasets_declaration():
-    """声明 realtime/daily/adj_factor/financial; minute 未声明 (回退 tickflow)。"""
+    """声明 realtime/daily/adj_factor/financial; minute 未声明。"""
     config = FuyaoProvider().config
     assert "realtime" in config.datasets
     assert "daily" in config.datasets
@@ -345,7 +345,7 @@ def test_datasets_declaration():
     assert "minute" not in config.datasets
 
 
-# ---- API Key 解析 (secrets.json > .env, 对齐 tickflow 语义) ----
+# ---- API Key 解析 (secrets.json > .env) ----
 
 
 def test_get_api_key_secrets_store_takes_priority(monkeypatch):
@@ -516,14 +516,13 @@ def test_hidden_plugin_not_registered():
     assert "hidden_probe" not in loader._PROVIDERS
 
 
-# ---- 插件 Key 脱敏展示 (与 TickFlow Key 契约一致) ----
+# ---- 插件 Key 脱敏展示 ----
 
 
 def test_plugin_key_masked_from_secrets_then_env(monkeypatch):
     """api_key_masked 随插件状态返回: secrets.json 优先, .env 兜底, 未配置为空。
 
-    完整 Key 不出后端, 只出 mask() 结果 — 与 settings API 的
-    tickflow_api_key_masked 同一展示契约。
+    完整 Key 不出后端, 只出 mask() 结果。
     """
     from app import secrets_store
     from app.data_providers.custom import loader

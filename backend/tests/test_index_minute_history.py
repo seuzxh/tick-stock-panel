@@ -113,7 +113,7 @@ def test_cache_ttl_and_provider_switch(context, monkeypatch):
     assert fetch.call_count == 3
 
 
-def test_unavailable_custom_source_does_not_poison_tickflow_cache(context, monkeypatch):
+def test_unavailable_custom_source_does_not_poison_other_source_cache(context, monkeypatch):
     request, fetch = context
     day = date(2026, 9, 11)
     fetch.side_effect = [pl.DataFrame(), pl.DataFrame({

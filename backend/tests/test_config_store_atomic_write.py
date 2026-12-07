@@ -98,14 +98,14 @@ def test_preferences_survive_a_torn_write(data_dir: Path, torn_write) -> None:
 
 
 def test_secrets_survive_a_torn_write(data_dir: Path, torn_write) -> None:
-    secrets_store.save({"tickflow_token": "keep-me"})
-    assert secrets_store.load()["tickflow_token"] == "keep-me"
+    secrets_store.save({"provider_token": "keep-me"})
+    assert secrets_store.load()["provider_token"] == "keep-me"
 
     torn_write()
     with pytest.raises(OSError):
-        secrets_store.save({"tickflow_token": "replacement"})
+        secrets_store.save({"provider_token": "replacement"})
 
-    assert secrets_store.load() == {"tickflow_token": "keep-me"}
+    assert secrets_store.load() == {"provider_token": "keep-me"}
 
 
 def test_ext_config_survives_a_torn_write(data_dir: Path, torn_write) -> None:

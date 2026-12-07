@@ -1,0 +1,683 @@
+{
+  "checked_date": "2026-12-06",
+  "timezone": "Asia/Shanghai",
+  "source_commit": "1e60bc3e",
+  "plugin_version": "0.5.0",
+  "scope": "Authorized read-only gateway, small samples; no production writes or route changes; gateway omitted",
+  "requests": 25,
+  "offline_tests": {
+    "command": "uv run --frozen --extra dev pytest tests/test_gxquotes_provider.py tests/test_gxquotes_full_minute.py tests/test_gxquotes_concept.py tests/test_gxquotes_build.py -q",
+    "passed": 100
+  },
+  "samples": [
+    {
+      "name": "catalog_JHSASH",
+      "params": {
+        "Action": 10006,
+        "markettype": "JHSASH",
+        "routemarkets": "0,1,103",
+        "props": "0|1|2",
+        "sort": 0,
+        "direction": 0,
+        "start": 0,
+        "count": 5
+      },
+      "keys": [
+        "outtype",
+        "start",
+        "max",
+        "count",
+        "server_timestamp",
+        "ind_outtype",
+        "props",
+        "StockCode",
+        "MarketSN",
+        "StockName",
+        "Action"
+      ],
+      "seconds": 0.237,
+      "result": {
+        "max": "5582",
+        "start": "0",
+        "rows": 5
+      }
+    },
+    {
+      "name": "catalog_HSEFUND",
+      "params": {
+        "Action": 10006,
+        "markettype": "HSEFUND",
+        "routemarkets": "0,1",
+        "props": "0|1|2",
+        "sort": 0,
+        "direction": 0,
+        "start": 0,
+        "count": 5
+      },
+      "keys": [
+        "outtype",
+        "start",
+        "max",
+        "count",
+        "server_timestamp",
+        "ind_outtype",
+        "props",
+        "StockCode",
+        "MarketSN",
+        "StockName",
+        "Action"
+      ],
+      "seconds": 0.163,
+      "result": {
+        "max": "1750",
+        "start": "0",
+        "rows": 5
+      }
+    },
+    {
+      "name": "catalog_JHSIND",
+      "params": {
+        "Action": 10006,
+        "markettype": "JHSIND",
+        "routemarkets": "0,1,103",
+        "props": "0|1|2",
+        "sort": 0,
+        "direction": 0,
+        "start": 0,
+        "count": 5
+      },
+      "keys": [
+        "outtype",
+        "start",
+        "max",
+        "count",
+        "server_timestamp",
+        "ind_outtype",
+        "props",
+        "StockCode",
+        "MarketSN",
+        "StockName",
+        "Action"
+      ],
+      "seconds": 0.185,
+      "result": {
+        "max": "1208",
+        "start": "0",
+        "rows": 5
+      }
+    },
+    {
+      "name": "snapshots",
+      "params": {
+        "Action": 10000,
+        "codes": "600519|1,000001|0,920001|103,510300|1,000001|1",
+        "routemarkets": "0,1,103",
+        "count": 5,
+        "props": "0|1|2|4|5|6|7|10|12|13|30|33|34|514|551|510|595"
+      },
+      "keys": [
+        "outtype",
+        "start",
+        "max",
+        "count",
+        "server_timestamp",
+        "ind_outtype",
+        "props",
+        "StockCode",
+        "MarketSN",
+        "StockName",
+        "PreClose",
+        "Open",
+        "High",
+        "Low",
+        "QuoteLast",
+        "Volume",
+        "Turnover",
+        "NowTrdPhase",
+        "Instrument",
+        "SuspFlag",
+        "PxChgPct",
+        "TurnoverRate",
+        "PxChg",
+        "HQDateTime",
+        "Action"
+      ],
+      "seconds": 0.208,
+      "result": {
+        "normalized_rows": 5,
+        "symbols": [
+          "600519.SH",
+          "000001.SZ",
+          "920001.BJ",
+          "510300.SH",
+          "000001.SH"
+        ],
+        "timestamps_ms": [
+          1796369459000,
+          1796369457000,
+          1796367600000,
+          1796369459000,
+          1796369400000
+        ]
+      }
+    },
+    {
+      "name": "daily_600519",
+      "params": {
+        "Action": 10002,
+        "code": "600519",
+        "market": 1,
+        "klinetype": 500,
+        "cqtype": 0,
+        "props": "0|1|2",
+        "500.count": -3
+      },
+      "keys": [
+        "outtype",
+        "count",
+        "server_timestamp",
+        "ind_outtype",
+        "props",
+        "DayKLine",
+        "500.locator",
+        "StockCode",
+        "MarketSN",
+        "StockName",
+        "Action"
+      ],
+      "seconds": 0.165,
+      "result": {
+        "rows": 3,
+        "latest_sample_times": [
+          20261204000000
+        ]
+      }
+    },
+    {
+      "name": "daily_510300",
+      "params": {
+        "Action": 10002,
+        "code": "510300",
+        "market": 1,
+        "klinetype": 500,
+        "cqtype": 0,
+        "props": "0|1|2",
+        "500.count": -3
+      },
+      "keys": [
+        "outtype",
+        "count",
+        "server_timestamp",
+        "ind_outtype",
+        "props",
+        "DayKLine",
+        "500.locator",
+        "StockCode",
+        "MarketSN",
+        "StockName",
+        "Action"
+      ],
+      "seconds": 0.161,
+      "result": {
+        "rows": 3,
+        "latest_sample_times": [
+          20261204000000
+        ]
+      }
+    },
+    {
+      "name": "daily_000001",
+      "params": {
+        "Action": 10002,
+        "code": "000001",
+        "market": 1,
+        "klinetype": 500,
+        "cqtype": 0,
+        "props": "0|1|2",
+        "500.count": -3
+      },
+      "keys": [
+        "outtype",
+        "count",
+        "server_timestamp",
+        "ind_outtype",
+        "props",
+        "DayKLine",
+        "500.locator",
+        "StockCode",
+        "MarketSN",
+        "StockName",
+        "Action"
+      ],
+      "seconds": 0.211,
+      "result": {
+        "rows": 3,
+        "latest_sample_times": [
+          20261204000000
+        ]
+      }
+    },
+    {
+      "name": "minute_501",
+      "params": {
+        "Action": 10002,
+        "code": "600519",
+        "market": 1,
+        "klinetype": 501,
+        "cqtype": 0,
+        "props": "0|1|2",
+        "501.count": -3
+      },
+      "keys": [
+        "outtype",
+        "count",
+        "server_timestamp",
+        "ind_outtype",
+        "props",
+        "Min1KLine",
+        "501.locator",
+        "StockCode",
+        "MarketSN",
+        "StockName",
+        "Action"
+      ],
+      "seconds": 0.205,
+      "result": {
+        "rows": 3,
+        "latest_sample_times": [
+          20261204150000
+        ]
+      }
+    },
+    {
+      "name": "minute_502",
+      "params": {
+        "Action": 10002,
+        "code": "600519",
+        "market": 1,
+        "klinetype": 502,
+        "cqtype": 0,
+        "props": "0|1|2",
+        "502.count": -3
+      },
+      "keys": [
+        "outtype",
+        "count",
+        "server_timestamp",
+        "ind_outtype",
+        "props",
+        "Min5KLine",
+        "502.locator",
+        "StockCode",
+        "MarketSN",
+        "StockName",
+        "Action"
+      ],
+      "seconds": 0.184,
+      "result": {
+        "rows": 3,
+        "latest_sample_times": [
+          20261204150000
+        ]
+      }
+    },
+    {
+      "name": "minute_565",
+      "params": {
+        "Action": 10002,
+        "code": "600519",
+        "market": 1,
+        "klinetype": 565,
+        "cqtype": 0,
+        "props": "0|1|2",
+        "565.count": -3
+      },
+      "keys": [
+        "outtype",
+        "count",
+        "server_timestamp",
+        "ind_outtype",
+        "props",
+        "Min15KLine",
+        "565.locator",
+        "StockCode",
+        "MarketSN",
+        "StockName",
+        "Action"
+      ],
+      "seconds": 0.209,
+      "result": {
+        "rows": 3,
+        "latest_sample_times": [
+          20261204150000
+        ]
+      }
+    },
+    {
+      "name": "minute_566",
+      "params": {
+        "Action": 10002,
+        "code": "600519",
+        "market": 1,
+        "klinetype": 566,
+        "cqtype": 0,
+        "props": "0|1|2",
+        "566.count": -3
+      },
+      "keys": [
+        "outtype",
+        "count",
+        "server_timestamp",
+        "ind_outtype",
+        "props",
+        "Min30KLine",
+        "566.locator",
+        "StockCode",
+        "MarketSN",
+        "StockName",
+        "Action"
+      ],
+      "seconds": 0.241,
+      "result": {
+        "rows": 3,
+        "latest_sample_times": [
+          20261204150000
+        ]
+      }
+    },
+    {
+      "name": "minute_567",
+      "params": {
+        "Action": 10002,
+        "code": "600519",
+        "market": 1,
+        "klinetype": 567,
+        "cqtype": 0,
+        "props": "0|1|2",
+        "567.count": -3
+      },
+      "keys": [
+        "outtype",
+        "count",
+        "server_timestamp",
+        "ind_outtype",
+        "props",
+        "Min60KLine",
+        "567.locator",
+        "StockCode",
+        "MarketSN",
+        "StockName",
+        "Action"
+      ],
+      "seconds": 0.203,
+      "result": {
+        "rows": 3,
+        "latest_sample_times": [
+          20261204150000
+        ]
+      }
+    },
+    {
+      "name": "batch_minutes",
+      "params": {
+        "Action": 10000,
+        "codes": "600519|1,000001|0,920001|103,510300|1,000001|1",
+        "routemarkets": "0,1,103",
+        "count": 5,
+        "props": "0|1|2|12|30|34|595|501",
+        "cqtype": 0,
+        "501.count": -3
+      },
+      "keys": [
+        "outtype",
+        "start",
+        "max",
+        "count",
+        "server_timestamp",
+        "ind_outtype",
+        "props",
+        "StockCode",
+        "MarketSN",
+        "StockName",
+        "Volume",
+        "NowTrdPhase",
+        "SuspFlag",
+        "HQDateTime",
+        "Min1KLine",
+        "501.locator",
+        "Action"
+      ],
+      "seconds": 0.24,
+      "result": {
+        "rows_per_symbol": [
+          3,
+          3,
+          3,
+          3,
+          3
+        ],
+        "quote_times": [
+          20261204153059,
+          20261204153057,
+          20261204150000,
+          20261204153059,
+          20261204153000
+        ]
+      }
+    },
+    {
+      "name": "depth",
+      "params": {
+        "Action": 10000,
+        "codes": "600519|1",
+        "routemarkets": "1",
+        "count": 1,
+        "props": "0|1|2|24|595"
+      },
+      "keys": [
+        "outtype",
+        "max",
+        "count",
+        "server_timestamp",
+        "ind_outtype",
+        "props",
+        "StockCode",
+        "MarketSN",
+        "StockName",
+        "Gear10",
+        "HQDateTime",
+        "Action"
+      ],
+      "seconds": 3.234,
+      "result": {
+        "symbol": "600519.SH",
+        "bid_levels": 5,
+        "ask_levels": 5,
+        "bid1_lots": 4.64,
+        "timestamp_ms": 1796369459000
+      }
+    },
+    {
+      "name": "details",
+      "params": {
+        "Action": 10003,
+        "code": "600519",
+        "market": 1,
+        "detailtypes": 504,
+        "props": "0|1|2|25|595",
+        "504.count": -3
+      },
+      "keys": [
+        "detailtypes",
+        "outtype",
+        "count",
+        "server_timestamp",
+        "ind_outtype",
+        "props",
+        "504.maxcount",
+        "504.index_start",
+        "StockCode",
+        "MarketSN",
+        "StockName",
+        "MarketDate",
+        "HQDateTime",
+        "DetailsOp",
+        "504.locator",
+        "Action"
+      ],
+      "seconds": 0.27,
+      "result": {
+        "market_date": [
+          20261204
+        ],
+        "rows": 3,
+        "normalized_rows": 3
+      }
+    },
+    {
+      "name": "factor_candidate",
+      "params": {
+        "Action": 10000,
+        "codes": "600519|1",
+        "routemarkets": "1",
+        "count": 1,
+        "props": "0|1|2|180|181"
+      },
+      "keys": [
+        "outtype",
+        "max",
+        "count",
+        "server_timestamp",
+        "ind_outtype",
+        "props",
+        "StockCode",
+        "MarketSN",
+        "StockName",
+        "HaveChuQuan",
+        "ChuQuanData",
+        "181.locator",
+        "Action"
+      ],
+      "seconds": 0.219,
+      "result": {
+        "HaveChuQuan": [
+          1
+        ],
+        "ChuQuanData": [
+          []
+        ]
+      }
+    },
+    {
+      "name": "finance_candidate",
+      "params": {
+        "Action": 10000,
+        "codes": "600519|1",
+        "routemarkets": "1",
+        "count": 1,
+        "props": "0|1|2|1000|1001|1040|1098|1099|1100|1500"
+      },
+      "keys": [
+        "outtype",
+        "max",
+        "count",
+        "server_timestamp",
+        "ind_outtype",
+        "props",
+        "StockCode",
+        "MarketSN",
+        "StockName",
+        "FinanceDate",
+        "TotalEquity",
+        "TradableShares",
+        "NetAssetPS_E",
+        "CagrEPS_E",
+        "PreAnnualEPS_E",
+        "ListDate",
+        "Action"
+      ],
+      "seconds": 0.24,
+      "result": {
+        "FinanceDate": [
+          1
+        ],
+        "TotalEquity": [
+          1250081563
+        ],
+        "TradableShares": [
+          1250081563
+        ],
+        "NetAssetPS_E": [
+          216.949630737305
+        ],
+        "CagrEPS_E": [
+          68.7607650756836
+        ],
+        "PreAnnualEPS_E": [
+          65.8517532348633
+        ],
+        "ListDate": [
+          ""
+        ]
+      }
+    }
+  ],
+  "additional_samples": [
+    {
+      "kind": "board_catalog",
+      "subtype": 0,
+      "max": "86",
+      "rows": 3
+    },
+    {
+      "kind": "board_catalog",
+      "subtype": 1,
+      "max": "429",
+      "rows": 3
+    },
+    {
+      "kind": "board_catalog",
+      "subtype": 2,
+      "max": "31",
+      "rows": 3
+    },
+    {
+      "kind": "board_catalog",
+      "subtype": 3,
+      "max": "67",
+      "rows": 3
+    },
+    {
+      "kind": "board_members",
+      "max": "48",
+      "rows": 3
+    },
+    {
+      "kind": "stock_boards",
+      "keys": [
+        "CoIndBlkIdx",
+        "CoBlkIdx",
+        "RegionBlkIdx"
+      ]
+    },
+    {
+      "kind": "minute_first_page",
+      "rows": 1000,
+      "earliest": 20251125103000,
+      "latest": 20261204150000,
+      "locator_shape": "list"
+    },
+    {
+      "kind": "minute_second_page",
+      "rows": 1000,
+      "earliest": 20241114113000,
+      "latest": 20251125103000
+    }
+  ],
+  "limitations": [
+    "Weekend quotes dated 2026-12-04; no live latency validation",
+    "Catalog and board first pages only; no full coverage verification",
+    "No financial statements or parsed adjustment events",
+    "No full history, load test or production cutover"
+  ]
+}

@@ -23,6 +23,7 @@
 - [实时行情](market-data-realtime-flow.md) · [日线与分钟](market-data-kline-flow.md) · [聚合分析](market-data-analysis-flow.md)
 - [验证记录](gxquotes/validation.md) · [交易日复验](gxquotes-trading-day.md)
 - [旧源接口与能力迁移日志](gxquotes/source-migration-log.md)
+- [迁移前接口核对与样本](gxquotes/pre-migration-audit-2026-12-06.md)
 
 ### 历史调研（迁移前）
 

@@ -76,6 +76,7 @@ GET {KLINE_API_BASE_URL}/reqxml?Action=<功能号>&outtype=1&...
 - [接入计划](integration-plan.md)
 - [实施与验证报告](validation.md)
 - [旧源接口与能力迁移日志](source-migration-log.md)
+- [迁移前逐项核对与只读样本（2026-12-06）](pre-migration-audit-2026-12-06.md)
 - [行情架构与缓存设计](../market-data-architecture.md)
 - [Provider 开发契约](../plugin-development.md)
 - [内置实现](../../backend/app/plugins/gxquotes/provider.py) · [旧宿主 ZIP](../../examples/gxquotes-data-source/README.md)

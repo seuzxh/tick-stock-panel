@@ -41,7 +41,7 @@ EXTENSION_API_VERSION = BACKEND_EXTENSION_API_VERSION
 COLLECTOR_ID = "auction_scan.market_925"
 EXT_CONFIG_ID = "ext_auction_scan"
 
-MIN_OPEN_GAP_PCT = 0.05       # 高开幅度 ≥ 5% (小数制，与全仓库 change_pct 同口径)
+MIN_OPEN_GAP_PCT = 0.05       # 09:25 参考价较昨收涨幅 ≥ 5% (小数制)
 MIN_AUCTION_VOL_RATIO = 10.0  # 竞价量比 ≥ 10
 TRADING_MINUTES_PER_DAY = 240.0
 BASELINE_LOOKBACK_DAYS = 5
@@ -50,9 +50,9 @@ BOUNDARY_EPS = 1e-12          # 避免 IEEE 754 精度误差导致恰好 5% / 10
 AUCTION_SCAN_FIELDS: tuple[dict[str, str], ...] = (
     {"name": "trade_date", "dtype": "string", "label": "交易日"},
     {"name": "name", "dtype": "string", "label": "名称"},
-    {"name": "open_gap_pct", "dtype": "float", "label": "竞价高开幅度"},
+    {"name": "open_gap_pct", "dtype": "float", "label": "09:25 参考价涨幅"},
     {"name": "auction_vol_ratio", "dtype": "float", "label": "竞价量比"},
-    {"name": "auction_price", "dtype": "float", "label": "竞价价"},
+    {"name": "auction_price", "dtype": "float", "label": "09:25 参考价"},
     {"name": "prev_close", "dtype": "float", "label": "昨收价"},
     {"name": "auction_volume", "dtype": "float", "label": "竞价量(手)"},
     {"name": "collected_at", "dtype": "string", "label": "采集时间"},
@@ -221,13 +221,13 @@ class AuctionScanCollector(ExtCollector):
     """9:25 全市场集合竞价扫描采集器（支持参数化阈值）。"""
 
     label = "9:25 全市场竞价扫描"
-    description = "交易日 09:25 竞价终态后扫描全市场 A 股，按高开幅度与竞价量比阈值筛选并按日落盘"
+    description = "交易日 09:25 竞价终态后扫描全市场 A 股，按参考价较昨收涨幅与竞价量比阈值筛选并按日落盘"
     default_mode = "timeseries"
     default_fields = AUCTION_SCAN_FIELDS
     params_schema: ClassVar[Mapping[str, Any]] = {
         "min_open_gap_pct": {
             "type": "float",
-            "label": "最低高开幅度 (小数制，如 0.05=5%)",
+            "label": "最低 09:25 参考价涨幅 (小数制，如 0.05=5%)",
             "default": MIN_OPEN_GAP_PCT,
             "min": 0.0,
             "max": 0.30,
@@ -351,7 +351,7 @@ def build_default_auction_scan_config() -> ExtConfig:
         label="9:25 全市场竞价扫描",
         mode="timeseries",
         description=(
-            "交易日 09:25 竞价终态后扫描全市场 A 股，自动筛出高开 ≥5% 且竞价量比 ≥10 "
+            "交易日 09:25 竞价终态后扫描全市场 A 股，自动筛出参考价较昨收涨幅 ≥5% 且竞价量比 ≥10 "
             "的标的并按日落盘积累历史（仅从启用后首次成功扫描开始积累，不补录历史）"
         ),
         fields=[

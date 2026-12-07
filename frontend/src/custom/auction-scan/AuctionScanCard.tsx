@@ -243,7 +243,7 @@ export function AuctionScanCard({
             )}
           </div>
           <div className="mt-0.5 text-[10px] text-muted">
-            GXQuotes 09:25 · 高开 ≥5% 且竞价量比 ≥10 · 竞价量×240/此前完整5日均量（手） · 命中数不固定，不补录历史
+            GXQuotes 09:25 · 参考价较昨收涨幅 ≥5% 且竞价量比 ≥10 · 竞价量×240/此前完整5日均量（手） · 命中数不固定，不补录历史
             {enabled && nextRunText && !isCollecting && ` · 下次预计 ${nextRunText}`}
           </div>
         </div>
@@ -334,7 +334,7 @@ export function AuctionScanCard({
         {isCollecting ? (
           <div className="flex items-center gap-2 py-4 text-xs text-secondary">
             <Loader2 className="h-4 w-4 animate-spin text-accent" />
-            <span>正在扫描全市场竞价快照并计算高开幅度与竞价量比…</span>
+            <span>正在扫描全市场竞价快照并计算参考价涨幅与竞价量比…</span>
           </div>
         ) : rowsQuery.isError ? (
           <div className="flex items-center gap-2 py-2 text-xs text-danger">
@@ -355,7 +355,7 @@ export function AuctionScanCard({
           <p className="py-1 text-[11px] leading-relaxed text-muted">{rowsData?.message || '尚无已验收扫描。'}</p>
         ) : rows.length === 0 ? (
           <div className="py-2 text-xs text-muted">
-            {activeDate} 竞价扫描已完成，当日无符合条件标的（高开 ≥5% 且竞价量比 ≥10）。
+            {activeDate} 竞价扫描已完成，当日无符合条件标的（09:25 参考价较昨收涨幅 ≥5% 且竞价量比 ≥10）。
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -372,9 +372,9 @@ export function AuctionScanCard({
               <thead>
                 <tr className="border-b border-border/60 text-[10px] text-muted">
                   <th className="py-1.5 pr-3 font-medium">标的</th>
-                  <th className="py-1.5 px-2 text-right font-medium">高开幅度</th>
+                  <th className="py-1.5 px-2 text-right font-medium">09:25 参考价涨幅</th>
                   <th className="py-1.5 px-2 text-right font-medium">竞价量比</th>
-                  <th className="py-1.5 px-2 text-right font-medium">竞价价 / 昨收</th>
+                  <th className="py-1.5 px-2 text-right font-medium">09:25 参考价 / 昨收</th>
                   <th className="py-1.5 pl-2 text-right font-medium">竞价量(手)</th>
                 </tr>
               </thead>

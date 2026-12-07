@@ -27,7 +27,7 @@ from app.services.fs_utils import atomic_write_text
 CONFIG_ID = 'ext_auction_scan'
 COLLECTOR_ID = 'auction_scan.market_925'
 RULE_VERSION = 'auction-925-v1'
-RULE_TEXT = 'GXQuotes 09:25 竞价扫描 · 高开 ≥5% 且竞价量比 ≥10（竞价量×240/此前完整5个交易日日均量，量单位：手）'
+RULE_TEXT = 'GXQuotes 09:25 竞价扫描 · 参考价较昨收涨幅 ≥5% 且竞价量比 ≥10（竞价量×240/此前完整5个交易日日均量，量单位：手）'
 
 
 def _window(stamp: datetime, day: date) -> bool:
@@ -239,8 +239,8 @@ def build_recap_context(data_dir: Path, target: date) -> str:
             lines.append(f"完整扫描命中 {len(scan['rows'])} 只。")
             for row in scan['rows']:
                 lines.append(
-                    f"{row['symbol']} {row.get('name') or ''}：竞价价 {row['auction_price']:g} 元，"
-                    f"竞价量 {row['auction_volume']:g} 手，高开 {row['open_gap_pct']:.2%}，"
+                    f"{row['symbol']} {row.get('name') or ''}：09:25 参考价 {row['auction_price']:g} 元，"
+                    f"竞价量 {row['auction_volume']:g} 手，参考价较昨收涨幅 {row['open_gap_pct']:.2%}，"
                     f"竞价量比 {row['auction_vol_ratio']:g} 倍"
                 )
         return '\n'.join(lines)

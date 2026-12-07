@@ -52,7 +52,7 @@ function makeConfig(overrides: Partial<ExtDataConfig> = {}): ExtDataConfig {
 function makeRows(overrides: Partial<AuctionScanPayload> = {}): AuctionScanPayload {
   return {
     state: 'success', message: '', source: 'gxquotes', enabled: false,
-    rule: 'GXQuotes 09:25 · 高开 ≥5% 且竞价量比 ≥10',
+    rule: 'GXQuotes 09:25 · 参考价较昨收涨幅 ≥5% 且竞价量比 ≥10',
     trade_date: '2026-04-15', dates: ['2026-04-15', '2026-04-14'],
     rows: [
       {
@@ -314,7 +314,7 @@ it('关闭自动采集且配置未列历史时仍读取已验收分区', async (
   await waitForText('平安银行')
   expect(container.textContent).toContain('平安银行')
   expect(container.textContent).toContain('2026-04-15')
-  expect(container.textContent).toContain('高开 ≥5% 且竞价量比 ≥10')
+  expect(container.textContent).toContain('参考价较昨收涨幅 ≥5% 且竞价量比 ≥10')
 })
 
 it.each(['not_collected', 'source_unavailable'] as const)('未成功状态 %s 不能显示零命中', async state => {

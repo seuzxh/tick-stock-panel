@@ -54,7 +54,7 @@
 | `trade_detail` | GXQuotes `Action=10003, detailtypes=504` 提供当日 **L1 聚合成交**，单次 1–1500 条。 | 旧 `TickFlowProvider` 没有此标准方法；属于新增能力，不是旧接口平移，也不是 Level-2 逐笔。 |
 | 板块目录、成员、个股板块归属 | GXQuotes `Action=10007/10005/10000` 已有可选方法，尚未进入九项自动能力路由。 | 扩展能力；调用方须自行完成完整快照发布。 |
 | 龙虎榜 | 现由 AKShare 专题接口提供；榜单未发布或请求失败时按真实日期回退。 | 旧专题入口走 Fuyao，并非 TickFlow SDK 能力；不能计入本表的旧源接口替换数量。 |
-| 竞价扫描与盘前风向标 | GXQuotes 竞价扫描采集器已有实现，但价量映射及 09:25–09:30 现场验收未通过，默认关闭；`/auction-benchmark` 仍返回 `source_unavailable`。 | 旧盘前风向标也走 Fuyao 专题名单，不是 TickFlow 接口。原名单规则不能由 GXQuotes 原始行情自动推出。 |
+| 竞价扫描与盘前风向标 | GXQuotes 竞价扫描采集器已有实现；筛选价格已定为 09:25 `CallTrend` 末笔 `RefPrice` 相对昨收涨幅，最终开盘价仅作对照。价格实时可用时刻、竞价量映射及 09:25–09:30 现场验收未通过，默认关闭；`/auction-benchmark` 仍返回 `source_unavailable`。 | 旧盘前风向标也走 Fuyao 专题名单，不是 TickFlow 接口。原名单规则不能由 GXQuotes 原始行情自动推出。 |
 | 公告、新闻、研报索引 | AKShare 可选扩展采集器。 | 资讯扩展；不属于九项行情路由，也不是旧 TickFlow SDK 的直接映射。 |
 
 专题现状见[接口清单](../market-data-interface-catalog.md)、[复盘专题](../gxquotes-market-recap.md)与[竞价验收](../validation/gxquotes-auction-scan-acceptance.md)。

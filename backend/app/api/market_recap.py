@@ -7,7 +7,7 @@
   GET  /reports                历史复盘列表
   POST /reports                保存一条复盘报告
   DELETE /reports/{report_id}  删除一条复盘报告
-  GET  /dragon-tiger           龙虎榜三榜 (GXQuotes 能力未核验，明确不可用)
+  GET  /dragon-tiger           龙虎榜总榜、机构榜与营业部榜 (AKShare)
   GET  /auction-benchmark      盘前风向标 (GXQuotes 能力未核验，明确不可用)
 """
 from __future__ import annotations
@@ -39,7 +39,7 @@ def get_dragon_tiger(
     request: Request,
     date: str | None = Query(default=None, description="复盘目标日 YYYY-MM-DD, 缺省取最近已发布交易日"),
 ):
-    """龙虎榜三榜。GXQuotes 能力未核验，返回 source_unavailable。
+    """龙虎榜三榜，完整日榜或标明真实日期的上一期。
     """
     target = None
     if date:
@@ -48,7 +48,7 @@ def get_dragon_tiger(
         except ValueError:
             raise HTTPException(400, f"date 格式应为 YYYY-MM-DD, 收到: {date}")
     return dragon_tiger.get_dragon_tiger(
-        request.app.state.repo.store.data_dir, target
+        request.app.state.repo, target
     )
 
 

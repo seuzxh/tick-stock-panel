@@ -28,8 +28,8 @@ def client(tmp_path, monkeypatch):
 def test_endpoint_reports_unavailable(client, endpoint, query):
     response = client.get(f'/api/market-recap/{endpoint}{query}')
     assert response.status_code == 200
-    assert response.json()['state'] == 'source_unavailable'
-    assert 'GXQuotes' in response.json()['message']
+    assert response.json()['state'] == ('source_unavailable' if endpoint == 'auction-benchmark' else 'no_data')
+    assert ('GXQuotes' if endpoint == 'auction-benchmark' else '交易日') in response.json()['message']
 
 
 @pytest.mark.parametrize('endpoint', ['dragon-tiger', 'auction-benchmark'])

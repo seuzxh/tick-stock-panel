@@ -44,7 +44,7 @@ def _local_trading_days(data_dir: Path) -> list[date]:
 
 
 def _number(value, *, optional=False, count=False):
-    if optional and value is None:
+    if optional and (value is None or (isinstance(value, float) and math.isnan(value))):
         return None
     if isinstance(value, bool):
         raise ValueError("invalid number")
@@ -78,8 +78,11 @@ def _normalize_day(data: dict, day: date, *, percent: bool) -> dict:
                 raise ValueError("missing name")
             item = {'name': name, 'trade_date': day.isoformat()}
             for field in ('buy_value', 'sell_value', 'net_value'):
-                item[field] = _number(row[field])
-            if item['buy_value'] < 0 or item['sell_value'] < 0:
+                # AKShare emits NaN for a brokerage side with no listed stocks.
+                missing_side = (key == 'brokerages' and field != 'net_value'
+                                and row.get(field.replace('_value', '_stock_count')) == 0)
+                item[field] = _number(row[field], optional=missing_side)
+            if any(item[f] is not None and item[f] < 0 for f in ('buy_value', 'sell_value')):
                 raise ValueError("negative gross amount")
             if key == 'brokerages':
                 code = row['code']
@@ -223,5 +226,7 @@ def build_recap_context(repo: MarketRepository, target: date | None = None) -> s
                          f"上榜原因：{row['listing_reason'] or '未知'}")
     lines.append('营业部（日汇总，不代表逐股席位净额）：')
     for row in result['brokerages']['brokerage_items'][:5]:
-        lines.append(f"{row['name']}，买入 {row['buy_value']:.2f}，卖出 {row['sell_value']:.2f}，净额 {row['net_value']:.2f}")
+        buy = '—' if row['buy_value'] is None else f"{row['buy_value']:.2f}"
+        sell = '—' if row['sell_value'] is None else f"{row['sell_value']:.2f}"
+        lines.append(f"{row['name']}，买入 {buy}，卖出 {sell}，净额 {row['net_value']:.2f}")
     return '\n'.join(lines)

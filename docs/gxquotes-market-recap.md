@@ -1,107 +1,74 @@
-# 龙虎榜与竞价基准处置
+# 龙虎榜与竞价专题状态
 
-QUANT-147，核验日期 2026-11-28。
-结论：两项能力尚未核验，关闭取数入口。
-接口、页面和复盘摘要均明确说明不可用。
-不声明 GXQuotes 永久不支持这些能力。
+2026-12-07：龙虎榜已接入 AKShare / 东方财富的总榜、机构榜和每日营业部汇总。竞价基准仍明确不可用；本次不改竞价扫描或恢复退役来源。
 
-## 输入与来源
+实现基线：`ba69ccc09ef428848e93c56d37908319d2423276`。在 `feat/akshare-dragon-tiger` 独立 worktree 实施，覆盖计划中旧分支名称。设计与范围见[设计说明](superpowers/specs/2026-12-07-market-special-data-recovery-design.md)及[实施计划](superpowers/plans/2026-12-07-akshare-dragon-tiger.md)。
 
-- TSP 基准：`2b1dfeedb56499ac1bf483f0802085df210ca8a1`。
-- 方案：`2b9be6adb4c70c75667d8064c9d60033c9109e3e` 的 `docs/gxquotes-integration-research.md`，第 2.2、6 节。
-- 能力清单：`ee8d02ce03e2e3779f36a6ff5abd2344a19d72b1` 的 `docs/gxquotes-capability-matrix.md`。
-- GXQuotes：`2bbda33a940d6a53a1a5a0ece12191add03a4541`。
-- 文档依据：[接口功能清单](https://github.com/seuzxh/GXQuotes/blob/2bbda33a940d6a53a1a5a0ece12191add03a4541/docs/API/接口功能清单.md)。本次经 GitHub API 读取固定版本。
+## 来源与契约
 
-项目要求未支持能力明确不可用。
-本单范围允许无证据时关闭入口。
-本次未请求真实行情网关，不假造接口号或样本。
+- 源码安装需 Python 3.11.5+ 和 `open-data` 可选依赖，使用固定 AKShare 1.20.74；插件未加载或缺少方法时显式降级。
+- 专题通过已加载的 `get_provider('akshare').get_dragon_tiger_day(date)` 请求，不随九项通用行情路由切换，不声明新的 `dragon_tiger` dataset。
+- SDK 三接口：`stock_lhb_detail_em`、`stock_lhb_jgmmtj_em`、`stock_lhb_hyyyb_em`。各接口的起止日期相同；复用 SDK 对全部返回页的遍历，没有逐股席位 N+1 查询。整组三榜共用一个可取消的隔离工作进程，30 秒超时；SDK 日志与异常原文不会传给 API。
+- REST 入口仍是 `GET /api/market-recap/dragon-tiger?date=YYYY-MM-DD`，非法日期仍为 HTTP 400，其余业务状态为 HTTP 200。默认日期为北京时间今天。
+- `all`、`org` 保留 `stock_items/count/stock_count/trade_date`，新增 `skipped_count`；`count` 为原始行数，`stock_count` 为原始代码去重数，均在市场映射过滤前计数。
+- 按本地 `repo.get_instruments()` 的完整证券代码唯一匹配交易所，未知或多义代码跳过并报告数量；不按代码前缀猜市场。缓存命中也重新匹配目录。
+- 同股不同原因分别保留，`listing_reason` 为原始原因；仅明确日榜或连续三个交易日时赋 `range_days=1/3`，否则为空并显示“未知”。各行资金可能重叠，不应相加解释为市场总资金流。
+- 金额为元；涨跌幅、净买额占总成交比从百分数除以 100，REST 与新缓存均为小数比率。机构榜的买入、卖出和净额均指机构口径，不按股票代码和总榜做不确定的原因连接。
+- `brokerages.brokerage_items` 包含营业部正式名称、代码、买入/卖出/净额和买卖股票数，按净额排序。代码不保证唯一，保留各行。某侧股票数为零时允许该侧缺失金额为 `null`，界面和 AI 显示“—”，不凭空填零。净额及非零股票数对应的金额必须有效。
+- `hot_money` 仅在前端类型中保留为旧客户端可选字段；AKShare 响应不填充，不推导游资别名、关联股票或逐股净额。
 
-## 逐入口决策
+## 完整性、缓存与状态
 
-| 入口 | 旧来源 | GXQuotes 证据与缺口 | 当前行为 |
-| --- | --- | --- | --- |
-| `GET /api/market-recap/dragon-tiger` | fuyao 的 `dragon_tiger` 三榜 | 项目接口清单未列龙虎榜；无三榜字段、席位、榜单日期的验证样本 | 返回 `source_unavailable`，附龙虎榜未核验说明 |
-| `GET /api/market-recap/auction-benchmark` | fuyao 的 `short_term_benchmark` | `10001` 提供单标的竞价分时；未证明提供筛选名单、规则及标签 | 返回 `source_unavailable`，附竞价基准未核验说明 |
-| 复盘页龙虎榜卡片 | 上述龙虎榜接口 | 同上 | 展示后端说明；移除启用 fuyao 的引导 |
-| 异动页盘前风向标 | 上述竞价基准接口 | 同上 | 明确不可用；未取得数据时不展示旧名单回测说明 |
-| `market_recap.recap_market_stream` 的两个摘要调用 | 两个服务的 `build_recap_context` | 同上 | 提供缺口说明，不读取旧缓存，不生成虚构榜单摘要 |
+新缓存目录为 `data_dir/dragon_tiger_akshare/date=YYYY-MM-DD.json`，含 `schema_version=1/source/rate_unit/trade_date/fetched_at/all/org/brokerages`。缓存保存经过校验且已转换为小数比率的三组行，HTTP 层再组织为上述榜单对象；不是上游原始响应。临时文件与目标文件在同一目录，写完、刷新后原子替换。读取重做日期、来源、版本、数值及三榜完整性校验；坏文件不当成成功缓存。旧 `data/dragon_tiger/` 不读取、不删除、不迁移。
 
-`10001` 的 `pre_market` 提供参考价和配对量。
-这些数据不能等价替换服务端筛选名单。
-能力清单中的竞价分时样本不证明竞价基准可用。
-独立全市场竞价扫描扩展不属于本单。
+总榜必须非空，三榜结构完整且所有行的日期一致。机构榜或营业部榜只有在完整带日期的总榜成功时才允许结构完整的零行。总榜空、裸空 DataFrame、当日 `TypeError` 均无法证明已经发布，不能写成“当日无上榜”。当前 SDK 不能可靠区分未发布与其他 `TypeError`，统一保守提示“可能尚未发布或请求失败”。
 
-## 代码与兼容
+| 状态 | 判据 |
+| --- | --- |
+| `ok` | 目标日本地已知交易日的完整日榜或该日有效缓存 |
+| `fallback_prev` | 目标日未取得完整日榜或为非交易日，返回不晚于目标日的上一期完整榜单，明确真实日期 |
+| `no_data` | 目标日及以前没有本地交易日，也没有有效候选缓存日期；不等于零只上榜 |
+| `source_unavailable` | 有候选日期，但插件不可用、请求失败、未发布或校验失败，且找不到可用榜单 |
 
-属于 L3：直接关闭已有服务内的直连逻辑。
-现有插件不能拦截这些服务及其缓存读取。
-无需新增依赖、路由、配置或通用抽象。
+候选日期来自本地日 K 分区与新源缓存。一次请求最多尝试三个本地交易日的上游抓取，此后仍可读取更早成功缓存；无缓存且需要更早日期时显式选择日期。不会猜测节假日或拉取目标日之后的数据。缓存命中不请求网络；失败不覆盖成功文件。只读文件系统下仍可返回已验证的完整内存结果，但不会持久化。并发写入各自使用唯一临时文件，读取者只看到完整快照；不在实时线程内执行这些请求。
 
-保留两个 `get_*` 和 `build_recap_context` 函数签名。
-沿用 HTTP 200 和现有 `source_unavailable` 状态。
-`message` 已在前端类型中定义，无须新增字段。
-日期格式错误仍返回 HTTP 400。
-返回结果不含名单、收益或行情日期。
+前端集中查询键为 `QK.dragonTiger(date)`，含 `akshare-v1` 来源隔离；保留五分钟 staleTime，切换日期使用独立查询。旧前端刷新后加载新卡片。AI 使用市场总览实际解析的复盘日期，通过线程调用同一服务；只引用成功日榜及真实日期，回退时明确上一期，不把缺口编成当日结论。已保存的历史 AI 报告不改写。
 
-关闭旧源加载、跨日回退和旧 JSON 缓存读写。
-已有缓存留在原位置，不删除或迁移用户数据。
-前端查询键加入 `gxquotes-unverified`，隔离内存旧结果。
-已打开的旧前端需刷新后加载新版本。
-已保存的历史复盘报告保持原样。
+## 实际验证
 
-`dragon_tiger._local_trading_days` 保留。
-`ext_pull.backfill_history` 仍依赖该日期扫描函数。
-已验证扩展数据回填兼容性。
-其他旧源插件本身保留，未更改无关调用。
+2026-12-07 在独立工作区授权只读抽样，未读取用户数据目录、未调用行情网关、未保存原始响应：
 
-## 验证证据
+| 2026-12-04 榜单 | 行数 | 去重代码 | 日期/名称/金额核验 |
+| --- | ---: | ---: | --- |
+| 总榜 | 87 | 76 | 全部日期一致、名称非空、买卖差与净额一致 |
+| 机构榜 | 50 | 46 | 同上 |
+| 营业部 | 237 | 234 | 同上；36 行买入金额为空、42 行卖出金额为空，对应股票数均为零 |
 
-测试日期 2026-11-28；全部使用隔离临时目录及替身。
-复用已安装的测试环境，没有新增依赖。
-以下命令在仓库根目录执行，前端命令除外。
+金额关系容差为 1 元，缺失侧仅在关系核验中按零参与，缓存和响应仍保留 `null`。总榜涨跌幅除以 100 的数值核验通过。样本不证明所有历史日期覆盖、持续可访问性或上游最终更正版本。
+
+执行命令（仓库根目录）：
 
 ```bash
-PYTHONPATH=backend python -m pytest \
-  backend/tests/test_dragon_tiger.py \
-  backend/tests/test_auction_benchmark.py \
-  backend/tests/test_market_recap_prompt.py \
-  backend/tests/test_ext_pull_pagination.py -q
-
-python -m ruff check \
-  backend/app/services/dragon_tiger.py \
-  backend/app/services/auction_benchmark.py \
-  backend/app/api/market_recap.py \
-  backend/tests/test_dragon_tiger.py \
-  backend/tests/test_auction_benchmark.py \
-  --per-file-ignores 'backend/app/api/market_recap.py:B904'
-
+uv run --directory backend --extra dev --extra open-data pytest \
+  tests/test_akshare_dragon_tiger.py tests/test_dragon_tiger.py \
+  tests/test_auction_benchmark.py tests/test_market_recap_prompt.py \
+  tests/test_ext_pull_pagination.py tests/test_open_data_plugins.py \
+  tests/test_akshare_financials.py -q
+pnpm --dir frontend exec vitest run src/custom/review/DragonTiger.nullThscode.test.tsx
+pnpm --dir frontend build
 git diff --check
-
-# frontend/ 下
-pnpm exec vitest run \
-  src/custom/review/DragonTiger.nullThscode.test.tsx \
-  src/custom/abnormal/BenchmarkCard.test.tsx
-pnpm build
 ```
 
-- 已验证：修复前两组新回归测试为 `26 failed, 4 passed`。
-- 已验证：修复后后端 `52 passed`。
-- 已验证：正常、空响应、异常旧源均不加载；旧成功缓存不返回且不改写。
-- 已验证：默认日期、历史日、周末、非法日期及不存在的数据目录。
-- 已验证：两个 HTTP 入口和复盘摘要均显式说明缺口。
-- 已验证：前端 `5 passed`，包含原有空证券代码兼容测试。
-- 已验证：静态检查在上述基线豁免下通过；`git diff --check` 通过。
-- 原始 Ruff：API 文件有 3 条 `B904`。基准版本同样有这 3 条，本次未引入；豁免只在命令中使用，未修改检查配置。
-- 前端测试有既有 React Router 提示及 jsdom `window.scrollTo` 提示，断言通过。
-- 已验证：`pnpm build` 退出码 0；资源块体积提示不构成失败。
+- 后端上述定向与相邻插件回归：133 passed。包括三榜失败、字段/单位/日期、零行判据、未知/多义市场、同股多原因、历史/周末回退、未来缓存隔离、旧缓存隔离、并发完整发布、只读磁盘、REST 和 AI 日期传递。
+- 前端组件：8 passed。新增场景先失败再通过；保留旧空 `thscode` 渲染与点击兼容。Vitest 有既有 React Router 和 jsdom `window.scrollTo` 提示。
+- `pnpm build` 成功；保留既有 Browserslist 过期和大资源块提示。
+- Ruff 对改动范围检查通过，命令级仅豁免基线已存在的 API 三条 `B904` 及 `market_recap.py` 的 `UP035/I001/RUF100`；没有修改项目检查配置。`git diff --check` 通过。
+- Chromium 中使用合成数据检查收起/展开、总榜/营业部切换及窄屏布局；组件测试覆盖排序和不丢行；无页面异常或页面级横向溢出。截图仅含合成数据：[修改前总榜](superpowers/evidence/akshare-dragon-tiger/before-stocks.png)、[修改前第三页](superpowers/evidence/akshare-dragon-tiger/before-brokerages.png)、[浅色总榜多原因](superpowers/evidence/akshare-dragon-tiger/after-light-stocks.png)、[深色营业部](superpowers/evidence/akshare-dragon-tiger/after-dark-brokerages.png)、[窄屏营业部](superpowers/evidence/akshare-dragon-tiger/after-narrow-brokerages.png)。
 
-## 未验证与回滚
+## 兼容边界与剩余风险
 
-- 未验证：真实 GXQuotes 龙虎榜、竞价筛选名单及授权范围。
-- 未验证：浏览器截图、真实页面联调及全链路测试。
-- 未部署；部署另行确认。全链路交给 QUANT-124。
-- 上游升级应复核两个服务入口、页面查询键及日期扫描调用。
-- 后续启用需补齐接口、字段、样本、错误语义和来源隔离测试。
-- 回滚可回退本单代码提交；旧缓存与数据库未改动。
-- 回退旧实现会恢复旧源访问，须重新评估项目禁止回退要求。
+本次属于 L3 小范围接线：修改既有服务/API 调用参数、插件专题方法、卡片和 API 类型；不新增通用路由、用户偏好或数据库迁移。旧竞价基准仍返回 `source_unavailable`，独立竞价扫描保持原状；不再把两者统称为已恢复。
+
+未部署，未在用户真实证券目录或生产 AI 模型上联调；浏览器检查使用合成样本，真实接口仅做只读字段验证。未执行全仓测试、跨操作系统 GUI 验证或长时限流实验。上游首份完整榜单缓存后不自动覆盖后续更正；冷缓存回退最多三次网络请求（单次 30 秒）。总榜真实零行因缺少发布证据会保守显示不可用，这是明确限制。
+
+上游升级须复核 AKShare 中文字段、分页、缺失值、日期语义，及 `get_dragon_tiger(repo, target)` / `build_recap_context(repo, target)` 的调用方。`_local_trading_days` 保留供扩展回填使用。回滚本次提交会恢复龙虎榜不可用提示，新缓存可留存；不需要删除用户数据，也不会重启退役来源。分支只推送 fork，不合并、不部署。

@@ -33,7 +33,7 @@
 | 指数与 ETF | ETF 目录、日 K、按码快照 | `10006`（HSEFUND）、`10002`、`10000`，快照用 `get_realtime_symbols` | 同上，按 ETF 身份独立存储 | 复用 M01、M02、M04 |
 | 指数与 ETF | 普通指数成分、权重、调样历史 | 需另验指数编制方口径，板块成员无法替代 | 按生效日期留存版本 | 部分指数可查成分，权重及完整调样历史未核验 |
 | 板块与专题 | X01–X03 板块目录、成分、个股归属 | [10007 / 906](gxquotes/board-catalog.md)、[10005](gxquotes/board-members.md)、[10000 / 900、901、923](gxquotes/stock-board-relations.md) | 每日或变更时全量核对 | 已有可选方法，未自动发布 |
-| 板块与专题 | X05–X06 龙虎榜、竞价基准、资金流、排行 | 复盘服务和扩展表分开核验，见 §5 | 按竞价时段、收盘或专题要求 | 龙虎榜、竞价基准当前不可用 |
+| 板块与专题 | X05–X06 龙虎榜、竞价基准、资金流、排行 | 复盘服务和扩展表分开核验，见 §5 | 按竞价时段、收盘或专题要求 | 龙虎榜已接入 AKShare；竞价基准仍不可用 |
 | 公告与资讯 | 公司公告、个股新闻、市场快讯、研报索引 | 见[免费补源核对](#free-sources) | 公告按披露时间增量，快讯滚动采集，研报每日 | 由可选扩展采集器保存来源、时间和链接 |
 
 M01–M09 是 [工作台注册表](../backend/app/data_providers/capabilities.py) 中的 **9 个通用能力**，X01–X06 是 §5 的扩展需求。按资产或用途重复列出的入口只计一次。独立研究引擎另按 §6 验收版本、可知时间和覆盖范围。
@@ -251,7 +251,7 @@ BaoStock 的 `adj_factor` 适用于沪深 A 股。匿名只读查询 `query_adju
 | X02 | 板块成分 | GXQuotes `get_board_members(category, code)`；Fuyao 目录→逐板块成员 fanout | 验证完整成员快照、退板/空板及页间变化；不能只追加而不移除旧成员 |
 | X03 | 个股所属板块 | GXQuotes `get_stock_boards(symbols)`；Fuyao fanout 反转为股票→板块名称列表 | 保留来源、类别和代码；显示名称不能作为跨供应商唯一 ID |
 | X04 | 交易日历 | Fuyao `trading_days()`，`trading_day` 专用服务消费 | 未纳入通用矩阵；覆盖范围外返回未知，不能从“无 K 线”推断休市 |
-| X05 | 龙虎榜、集合竞价基准 | Fuyao Provider 保留 `dragon_tiger/short_term_benchmark` 方法 | 当前复盘服务未将它们作为可用通用来源；见下方状态说明 |
+| X05 | 龙虎榜、集合竞价基准 | AKShare 日榜专题；旧竞价基准仍关闭 | 总榜、机构榜、营业部榜已接通；独立于通用行情路由 |
 | X06 | 资金流、排行等其他扩展表 | 通用扩展数据配置与拉取机制可承接 | 按具体导入配置确认字段和来源；不是已注册的统一行情能力，也不能据此声称已接入全部专题数据 |
 
 板块现状：Fuyao 内置概念/行业预设位于 [ext_presets.py](../backend/app/services/ext_presets.py)，使用 `/api/a-share-index/catalog/ths-index-list` 与 `/api/a-share-index/constituents/ths-stock-list`，由 [fanout](../backend/app/services/ext_fanout.py) 反转映射，再进入扩展数据流程。GXQuotes 的三个方法已经实现，但尚无通用矩阵项、自动刷新和发布任务；仅安装插件不会替换现有板块表。
@@ -260,11 +260,11 @@ GXQuotes 板块身份使用 `gxquotes:<category>:<code>` 和原生市场信息�
 
 日历现状：工作台 [trading_day.py](../backend/app/services/trading_day.py) 在工作日仅消费已配置的 Fuyao 日历，周末直接判休市；GXQuotes 指数日线只提供行情日期线索。独立研究调度另使用日历预设，两者不能混称同一个 Provider 接口。
 
-复盘现状：[dragon_tiger.py](../backend/app/services/dragon_tiger.py) 与 [auction_benchmark.py](../backend/app/services/auction_benchmark.py) 当前均返回 `state="source_unavailable"`，说明 GXQuotes 对应能力未核验，并禁止读取旧源或旧缓存。保留 Fuyao Client 方法不代表宿主仍在调用，切换 `realtime` 不会恢复龙虎榜或竞价专题；恢复需要单独核验接口并接通消费链路。
+复盘现状：`dragon_tiger.py` 已通过 AKShare 三接口恢复总榜、机构榜和营业部榜，使用按来源隔离的原子日缓存及有真实日期的回退；旧缓存不读取。`auction_benchmark.py` 仍返回 `source_unavailable`，不恢复退役来源。切换 `realtime` 不改变这两个专题。完整状态、缺失值、缓存与验收证据见[龙虎榜与竞价专题状态](gxquotes-market-recap.md)。
 
 ### 龙虎榜与竞价专题补源核对（2026-12-07）
 
-**龙虎榜。**【文档确认】[AKShare 龙虎榜接口文档](https://akshare.akfamily.xyz/data/stock/stock_flow.html)提供 `stock_lhb_detail_em(start_date, end_date)`，字段含代码、上榜日、买卖额、净买额及上榜原因；`stock_lhb_jgmmtj_em(start_date, end_date)` 提供买卖机构数、机构买卖总额及净额；`stock_lhb_stock_detail_em(symbol, date, flag)` 提供个股买卖席位明细。三者的数据源均为东方财富公开页面。【实测确认】2026-12-07 在项目 Python 环境调用 AKShare 1.20.74：查询 2026-12-04 的总榜返回 87 行、76 个证券代码，机构统计返回 50 行、46 个证券代码，两表关键代码、名称、买卖和净额字段均无空值。查询 000066 的上榜日期确认含 2026-12-04，再分别查询买入、卖出席位，各返回 5 行，字段包括席位名称、买卖额、净额和上榜类型。该样本只能证明上述接口与日期可用，不代表长期稳定或所有日期覆盖。项目现有[三榜契约](../frontend/src/lib/api.ts)中的 `all` 与 `org` 可由这些字段映射；`hot_money` 的游资名称、席位归属和席位对应股票净额**没有直接等价字段**，需另建有来源的席位映射并按个股席位明细聚合，不能把普通营业部直接命名为游资。本次总榜同股同日重复代码 11 行，机构榜重复 4 行；聚合前要按日期、股票及上榜类型识别，避免重复计数。2026-12-07 北京时间约 11:55 查询当日总榜和机构榜，两函数均因上游结果为空抛出 `TypeError`；接入层须把尚未发布与真正请求失败区分，并按最近已发布交易日回退。AKShare 本身无需积分；上游访问稳定性和数据使用权限仍需按部署用途核对。
+**龙虎榜。**【文档确认】[AKShare 龙虎榜接口文档](https://akshare.akfamily.xyz/data/stock/stock_flow.html)提供 `stock_lhb_detail_em(start_date, end_date)`，字段含代码、上榜日、买卖额、净买额及上榜原因；`stock_lhb_jgmmtj_em(start_date, end_date)` 提供买卖机构数、机构买卖总额及净额；`stock_lhb_stock_detail_em(symbol, date, flag)` 提供个股买卖席位明细。三者的数据源均为东方财富公开页面。【实测确认】2026-12-07 在项目 Python 环境调用 AKShare 1.20.74：查询 2026-12-04 的总榜返回 87 行、76 个证券代码，机构统计返回 50 行、46 个证券代码，两表关键代码、名称、买卖和净额字段均无空值。查询 000066 的上榜日期确认含 2026-12-04，再分别查询买入、卖出席位，各返回 5 行，字段包括席位名称、买卖额、净额和上榜类型。该样本只能证明上述接口与日期可用，不代表长期稳定或所有日期覆盖。项目现有[三榜契约](../frontend/src/lib/api.ts)中的 `all` 与 `org` 可由这些字段映射；`hot_money` 的游资名称、席位归属和席位对应股票净额**没有直接等价字段**，需另建有来源的席位映射并按个股席位明细聚合，不能把普通营业部直接命名为游资。本次总榜同股同日重复代码 11 行，机构榜重复 4 行；当前实现保留每个日期、股票及上榜原因的行，分别给出行数和去重证券数，不叠加各原因资金。2026-12-07 北京时间约 11:55 查询当日总榜和机构榜，两函数均因上游结果为空抛出 `TypeError`；当前 SDK 无法可靠区分这一 `TypeError` 与其他失败；接入层不宣称当日无数据，统一提示未取得完整榜单并按已知交易日或成功缓存回退。AKShare 本身无需积分；上游访问稳定性和数据使用权限仍需按部署用途核对。
 
 **竞价原始数据。**【文档确认】官方《行情3.0接口总览_v207》「分时接口」和《通用业务接口文档_v197》「分时接口（单股票）/参数格式说明」定义 `Action=10001`、`trendtypes=46`（集合竞价分时）、`code`、`market`、`date`、`daycount`；《行情3.0股票属性ID_v1.229》§2 定义属性 46 `CallTrend`、4 `PreClose`、18 `RefPrice`、579 `CallInfo`、788 `CallTurnoverRa`、789 `CallTurnover`，§1.2 定义价格÷10⁶、金额÷10⁴、百分比÷10⁵为小数。单次分时记录上限 1500 条。`Action=10000` 可按股票批量请求当前的 4/18/788/789；历史竞价仍需按证券和日期核验。
 
@@ -274,8 +274,8 @@ GXQuotes 板块身份使用 `gxquotes:<category>:<code>` 和原生市场信息�
 
 | 现有功能 | 本次验证后的替换结论 |
 | --- | --- |
-| 龙虎榜总榜、机构榜 | AKShare 函数已实测可取关键数据；可以作为替换数据源，但需保留上榜原因、处理同股多行与市场代码映射，宿主服务目前仍未接线 |
-| 龙虎榜游资榜 | 席位买卖明细已实测；缺可验证的游资别名和席位归属，无法按现有 `hot_money` 语义直接替换 |
+| 龙虎榜总榜、机构榜 | AKShare 函数已实测可取关键数据；可以作为替换数据源，但需保留上榜原因、处理同股多行与市场代码映射，宿主服务现已接线，按本地目录唯一匹配；不确定市场的行跳过并报告 |
+| 龙虎榜第三页 | 现为营业部榜，使用 `stock_lhb_hyyyb_em` 正式名称和日汇总；237 行 / 234 个代码，保留重复代码各行。不填充 `hot_money`，不虚构逐股净额 |
 | GXQuotes 竞价原始序列 | 两只沪深股票同日各取到 201 条竞价分时；可作为新竞价扫描的数据基础，完整市场覆盖与历史留存尚未验证 |
 | 原同花顺风向标名单 | GXQuotes 未提供筛选结果和规则，不能等价替换；需要另定选股规则并重新回测，历史样本不足时不能沿用旧 60 日绩效文案 |
 

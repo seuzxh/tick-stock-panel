@@ -292,3 +292,16 @@ def test_rest_returns_success_fallback_and_sanitized_failure(daily_repo, monkeyp
         assert response.status_code == 200
         assert response.json()['state'] == 'source_unavailable'
         assert 'private' not in response.text
+
+
+@pytest.mark.parametrize('side', ['buy', 'sell'])
+def test_brokerage_zero_stock_side_can_have_missing_amount_without_inventing_zero(daily_repo, monkeypatch, side):
+    from app.data_providers import custom
+    data = day_rows()
+    data['brokerages'][0][f'{side}_value'] = float('nan')
+    data['brokerages'][0][f'{side}_stock_count'] = 0
+    monkeypatch.setattr(custom, 'get_provider', lambda _: Mock(get_dragon_tiger_day=lambda day: data))
+    result = dragon_tiger.get_dragon_tiger(daily_repo, date(2026, 12, 4))
+    assert result['state'] == 'ok'
+    assert result['brokerages']['brokerage_items'][0][f'{side}_value'] is None
+    assert '—' in dragon_tiger.build_recap_context(daily_repo, date(2026, 12, 4))

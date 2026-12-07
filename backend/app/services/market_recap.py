@@ -216,7 +216,7 @@ def _build_user_prompt(overview: dict, news: list[dict], focus: str, lhb_context
         _build_sector_block(overview.get("industry_rank"), "行业"),
     ]
 
-    # 龙虎榜资金动向 (fuyao 数据源, 摘要自带数据日期; 无数据源/失败时为空不占段)
+    # 龙虎榜资金动向：摘要带真实日期，缺少完整榜单时明确说明。
     if lhb_context:
         parts.extend([
             "",

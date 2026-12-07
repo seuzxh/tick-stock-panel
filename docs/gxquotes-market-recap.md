@@ -14,7 +14,7 @@
 - 按本地 `repo.get_instruments()` 的完整证券代码唯一匹配交易所，未知或多义代码跳过并报告数量；不按代码前缀猜市场。缓存命中也重新匹配目录。
 - 同股不同原因分别保留，`listing_reason` 为原始原因；仅明确日榜或连续三个交易日时赋 `range_days=1/3`，否则为空并显示“未知”。各行资金可能重叠，不应相加解释为市场总资金流。
 - 金额为元；涨跌幅、净买额占总成交比从百分数除以 100，REST 与新缓存均为小数比率。机构榜的买入、卖出和净额均指机构口径，不按股票代码和总榜做不确定的原因连接。
-- `brokerages.brokerage_items` 包含营业部正式名称、代码、买入/卖出/净额和买卖股票数，按净额排序。代码不保证唯一，保留各行。某侧股票数为零时允许该侧缺失金额为 `null`，界面和 AI 显示“—”，不凭空填零。净额及非零股票数对应的金额必须有效。
+- `brokerages.brokerage_items` 包含营业部正式名称、代码、买入/卖出/净额和买卖股票数，按净额排序。代码不保证唯一，保留各行。某侧股票数为零时允许该侧缺失金额为 `null`，界面和 AI 显示“—”，不凭空填零。净额及非零股票数对应的金额必须有效。三榜发布与读缓存时均校验买入减卖出等于净额，容差 1 元；缺失的零股票侧仅在校验中按零参与。
 - `hot_money` 仅在前端类型中保留为旧客户端可选字段；AKShare 响应不填充，不推导游资别名、关联股票或逐股净额。
 
 ## 完整性、缓存与状态
@@ -27,12 +27,12 @@
 | --- | --- |
 | `ok` | 目标日本地已知交易日的完整日榜或该日有效缓存 |
 | `fallback_prev` | 目标日未取得完整日榜或为非交易日，返回不晚于目标日的上一期完整榜单，明确真实日期 |
-| `no_data` | 目标日及以前没有本地交易日，也没有有效候选缓存日期；不等于零只上榜 |
+| `no_data` | 目标日及以前没有本地交易日，也没有新源缓存候选日期；不等于零只上榜 |
 | `source_unavailable` | 有候选日期，但插件不可用、请求失败、未发布或校验失败，且找不到可用榜单 |
 
 候选日期来自本地日 K 分区与新源缓存。一次请求最多尝试三个本地交易日的上游抓取，此后仍可读取更早成功缓存；无缓存且需要更早日期时显式选择日期。不会猜测节假日或拉取目标日之后的数据。缓存命中不请求网络；失败不覆盖成功文件。只读文件系统下仍可返回已验证的完整内存结果，但不会持久化。并发写入各自使用唯一临时文件，读取者只看到完整快照；不在实时线程内执行这些请求。
 
-前端集中查询键为 `QK.dragonTiger(date)`，含 `akshare-v1` 来源隔离；保留五分钟 staleTime，切换日期使用独立查询。旧前端刷新后加载新卡片。AI 使用市场总览实际解析的复盘日期，通过线程调用同一服务；只引用成功日榜及真实日期，回退时明确上一期，不把缺口编成当日结论。已保存的历史 AI 报告不改写。
+前端集中查询键为 `QK.dragonTiger(date)`，含 `akshare-v1` 来源隔离；浏览器端点超时为 100 秒，覆盖后端三次 30 秒请求和 10 秒余量；保留五分钟 staleTime，切换日期使用独立查询。旧前端刷新后加载新卡片。AI 使用市场总览实际解析的复盘日期，通过线程调用同一服务；只引用成功日榜及真实日期，回退时明确上一期，不把缺口编成当日结论。已保存的历史 AI 报告不改写。
 
 ## 实际验证
 
@@ -54,15 +54,16 @@ uv run --directory backend --extra dev --extra open-data pytest \
   tests/test_auction_benchmark.py tests/test_market_recap_prompt.py \
   tests/test_ext_pull_pagination.py tests/test_open_data_plugins.py \
   tests/test_akshare_financials.py -q
-pnpm --dir frontend exec vitest run src/custom/review/DragonTiger.nullThscode.test.tsx
+pnpm --dir frontend exec vitest run src/custom/review/DragonTiger.nullThscode.test.tsx src/lib/api.dragonTiger.test.ts
 pnpm --dir frontend build
 git diff --check
 ```
 
-- 后端上述定向与相邻插件回归：133 passed。包括三榜失败、字段/单位/日期、零行判据、未知/多义市场、同股多原因、历史/周末回退、未来缓存隔离、旧缓存隔离、并发完整发布、只读磁盘、REST 和 AI 日期传递。
-- 前端组件：8 passed。新增场景先失败再通过；保留旧空 `thscode` 渲染与点击兼容。Vitest 有既有 React Router 和 jsdom `window.scrollTo` 提示。
+- 后端上述定向与相邻插件回归：139 passed。包括三榜失败、字段/单位/日期、零行判据、未知/多义市场、同股多原因、历史/周末回退、未来缓存隔离、旧缓存隔离、并发完整发布、只读磁盘、REST 和 AI 日期传递。
+- 前端组件与请求封装：10 passed。新增场景先失败再通过；模拟计时器验证 90 秒后回退响应仍能返回、100 秒超时仍能终止请求；保留旧空 `thscode` 渲染与点击兼容。Vitest 有既有 React Router 和 jsdom `window.scrollTo` 提示。
 - `pnpm build` 成功；保留既有 Browserslist 过期和大资源块提示。
 - Ruff 对改动范围检查通过，命令级仅豁免基线已存在的 API 三条 `B904` 及 `market_recap.py` 的 `UP035/I001/RUF100`；没有修改项目检查配置。`git diff --check` 通过。
+- 临时 FastAPI 真实 REST + Vite 卡片联调通过：加载、日期切换、排序、三榜切换、回退真实日期、刷新、无本地交易日、源不可用、传输错误和重试控件；后端数据来自替身与隔离临时目录。
 - Chromium 中使用合成数据检查收起/展开、总榜/营业部切换及窄屏布局；组件测试覆盖排序和不丢行；无页面异常或页面级横向溢出。截图仅含合成数据：[修改前总榜](superpowers/evidence/akshare-dragon-tiger/before-stocks.png)、[修改前第三页](superpowers/evidence/akshare-dragon-tiger/before-brokerages.png)、[浅色总榜多原因](superpowers/evidence/akshare-dragon-tiger/after-light-stocks.png)、[深色营业部](superpowers/evidence/akshare-dragon-tiger/after-dark-brokerages.png)、[窄屏营业部](superpowers/evidence/akshare-dragon-tiger/after-narrow-brokerages.png)。
 
 ## 兼容边界与剩余风险
@@ -72,3 +73,11 @@ git diff --check
 未部署，未在用户真实证券目录或生产 AI 模型上联调；浏览器检查使用合成样本，真实接口仅做只读字段验证。未执行全仓测试、跨操作系统 GUI 验证或长时限流实验。上游首份完整榜单缓存后不自动覆盖后续更正；冷缓存回退最多三次网络请求（单次 30 秒）。总榜真实零行因缺少发布证据会保守显示不可用，这是明确限制。
 
 上游升级须复核 AKShare 中文字段、分页、缺失值、日期语义，及 `get_dragon_tiger(repo, target)` / `build_recap_context(repo, target)` 的调用方。`_local_trading_days` 保留供扩展回填使用。回滚本次提交会恢复龙虎榜不可用提示，新缓存可留存；不需要删除用户数据，也不会重启退役来源。分支只推送 fork，不合并、不部署。
+
+## 独立复审与修复
+
+独立只读复审基于 `ba69ccc..e7272d21`，原结论为“修改后合并”：P1 金额缺少恒等关系校验、P2 浏览器 30 秒超时早于后端回退预算。作者分别新增 6 个后端失败用例和 2 个请求封装失败用例，观察失败后修复；最新上述回归 139 / 10 项通过。坏缓存金额不能再进入榜单，零股票侧的合法缺失仍保留 `null`。修复后由作者按失败用例复核，未宣称再次独立复审或已经合并。
+
+非阻断 P3 暂缓：达到三次网络抓取上限后，服务仍可能对较早本地交易日尝试打开不存在的缓存文件；只会增加文件系统探测，不新增上游请求。后续可只遍历已枚举的缓存日期。
+
+复审未判断的独立竞价扫描属于另一计划；生产上游持续可用性需要跨日观测。此次范围仍为龙虎榜，风险已在上文记录。

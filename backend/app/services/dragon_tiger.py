@@ -84,6 +84,9 @@ def _normalize_day(data: dict, day: date, *, percent: bool) -> dict:
                 item[field] = _number(row[field], optional=missing_side)
             if any(item[f] is not None and item[f] < 0 for f in ('buy_value', 'sell_value')):
                 raise ValueError("negative gross amount")
+            # Missing zero-stock sides stay null; use zero only for reconciliation.
+            if abs((item['buy_value'] or 0) - (item['sell_value'] or 0) - item['net_value']) > 1:
+                raise ValueError("inconsistent net amount")
             if key == 'brokerages':
                 code = row['code']
                 if not isinstance(code, str) or not code.strip():

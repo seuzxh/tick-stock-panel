@@ -300,8 +300,48 @@ def test_brokerage_zero_stock_side_can_have_missing_amount_without_inventing_zer
     data = day_rows()
     data['brokerages'][0][f'{side}_value'] = float('nan')
     data['brokerages'][0][f'{side}_stock_count'] = 0
+    data['brokerages'][0]['net_value'] = -30 if side == 'buy' else 90
     monkeypatch.setattr(custom, 'get_provider', lambda _: Mock(get_dragon_tiger_day=lambda day: data))
     result = dragon_tiger.get_dragon_tiger(daily_repo, date(2026, 12, 4))
     assert result['state'] == 'ok'
     assert result['brokerages']['brokerage_items'][0][f'{side}_value'] is None
     assert '—' in dragon_tiger.build_recap_context(daily_repo, date(2026, 12, 4))
+
+
+@pytest.mark.parametrize('board', ['all', 'org', 'brokerages'])
+def test_inconsistent_net_amount_is_never_published(daily_repo, monkeypatch, board):
+    from app.data_providers import custom
+    data = day_rows()
+    data[board][0]['net_value'] += 2
+    monkeypatch.setattr(custom, 'get_provider', lambda _: Mock(get_dragon_tiger_day=lambda day: data))
+    result = dragon_tiger.get_dragon_tiger(daily_repo, date(2026, 12, 4))
+    assert result['state'] == 'source_unavailable'
+    assert not (daily_repo.store.data_dir / 'dragon_tiger_akshare/date=2026-12-04.json').exists()
+
+
+@pytest.mark.parametrize('side', ['buy', 'sell'])
+def test_missing_brokerage_side_does_not_license_wrong_net_sign(daily_repo, monkeypatch, side):
+    from app.data_providers import custom
+    data = day_rows()
+    data['brokerages'][0][f'{side}_stock_count'] = 0
+    data['brokerages'][0][f'{side}_value'] = None
+    data['brokerages'][0]['net_value'] = 60 if side == 'buy' else -60
+    monkeypatch.setattr(custom, 'get_provider', lambda _: Mock(get_dragon_tiger_day=lambda day: data))
+    assert dragon_tiger.get_dragon_tiger(daily_repo, date(2026, 12, 4))['state'] == 'source_unavailable'
+
+
+def test_cache_with_inconsistent_amounts_is_ignored_for_previous_day(daily_repo, monkeypatch):
+    import json
+
+    from app.data_providers import custom
+    dragon_tiger.get_dragon_tiger(daily_repo, date(2026, 12, 3))
+    dragon_tiger.get_dragon_tiger(daily_repo, date(2026, 12, 4))
+    cache = daily_repo.store.data_dir / 'dragon_tiger_akshare/date=2026-12-04.json'
+    corrupted = json.loads(cache.read_text())
+    corrupted['brokerages'][0]['net_value'] = -999
+    cache.write_text(json.dumps(corrupted))
+    monkeypatch.setattr(custom, 'get_provider', Mock(side_effect=TimeoutError('synthetic timeout')))
+    result = dragon_tiger.get_dragon_tiger(daily_repo, date(2026, 12, 4))
+    assert result['state'] == 'fallback_prev'
+    assert result['trade_date'] == '2026-12-03'
+    assert result['brokerages']['brokerage_items'][0]['net_value'] == 60

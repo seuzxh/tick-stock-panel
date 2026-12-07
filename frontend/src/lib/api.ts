@@ -800,9 +800,9 @@ export interface AiReviewReport {
   created_at: string
 }
 
-// ===== 龙虎榜 (fuyao 专有, 复盘页) =====
+// ===== 龙虎榜 (AKShare 专题, 复盘页) =====
 export interface DragonTigerStockItem {
-  /** 后端已归一 (缺失时由 ticker 推导); 旧缓存/异常数据源可能为 null, 消费方需兜底 */
+  /** 按本地证券目录唯一匹配；旧客户端数据可能为 null，消费方需兜底 */
   thscode: string | null
   ticker?: string | null
   name?: string | null
@@ -812,7 +812,8 @@ export interface DragonTigerStockItem {
   buy_value?: number | null   // 买入额 (元)
   sell_value?: number | null  // 卖出额 (元)
   hot_rank?: number | null    // 同花顺人气排名 (小=靠前)
-  range_days?: number | null  // 1=当日榜 3=3日榜
+  range_days?: number | null  // 仅能确认 1=当日榜 3=3日榜；未知为空
+  listing_reason?: string | null
   hot_money_net_value?: number | null
   hot_money_item_net_value?: number | null  // 游资榜 rows 专用: 该席位在该股的净买入
   org_net_value?: number | null
@@ -828,13 +829,26 @@ export interface DragonTigerHotMoney {
   rows?: DragonTigerStockItem[] | null      // 关联股票 (字段同 stock item)
 }
 
+export interface DragonTigerBrokerage {
+  code?: string
+  name: string
+  buy_value: number | null
+  sell_value: number | null
+  net_value: number
+  buy_stock_count: number
+  sell_stock_count: number
+}
+
 export interface DragonTigerPayload {
   state: 'ok' | 'fallback_prev' | 'source_unavailable' | 'no_data'
   requested_date?: string | null
   trade_date?: string | null
+  source?: string
+  fetched_at?: string
   message?: string
-  all?: { trade_date?: string | null; stock_count?: number | null; count?: number | null; stock_items?: DragonTigerStockItem[] }
-  org?: { trade_date?: string | null; stock_count?: number | null; count?: number | null; stock_items?: DragonTigerStockItem[] }
+  brokerages?: { trade_date?: string; count?: number; brokerage_items?: DragonTigerBrokerage[] }
+  all?: { trade_date?: string | null; stock_count?: number | null; count?: number | null; stock_items?: DragonTigerStockItem[]; skipped_count?: number }
+  org?: { trade_date?: string | null; stock_count?: number | null; count?: number | null; stock_items?: DragonTigerStockItem[]; skipped_count?: number }
   hot_money?: { trade_date?: string | null; count?: number | null; hot_money_items?: DragonTigerHotMoney[] }
 }
 
@@ -4819,10 +4833,11 @@ export const api = {
   reviewReportsList: () =>
     request<{ reports: AiReviewReport[] }>('/api/market-recap/reports'),
 
-  /** 龙虎榜三榜 (fuyao 专有; 历史日按服务端缓存, 当日未发布自动回退上一期) */
+  /** AKShare 三榜：最多三个交易日各 30 秒，再留 10 秒传输/校验余量。 */
   dragonTiger: (date?: string) =>
     request<DragonTigerPayload>(
       `/api/market-recap/dragon-tiger${date ? `?date=${encodeURIComponent(date)}` : ''}`,
+      { timeoutMs: 100_000 },
     ),
 
   /** 盘前风向标 (fuyao 专有; 同花顺竞价筛选名单, 含当日/次日真实收益) */

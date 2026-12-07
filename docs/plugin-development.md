@@ -21,7 +21,7 @@ GXQuotes 内置行情插件见 [接口与改造总览](gxquotes/README.md) 和
 
 GXQuotes 内置插件实现独立标的目录、日 K、分钟 K、完整实时快照、批量当日分钟、五档盘口和当日 L1 聚合成交明细，沿用本页 Provider 契约。[源码与旧宿主打包](gxquotes/usage-and-layout.md) · [接口文档](gxquotes/README.md) · [验证记录与上线边界](gxquotes/validation.md)。启用旧分钟库前须完成原价基准迁移；该插件未提供除权因子或财务能力。
 
-## AKShare 财务与公司资料
+## AKShare 财务、公司资料与龙虎榜专题
 
 内置 `akshare` 仅声明 `financial`。用 Python 3.11.5 或更高版本在仓库根目录运行 `uv sync --directory backend --extra open-data`，再到数据源设置选择财务来源。缺少依赖时该插件不可用，其他来源可继续使用。[AKShare 的数据用途限于学术研究](https://github.com/akfamily/akshare#声明)，部署和分发前请另行核对上游授权。
 
@@ -36,6 +36,8 @@ GXQuotes 内置插件实现独立标的目录、日 K、分钟 K、完整实时�
 无法解析的数值、缺列和未知公告日保留为空。没有有效报告期或所有业务字段均缺失的记录跳过，并记录证券和子表。空结果仍保留字段类型。`period_end` 为报告期或股本变动日，`announce_date` 为来源公告日，`revision_date` 保留来源更新精度，`observed_at` 记录本次采集的 UTC 时间。新浪更正值可能带有较晚的公告日，未经核实不前移到其他来源的原公告日。历史可用性还需同步层保存首次观察时间和各次修订。
 
 `get_profile(symbol)` 校验巨潮 A 股代码和所属市场，返回 `listing_date`、`company_name` 和 `main_business`。东方财富主营构成按记录保留在 `business_segments`，其中 `period_end` 只表示报告期，不能用作披露日期。接口明确返回空列表时保留公司资料，传输失败或响应缺少构成字段时报告查询失败。
+
+`get_dragon_tiger_day(trade_date: date)` 是内置 AKShare 的独立只读专题方法，返回 `all/org/brokerages` 三组字段白名单记录。通过 `run_isolated` 一次请求同日三榜，缺列、日期不一致或未发布时整组失败；金额为元，该适配器的比率仍为百分数，由龙虎榜服务显式除以 100 后缓存和返回。总榜非空且成功时，结构完整的其他榜允许零行。方法不属于 `financial`，也不声明新 dataset 或改变九项路由；服务通过已加载插件取得该方法，缺失时明确不可用。完整消费契约、来源隔离缓存和真实只读验收见[龙虎榜专题](gxquotes-market-recap.md)。
 
 ## 快速上手
 

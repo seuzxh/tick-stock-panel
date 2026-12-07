@@ -29,6 +29,7 @@ export const EXT_DATA_QUERY_PREFIXES = new Set([
 const screenerCachedPrefix = ['screener-cached'] as const
 
 export const QK = {
+  dragonTiger: (date?: string) => ['dragon-tiger', 'akshare-v1', date ?? 'latest'] as const,
   engineJobsRoot: ['engine-jobs'] as const,
   engineInputs: ['engine-jobs', 'inputs'] as const,
   enginePriceViews: ['engine-jobs', 'price-views'] as const,

@@ -18,7 +18,7 @@ import {
   Database, Wand2, Copy, Download, Clock, X, Check, Trophy, ChevronDown, ChevronUp,
 } from 'lucide-react'
 
-import { api, type OverviewMarket, type AiReviewReport, type DragonTigerStockItem } from '@/lib/api'
+import { api, type OverviewMarket, type AiReviewReport, type DragonTigerStockItem, type DragonTigerBrokerage } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { cn } from '@/lib/cn'
 import { fmtPct, fmtVolume, priceColorClass } from '@/lib/format'
@@ -1055,14 +1055,14 @@ function HistoryPanel({
 // 龙虎榜卡片 —— 资金动向上下文, 市场摘要条之下
 // 视觉对齐 MarketSummaryBar: 8x8 徽章 + rounded-card + surface 底。
 // 收起态: 奖杯徽章头部 + 净买/机构 Top3 排名药丸;
-// 展开态: 分段式三榜 tab, 股票表净买额带比例条, 游资席位带奖牌。
+// 展开态: 分段式三榜 tab, 股票表保留上榜原因，营业部显示日汇总。
 // 状态沿用 API 契约；未核验能力显示不可用。
 // ================================================================
-type _DtTabKey = 'all' | 'org' | 'hot_money'
+type _DtTabKey = 'all' | 'org' | 'brokerages'
 const _DT_TABS: { key: _DtTabKey; label: string }[] = [
   { key: 'all', label: '全部' },
   { key: 'org', label: '机构' },
-  { key: 'hot_money', label: '游资' },
+  { key: 'brokerages', label: '营业部' },
 ]
 
 function _dtSorted(items: DragonTigerStockItem[], key: 'net_value' | 'org_net_value', asc = false): DragonTigerStockItem[] {
@@ -1103,7 +1103,7 @@ function _DtPill({ item, idx, value, onOpenStock }: {
       type="button"
       onClick={() => code && onOpenStock(code)}
       className="group inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-elevated/40 py-0.5 pl-0.5 pr-2.5 transition-all hover:border-accent/40 hover:bg-elevated/70"
-      title={`查看 ${label} · 净买 ${fmtVolume(value ?? null)}`}
+      title={`查看 ${label} · 净买 ${fmtVolume(value ?? null)} · ${item.listing_reason ?? "榜期未知"}`}
     >
       <span className={cn('grid h-[18px] w-[18px] min-w-[18px] place-items-center rounded-full font-mono text-[9px] font-bold leading-none', _rankCls(idx))}>
         {idx + 1}
@@ -1141,7 +1141,7 @@ function _DtSummaryRow({ label, items, pick, onOpenStock }: {
         )}
       </span>
       {items.map((i, idx) => (
-        <_DtPill key={`${_dtCode(i)}-${idx}`} item={i} idx={idx} value={pick(i)} onOpenStock={onOpenStock} />
+        <_DtPill key={`${_dtCode(i)}-${i.listing_reason ?? idx}`} item={i} idx={idx} value={pick(i)} onOpenStock={onOpenStock} />
       ))}
     </div>
   )
@@ -1218,7 +1218,7 @@ function _DtStockTable({ items, tab, onOpenStock }: {
         const label = _dtLabel(i)
         return (
           <button
-            key={`${code}-${i.range_days ?? 1}`}
+            key={`${code}-${i.listing_reason ?? i.range_days ?? "unknown"}`}
             type="button"
             onClick={() => code && onOpenStock(code)}
             className="flex w-full items-center gap-2 border-t border-border/30 px-2.5 py-2 text-left text-[11px] transition-colors hover:bg-accent/[0.05]"
@@ -1233,6 +1233,7 @@ function _DtStockTable({ items, tab, onOpenStock }: {
             <span className="min-w-0 flex-1">
               <span className="text-foreground">{label}</span>
               <span className="ml-1.5 font-mono text-[9px] text-muted">{i.ticker ?? code}</span>
+              {i.listing_reason && <span className="mt-0.5 block text-[9px] text-muted">{i.listing_reason}</span>}
               {(() => { const b = boardTag(code); return b && (
                 <span className={`ml-1 inline-flex items-center rounded border px-1 text-[8px] font-bold leading-tight ${b.color}`}>
                   {b.label}
@@ -1283,7 +1284,7 @@ function _DtStockTable({ items, tab, onOpenStock }: {
                   ? 'border border-sky-500/25 bg-sky-500/10 text-sky-400/90'
                   : 'border border-border/60 bg-elevated/50 text-muted/80',
               )}>
-                {i.range_days === 3 ? '3日' : '当日'}
+                {i.range_days === 3 ? '3日' : i.range_days === 1 ? '当日' : '未知'}
               </span>
             </span>
           </button>
@@ -1293,53 +1294,23 @@ function _DtStockTable({ items, tab, onOpenStock }: {
   )
 }
 
-function _DtSeatList({ seats, onOpenStock }: {
-  seats: { name?: string | null; buying?: number | null; rows?: DragonTigerStockItem[] | null }[]
-  onOpenStock: (s: string) => void
-}) {
-  if (!seats.length) {
-    return <p className="py-4 text-center text-[11px] text-muted">本期无游资上榜数据</p>
+function _DtBrokerageList({ items }: { items: DragonTigerBrokerage[] }) {
+  if (!items.length) {
+    return <p className="py-4 text-center text-[11px] text-muted">本期无营业部上榜数据</p>
   }
+  const sorted = [...items].sort((a, b) => b.net_value - a.net_value || a.name.localeCompare(b.name))
   return (
     <div className="grid gap-1.5">
-      {seats.map((s, idx) => (
-        <div
-          key={`${s.name}-${idx}`}
-          className="flex items-start gap-2.5 rounded-btn border border-border/50 bg-elevated/30 px-2.5 py-2 transition-colors hover:border-accent/25"
-        >
-          <span className={cn('grid h-5 w-5 shrink-0 place-items-center rounded-full font-mono text-[9px] font-bold leading-none', _rankCls(idx))}>
-            {idx + 1}
-          </span>
+      <p className="mb-1 text-[10px] text-muted">营业部日汇总 · 按净额排序</p>
+      {sorted.map((item, idx) => (
+        <div key={`${item.code ?? ""}-${item.name}-${idx}`} className="flex items-start gap-2.5 rounded-btn border border-border/50 bg-elevated/30 px-2.5 py-2">
+          <span className={cn('grid h-5 w-5 shrink-0 place-items-center rounded-full font-mono text-[9px] font-bold', _rankCls(idx))}>{idx + 1}</span>
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-              <span className="text-[11px] font-medium text-foreground" title={s.name ?? ''}>{s.name ?? '—'}</span>
-              <span className={cn('font-mono text-[10px] tabular-nums', priceColorClass(s.buying ?? null))}>
-                {fmtVolume(s.buying ?? null)}
-              </span>
-            </div>
-            <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5">
-              {(s.rows ?? []).map((r, ri) => {
-                const code = _dtCode(r)
-                return (
-                <button
-                  key={`${s.name}-${code}-${ri}`}
-                  type="button"
-                  onClick={() => code && onOpenStock(code)}
-                  className="inline-flex items-baseline gap-1.5 rounded-full border border-border/60 bg-surface/60 px-2 py-0.5 text-[10px] transition-all hover:border-accent/40 hover:text-accent"
-                  title={`查看 ${_dtLabel(r)} 详情`}
-                >
-                  <span>{_dtLabel(r)}</span>
-                  {(() => { const b = boardTag(code); return b && (
-                    <span className={`inline-flex items-center self-center rounded border px-1 text-[8px] font-bold leading-tight ${b.color}`}>
-                      {b.label}
-                    </span>
-                  ) })()}
-                  <span className={cn('font-mono text-[9px] tabular-nums', priceColorClass(r.hot_money_item_net_value ?? r.net_value ?? null))}>
-                    {fmtVolume(r.hot_money_item_net_value ?? r.net_value ?? null)}
-                  </span>
-                </button>
-                )
-              })}
+            <p className="break-words text-[11px] font-medium text-foreground">{item.name}</p>
+            <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[10px] tabular-nums">
+              <span className={priceColorClass(item.net_value)}>净额 {fmtVolume(item.net_value)}</span>
+              <span className="text-muted">买入 {fmtVolume(item.buy_value)} · {item.buy_stock_count} 只</span>
+              <span className="text-muted">卖出 {fmtVolume(item.sell_value)} · {item.sell_stock_count} 只</span>
             </div>
           </div>
         </div>
@@ -1348,8 +1319,6 @@ function _DtSeatList({ seats, onOpenStock }: {
   )
 }
 
-/** 追高风险阈值: 60日回测高开≥5%子集当日开盘买 -1.97% (温和高开才是名单 alpha 来源) */
-
 export function DragonTigerCard({ date, onOpenStock }: {
   date?: string
   onOpenStock: (symbol: string) => void
@@ -1357,7 +1326,7 @@ export function DragonTigerCard({ date, onOpenStock }: {
   const [expanded, setExpanded] = useState(false)
   const [tab, setTab] = useState<_DtTabKey>('all')
   const q = useQuery({
-    queryKey: ['dragon-tiger', 'gxquotes-unverified', date ?? 'latest'],
+    queryKey: QK.dragonTiger(date),
     queryFn: () => api.dragonTiger(date),
     staleTime: 5 * 60_000,
     retry: 1,
@@ -1386,7 +1355,7 @@ export function DragonTigerCard({ date, onOpenStock }: {
         <span className="grid h-8 w-8 shrink-0 place-items-center rounded bg-elevated/60">
           <Trophy className="h-4 w-4 text-muted/50" />
         </span>
-        <span className="text-[11px] text-muted">{d.message ?? 'GXQuotes 龙虎榜能力未核验，当前不可用。'}</span>
+        <span className="text-[11px] text-muted">{d.message ?? 'AKShare 龙虎榜暂不可用。'}</span>
       </div>
     )
   }
@@ -1406,7 +1375,7 @@ export function DragonTigerCard({ date, onOpenStock }: {
 
   const allItems = d.all?.stock_items ?? []
   const orgItems = d.org?.stock_items ?? []
-  const seats = d.hot_money?.hot_money_items ?? []
+  const brokerages = d.brokerages?.brokerage_items ?? []
   const topBuy = _dtSorted(allItems.filter(i => (i.net_value ?? 0) > 0), 'net_value').slice(0, 5)
   const topOrg = _dtSorted(orgItems, 'org_net_value').slice(0, 5)
   const topSell = _dtSorted(allItems.filter(i => (i.net_value ?? 0) < 0), 'net_value', true).slice(0, 5)
@@ -1430,14 +1399,14 @@ export function DragonTigerCard({ date, onOpenStock }: {
             {isFallback && (
               <span
                 className="rounded border border-warning/30 bg-warning/10 px-1.5 py-px text-[9px] leading-tight text-warning"
-                title="当日榜单未发布(约17:00后), 已自动显示上一期"
+                title={d.message}
               >
-                当日未发布 · 显示上一期
+                显示上一期
               </span>
             )}
           </span>
           <span className="mt-0.5 block text-[10px] text-muted">
-            {d.trade_date} · {d.all?.stock_count ?? allItems.length} 只上榜 · 点击{expanded ? '收起' : '查看三榜明细'}
+            {d.trade_date}{d.source === 'akshare' ? ' · AKShare' : ''} · {d.all?.stock_count ?? allItems.length} 只 / {d.all?.count ?? allItems.length} 行上榜 · 点击{expanded ? '收起' : '查看三榜明细'}
           </span>
         </span>
         <span className="ml-auto flex items-center gap-1.5">
@@ -1466,6 +1435,7 @@ export function DragonTigerCard({ date, onOpenStock }: {
             className="overflow-hidden"
           >
             <div className="border-t border-border/60 px-4 py-3">
+              {d.message && <p className="mb-2 text-[10px] text-muted">{d.message}</p>}
               {/* 分段式 tab */}
               <div className="mb-2.5 inline-flex items-center gap-0.5 rounded-full border border-border/50 bg-base/70 p-0.5">
                 {_DT_TABS.map(t => (
@@ -1485,15 +1455,17 @@ export function DragonTigerCard({ date, onOpenStock }: {
                 ))}
               </div>
 
-              {tab === 'hot_money' ? (
-                <_DtSeatList seats={seats} onOpenStock={onOpenStock} />
+              {tab === 'brokerages' ? (
+                <_DtBrokerageList items={brokerages} />
               ) : (
+                <div className="overflow-x-auto"><div className="min-w-[720px]">
                 <_DtStockTable
                   key={tab}
                   items={_dtSorted(tab === 'org' ? orgItems : allItems, tab === 'org' ? 'org_net_value' : 'net_value')}
                   tab={tab}
                   onOpenStock={onOpenStock}
                 />
+                </div></div>
               )}
             </div>
           </motion.div>

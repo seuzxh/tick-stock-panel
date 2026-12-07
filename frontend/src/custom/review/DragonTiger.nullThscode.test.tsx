@@ -109,3 +109,84 @@ it('未核验龙虎榜明确不可用，不复用旧缓存或引导启用旧源'
   expect(host.textContent).not.toContain('前往配置')
   expect(host.textContent).not.toContain('查看三榜明细')
 })
+
+it('第三页展示营业部正式名称与日汇总净额、买卖额，不虚构关联股票', async () => {
+  vi.mocked(api.dragonTiger).mockResolvedValueOnce({
+    ..._payload,
+    brokerages: { count: 2, brokerage_items: [
+      { code: 'b', name: '乙证券营业部', buy_value: 100000, sell_value: 300000, net_value: -200000, buy_stock_count: 1, sell_stock_count: 2 },
+      { code: 'a', name: '甲证券营业部', buy_value: 900000, sell_value: 300000, net_value: 600000, buy_stock_count: 3, sell_stock_count: 2 },
+    ] },
+  })
+  await renderCard()
+  await expand()
+  const tab = [...host.querySelectorAll('button')].find(b => b.textContent === '营业部')
+  expect(tab).toBeDefined()
+  await act(async () => { tab!.click() })
+  expect(host.textContent).toContain('甲证券营业部')
+  expect(host.textContent!.indexOf('甲证券营业部')).toBeLessThan(host.textContent!.indexOf('乙证券营业部'))
+  expect(host.textContent).toContain('净额')
+  expect(host.textContent).toContain('买入')
+  expect(host.textContent).toContain('卖出')
+  expect(host.textContent).toContain('60.00万')
+  expect(host.textContent).not.toContain('游资')
+  expect(host.textContent).not.toContain('T王')
+  expect(host.textContent).not.toContain('萃华退')
+})
+
+it('营业部空态明确且不读取旧 hot_money 字段', async () => {
+  await renderCard()
+  await expand()
+  const tab = [...host.querySelectorAll('button')].find(b => b.textContent === '营业部')
+  expect(tab).toBeDefined()
+  await act(async () => { tab!.click() })
+  expect(host.textContent).toContain('本期无营业部上榜数据')
+  expect(host.textContent).not.toContain('T王')
+})
+
+it('同股不同原因均显示，排序切换不丢行，未知榜期不标当日', async () => {
+  const items = [
+    { ..._items[3], listing_reason: '日涨幅偏离值达到7%', range_days: 1, net_value: 90 },
+    { ..._items[3], listing_reason: '其他异常波动原因', range_days: null, net_value: 20 },
+  ]
+  vi.mocked(api.dragonTiger).mockResolvedValueOnce({ ..._payload, all: { count: 2, stock_count: 1, stock_items: items } })
+  const errors: unknown[] = []
+  const spy = vi.spyOn(console, 'error').mockImplementation((...args) => errors.push(args))
+  await renderCard()
+  await expand()
+  expect(host.textContent).toContain('日涨幅偏离值达到7%')
+  expect(host.textContent).toContain('其他异常波动原因')
+  expect(host.textContent).toContain('未知')
+  const sort = [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === '净买额')
+  await act(async () => { sort!.click() })
+  expect([...host.querySelectorAll('button')].filter(b => b.title === '查看 贵州茅台 详情')).toHaveLength(2)
+  expect(errors.some(e => String(e).includes('same key'))).toBe(false)
+  spy.mockRestore()
+})
+
+it('回退显示真实日期和来源，不把上游失败断言为当日未发布', async () => {
+  vi.mocked(api.dragonTiger).mockResolvedValueOnce({ ..._payload, state: 'fallback_prev', source: 'akshare',
+    message: '目标日未取得完整榜单，显示上一期 2026-10-29。' })
+  await renderCard()
+  expect(host.textContent).toContain('2026-10-29')
+  expect(host.textContent).toContain('AKShare')
+  expect(host.textContent).toContain('上一期')
+  expect(host.textContent).not.toContain('当日未发布')
+})
+
+it('营业部代码重复时保留各行，缺失买入额显示为空', async () => {
+  vi.mocked(api.dragonTiger).mockResolvedValueOnce({ ..._payload, brokerages: { brokerage_items: [
+    { code: 'same', name: '同代码甲营业部', buy_value: null, sell_value: 300000, net_value: -300000, buy_stock_count: 0, sell_stock_count: 1 },
+    { code: 'same', name: '同代码乙营业部', buy_value: 900000, sell_value: 300000, net_value: 600000, buy_stock_count: 3, sell_stock_count: 2 },
+  ] } })
+  await renderCard()
+  await expand()
+  const errors: unknown[] = []
+  const spy = vi.spyOn(console, 'error').mockImplementation((...args) => errors.push(args))
+  await act(async () => { [...host.querySelectorAll('button')].find(b => b.textContent === '营业部')!.click() })
+  expect(host.textContent).toContain('同代码甲营业部')
+  expect(host.textContent).toContain('同代码乙营业部')
+  expect(host.textContent).toContain('买入 —')
+  expect(errors.some(e => String(e).includes('same key'))).toBe(false)
+  spy.mockRestore()
+})

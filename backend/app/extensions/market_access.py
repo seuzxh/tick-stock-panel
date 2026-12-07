@@ -105,7 +105,7 @@ class CoreMarketAccess:
         # the selected calendar, then require one valid daily volume per session.
         recent_dates = []
         day = target_date
-        for _ in range(60):
+        for _ in range(lookback_days * 4 + 60):
             day -= timedelta(days=1)
             verdict = is_trading_day(datetime.combine(day, time(12), CN_TZ))
             if verdict is None:

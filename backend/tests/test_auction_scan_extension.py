@@ -444,3 +444,14 @@ def test_ma5_rejects_stale_history_even_when_five_old_dates_exist(tmp_path):
         for d in [6, 7, 8, 9, 10]
     ])
     assert CoreMarketAccess(tmp_path).get_vol_ma5_baseline(date(2026, 4, 14)) == {}
+
+
+def test_public_volume_baseline_accepts_sixty_sessions(tmp_path):
+    from datetime import timedelta
+
+    from app.extensions.market_access import CoreMarketAccess
+    target = date(2026, 4, 15)
+    dates = [target - timedelta(days=n) for n in range(1, 100)
+             if (target - timedelta(days=n)).weekday() < 5][:60]
+    _seed_kline_daily(tmp_path, [{'symbol': '000001.SZ', 'date': day, 'volume': 24000.0} for day in dates])
+    assert CoreMarketAccess(tmp_path).get_vol_ma5_baseline(target, lookback_days=60) == {'000001.SZ': 24000.0}

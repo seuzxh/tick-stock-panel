@@ -371,7 +371,7 @@ GXQuotes 板块身份使用 `gxquotes:<category>:<code>` 和原生市场信息�
 `success/empty/not_collected/source_unavailable` 区分命中、完整零命中、指定日未采集和无可用来源。
 旧 `/auction-benchmark` 仍返回不可用，页面不请求它，也不继承其历史收益结论。
 
-**生产门槛未通过。** 当前 GXQuotes `get_auction_snapshots` 固定拒绝，避免将普通
+**生产门槛未通过。** 当前 GXQuotes 尚未实现已验收 `get_auction_snapshots`，行情门面明确拒绝，避免将普通
 `open/last_price/volume` 冒充竞价字段；采集器默认关闭。已实现离线完整性、成功标记、
 页面和指定日 AI 链路，不等同于完成现场验证。交易日 `[09:25,09:30)` 必须以本地目录
 为分母取得总体及每板块 ≥95% 覆盖、零失败批次、全部有效行窗口内时间戳及完整前五日量基准。

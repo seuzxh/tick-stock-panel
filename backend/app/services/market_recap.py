@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from datetime import date
@@ -193,7 +194,7 @@ def _build_emotion_block(overview: dict) -> str:
 
 def _build_user_prompt(overview: dict, news: list[dict], focus: str, lhb_context: str = "",
                        bench_context: str = "") -> str:
-    """构建用户消息:复盘日期 + 市场数据精简切片 + 龙虎榜(可选) + 盘前风向标(可选) + 新闻 + 关注点。"""
+    """构建用户消息:复盘日期 + 市场数据精简切片 + 龙虎榜(可选) + 竞价扫描(可选) + 新闻 + 关注点。"""
     as_of = overview.get("as_of") or "今日"
 
     parts: list[str] = [
@@ -223,11 +224,11 @@ def _build_user_prompt(overview: dict, news: list[dict], focus: str, lhb_context
             lhb_context,
         ])
 
-    # 盘前风向标 (fuyao 竞价筛选名单 + 当日实际表现对照; 失败为空不占段)
+    # 同日已验收竞价扫描；缺失或失败为空，不沿用旧名单语义。
     if bench_context:
         parts.extend([
             "",
-            "## 盘前风向标(竞价)",
+            "## 竞价扫描",
             bench_context,
         ])
 
@@ -336,7 +337,7 @@ async def recap_market_stream(
         lhb_ctx = dragon_tiger_svc.build_recap_context(repo.store.data_dir, target_day)
 
         # 只读通过完整性校验的同日竞价扫描；缺数据返回空串。
-        bench_ctx = auction_scan_context.build_recap_context(repo.store.data_dir, target_day)
+        bench_ctx = await asyncio.to_thread(auction_scan_context.build_recap_context, repo.store.data_dir, target_day)
         user_prompt = _build_user_prompt(overview, news or [], focus, lhb_ctx, bench_ctx)
         got_content = False
         async for delta in stream_ai_text(

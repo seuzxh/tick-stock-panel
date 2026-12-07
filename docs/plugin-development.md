@@ -401,7 +401,7 @@ realtime 行情；未实现或未现场验收必须报错，不可回退 `get_re
   不能由请求完成时间生成报价时间，不能从最终开盘价推定竞价价。
 - 元数据与行必须由同一轮调用返回：`semantics_verified`、`failed_batches`、`total_batches`。
   `source` 由门面按所选 provider 填写，不能用另一个来源的结果冒充。
-- 当前项目竞价名单仅验收 GXQuotes；其他来源明确拒绝。GXQuotes 方法目前固定报错，
+- 当前项目竞价名单仅验收 GXQuotes；其他来源明确拒绝。GXQuotes 尚未实现此已验收方法，门面明确报错，
   因 09:25 现场语义尚未确认，不通过配置开关设为已验收。
 - 采集器使用独立本地股票目录作覆盖分母，按所选日历取得此前五个完整交易日量基准。
   返回 `ExtCollectorResult.completion_metadata` 后，宿主专用发布路径写 Parquet 与成功标记；

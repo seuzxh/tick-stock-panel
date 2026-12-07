@@ -4,6 +4,9 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import tempfile
+import threading
+from contextlib import suppress
 from copy import deepcopy
 from datetime import date, datetime, time
 from functools import lru_cache
@@ -12,7 +15,13 @@ from pathlib import Path
 import polars as pl
 
 from app.market_time import CN_TZ, cn_now
-from app.services.ext_data import ExtConfigStore, rows_to_parquet
+from app.services.ext_data import (
+    ExtConfigStore,
+    _invalidate_ext_derived,
+    apply_config_mapping,
+    cast_df_to_schema,
+    empty_ext_dataframe,
+)
 from app.services.fs_utils import atomic_write_text
 
 CONFIG_ID = 'ext_auction_scan'
@@ -47,13 +56,35 @@ def _valid_metadata(meta: dict, day: date, *, fixed_rule: bool = True) -> bool:
         return False
 
 
-def publish_scan(result, config, data_dir: Path, day: date, *, keep_strategy_cache=False) -> int:
-    """Called within ext_data's serialized IO worker after full validation.
+_ROW_SCHEMA = {
+    "symbol": pl.String, "trade_date": pl.String, "name": pl.String,
+    "auction_price": pl.Float64, "prev_close": pl.Float64, "auction_volume": pl.Float64,
+    "auction_vol_ratio": pl.Float64, "open_gap_pct": pl.Float64, "collected_at": pl.String,
+}
 
-    Parquet is atomically replaced first, then the checksum-bound marker. Readers
-    reject a mismatch during this short interval. A marker write failure restores
-    the previous bytes; a process crash leaves unmarked/mismatched data invisible.
+
+def _matching_metadata(directory: Path, payload: bytes) -> dict | None:
+    marker = json.loads((directory / 'complete.json').read_text(encoding='utf-8'))
+    day = date.fromisoformat(directory.name.removeprefix('date='))
+    # v1 compatibility is read-only; new publications prepare at most two records.
+    records = marker.get('records', []) if marker.get('format_version') == 2 else [marker]
+    checksum = hashlib.sha256(payload).hexdigest()
+    for record in records:
+        if (isinstance(record, dict) and _valid_metadata(record, day)
+                and record.get('parquet_sha256') == checksum):
+            return record
+    return None
+
+
+def publish_scan(result, config, data_dir: Path, day: date, *, keep_strategy_cache=False) -> int:
+    """Prepare checksum records, then atomically commit the canonical Parquet.
+
+    The prepared marker accepts the previous and candidate byte digests. Before
+    the one Parquet replacement every reader sees the old accepted data; after
+    it every reader sees the new data. A crash on either side preserves a complete
+    accepted partition. Candidate files are not included in Parquet globs.
     """
+    from app.market_repository import replace_with_retry
     from app.services.trading_day import is_trading_day
 
     meta = dict(result.completion_metadata or {})
@@ -64,34 +95,51 @@ def publish_scan(result, config, data_dir: Path, day: date, *, keep_strategy_cac
         raise ValueError('竞价扫描需要无盘中时间字段的每日分区配置')
     if not _window(cn_now(), day) or is_trading_day(cn_now()) is not True:
         raise ValueError('竞价扫描已离开当日交易发布窗口')
-    if any(r.get('trade_date') != day.isoformat() for r in result.rows):
+    rows = list(result.rows)
+    if any(r.get('trade_date') != day.isoformat() for r in rows):
         raise ValueError('竞价扫描行日期与分区不一致')
-    # ConfigStore validates identifiers before any filesystem access.
     store = ExtConfigStore(Path(data_dir))
     if store.get(config.id) is None:
         raise ValueError('竞价扩展表配置不存在')
+    frame = pl.DataFrame(rows, infer_schema_length=None) if rows else empty_ext_dataframe(config)
+    if rows:
+        frame = apply_config_mapping(frame, config, Path(data_dir))
+    frame = cast_df_to_schema(frame, config.fields)
+    # User-editable mappings and field types must not change accepted values or
+    # identities. In particular, never let generic de-duplication hide lost hits.
+    if (any(frame.schema.get(key) != dtype for key, dtype in _ROW_SCHEMA.items())
+            or frame.height != len(rows) or frame['symbol'].n_unique() != len(rows)
+            or (rows and sorted(frame.select(list(rows[0])).to_dicts(), key=lambda r: r['symbol'])
+                != sorted(rows, key=lambda r: r['symbol']))):
+        raise ValueError('扩展表映射或字段配置改变了已验收竞价结果')
     directory = Path(data_dir) / 'ext_data' / config.id / 'timeseries' / f'date={day}'
+    directory.mkdir(parents=True, exist_ok=True)
     path = directory / 'part.parquet'
-    previous = path.read_bytes() if path.exists() else None
+    previous = None
+    if path.exists():
+        # Unmarked historical data is never promoted to a success record.
+        with suppress(OSError, ValueError, TypeError, AttributeError):
+            previous = _matching_metadata(directory, path.read_bytes())
+    with tempfile.NamedTemporaryFile(dir=directory, prefix='auction-', suffix='.tmp', delete=False) as stream:
+        candidate = Path(stream.name)
     try:
-        count = rows_to_parquet(
-            list(result.rows), config, Path(data_dir), day, allow_empty=True,
-            replace_partition=True, keep_strategy_cache=keep_strategy_cache,
-        )
+        frame.write_parquet(candidate)
+        meta.update(row_count=frame.height, parquet_sha256=hashlib.sha256(candidate.read_bytes()).hexdigest())
+        records = [meta]
+        if previous and previous['parquet_sha256'] != meta['parquet_sha256']:
+            records.insert(0, previous)
         if not _window(cn_now(), day):
             raise ValueError('竞价扫描写入时已离开发布窗口')
-        meta.update(row_count=count, parquet_sha256=hashlib.sha256(path.read_bytes()).hexdigest())
-        atomic_write_text(directory / 'complete.json', json.dumps(meta, ensure_ascii=False))
-    except Exception:
-        if previous is not None:
-            from app.market_repository import replace_with_retry
-            temporary = path.with_name('part.restore.tmp')
-            temporary.write_bytes(previous)
-            replace_with_retry(temporary, path)
-        else:
-            path.unlink(missing_ok=True)
-        raise
-    return count
+        atomic_write_text(directory / 'complete.json', json.dumps(
+            {'format_version': 2, 'trade_date': day.isoformat(), 'records': records}, ensure_ascii=False,
+        ))
+        if not _window(cn_now(), day):
+            raise ValueError('竞价扫描提交时已离开发布窗口')
+        replace_with_retry(candidate, path)
+    finally:
+        candidate.unlink(missing_ok=True)
+    _invalidate_ext_derived(Path(data_dir), keep_strategy_cache=keep_strategy_cache)
+    return frame.height
 
 
 def _signature(path: Path) -> tuple:
@@ -99,44 +147,59 @@ def _signature(path: Path) -> tuple:
     return st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino
 
 
+# One small proof per partition, replaced when either file changes. This cache
+# does not compete with the bounded payload cache when listing a long history.
+_PROOF_LOCK = threading.Lock()
+_PROOFS: dict[Path, tuple[tuple, dict | None]] = {}
+
+
+def _partition_proof(directory: Path, signature: tuple) -> dict | None:
+    with _PROOF_LOCK:
+        cached = _PROOFS.get(directory)
+        if cached and cached[0] == signature:
+            return cached[1]
+    try:
+        proof = _matching_metadata(directory, (directory / 'part.parquet').read_bytes())
+    except (OSError, ValueError, TypeError, AttributeError):
+        proof = None
+    with _PROOF_LOCK:
+        _PROOFS[directory] = (signature, proof)
+    return proof
+
+
 @lru_cache(maxsize=128)
 def _read_partition(directory: Path, signature: tuple) -> dict | None:
-    del signature  # Both file signatures invalidate cached checksums and rows.
+    del signature
     try:
         day = date.fromisoformat(directory.name.removeprefix('date='))
-        meta = json.loads((directory / 'complete.json').read_text(encoding='utf-8'))
-        if not isinstance(meta, dict) or not _valid_metadata(meta, day):
-            return None
         payload = (directory / 'part.parquet').read_bytes()
-        if hashlib.sha256(payload).hexdigest() != meta.get('parquet_sha256'):
+        meta = _matching_metadata(directory, payload)
+        if meta is None:
             return None
-        # Parse exactly the bytes hashed, never re-open the path after validation.
         frame = pl.read_parquet(io.BytesIO(payload))
-        required = {'symbol', 'trade_date', 'auction_price', 'prev_close', 'auction_volume',
-                    'auction_vol_ratio', 'open_gap_pct', 'collected_at'}
-        if not required <= set(frame.columns) or frame.height != meta.get('row_count'):
+        if any(frame.schema.get(key) != dtype for key, dtype in _ROW_SCHEMA.items()) or frame.height != meta.get('row_count'):
             return None
         rows = frame.to_dicts()
         if any(r['trade_date'] != day.isoformat() for r in rows):
             return None
         rows.sort(key=lambda r: (-r['open_gap_pct'], -r['auction_vol_ratio'], r['symbol']))
         return {'rows': rows, 'metadata': meta}
-    except (OSError, ValueError, TypeError, KeyError, pl.exceptions.PolarsError):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, pl.exceptions.PolarsError):
         return None
 
 
-def get_auction_scan(data_dir: Path, target: date | None = None) -> dict:
+def get_auction_scan(data_dir: Path, target: date | None = None, *, include_dates: bool = True) -> dict:
     root = Path(data_dir) / 'ext_data' / CONFIG_ID / 'timeseries'
     accepted = {}
-    if root.exists():
-        for directory in root.glob('date=*'):
-            try:
-                signature = (_signature(directory / 'part.parquet'), _signature(directory / 'complete.json'))
-            except OSError:
-                continue
-            record = _read_partition(directory, signature)
-            if record is not None:
-                accepted[directory.name[5:]] = record
+    directories = (root.glob('date=*') if include_dates else
+                   [root / f'date={target.isoformat()}'] if target else [])
+    for directory in directories:
+        try:
+            signature = (_signature(directory / 'part.parquet'), _signature(directory / 'complete.json'))
+        except OSError:
+            continue
+        if _partition_proof(directory, signature) is not None:
+            accepted[directory.name[5:]] = (directory, signature)
     dates = sorted(accepted, reverse=True)
     chosen = target.isoformat() if target else (dates[0] if dates else None)
     config = ExtConfigStore(Path(data_dir)).get(CONFIG_ID)
@@ -145,8 +208,8 @@ def get_auction_scan(data_dir: Path, target: date | None = None) -> dict:
     payload = dict(state='not_collected' if target else 'source_unavailable',
                    trade_date=chosen, dates=dates, rows=[], message='',
                    source='gxquotes', rule=RULE_TEXT, enabled=enabled)
-    if chosen in accepted:
-        record = accepted[chosen]
+    record = _read_partition(*accepted[chosen]) if chosen in accepted else None
+    if record is not None:
         payload.update(state='success' if record['rows'] else 'empty',
                        rows=deepcopy(record['rows']), metadata=deepcopy(record['metadata']),
                        message=f'{chosen} 完整扫描，命中 {len(record["rows"])} 只。')
@@ -166,7 +229,7 @@ def get_auction_scan(data_dir: Path, target: date | None = None) -> dict:
 def build_recap_context(data_dir: Path, target: date) -> str:
     """No fallback to another date, legacy list, or an unverified partition."""
     try:
-        scan = get_auction_scan(data_dir, target)
+        scan = get_auction_scan(data_dir, target, include_dates=False)
         if scan['state'] not in ('success', 'empty'):
             return ''
         lines = [f"{scan['trade_date']} {RULE_TEXT}"]

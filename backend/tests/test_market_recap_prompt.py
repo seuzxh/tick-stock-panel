@@ -177,3 +177,10 @@ async def test_stream_uses_requested_recap_day_for_both_contexts(monkeypatch, tm
     assert all(e['type'] != 'error' for e in events)
     assert prompts and '同日专题' in prompts[0]
     assert '错误日期专题' not in prompts[0]
+
+
+def test_scan_prompt_is_not_labeled_as_legacy_benchmark():
+    from app.services.market_recap import _build_user_prompt
+    text = _build_user_prompt({'as_of': '2026-04-15'}, [], '', bench_context='GXQuotes 09:25 合成扫描')
+    assert '竞价扫描' in text
+    assert '风向标' not in text and '同花顺' not in text

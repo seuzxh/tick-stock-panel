@@ -1474,7 +1474,15 @@ def test_probe_honors_every_requested_sample(monkeypatch, capsys, gx):
         thread.join()
 
 
-def test_auction_capability_rejects_unverified_live_semantics(gx):
+def test_auction_capability_rejects_unverified_live_semantics(gx, tmp_path, monkeypatch):
+    from app.data_providers import custom
+    from app.extensions.market_access import CoreMarketAccess
+    from app.services import preferences
+
     provider = object.__new__(gx.provider.Provider)
-    with pytest.raises(Exception, match='现场验收'):
-        provider.get_auction_snapshots()
+    monkeypatch.setattr(provider, "get_realtime", lambda: pytest.fail("unverified realtime fallback"))
+    monkeypatch.setattr(preferences, "get_realtime_data_provider", lambda: "gxquotes")
+    monkeypatch.setattr(custom, "provider_has_dataset", lambda *a: True)
+    monkeypatch.setattr(custom, "get_provider", lambda *a: provider)
+    with pytest.raises(RuntimeError, match='现场验收'):
+        CoreMarketAccess(tmp_path).get_auction_stocks()

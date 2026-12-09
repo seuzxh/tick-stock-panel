@@ -146,6 +146,21 @@ def test_empty_workspace_legacy_switch_marks_raw(tmp_path, client):
     assert minute_adjust.minute_basis_is_raw(tmp_path)
 
 
+def test_windows_empty_workspace_migration_syncs_stage(tmp_path, client, monkeypatch):
+    import os
+
+    def windows_fsync(descriptor):
+        os.write(descriptor, b"")  # Windows rejects _commit on a read-only descriptor.
+        os.fsync(descriptor)
+
+    monkeypatch.setattr(provider_routing, "os", SimpleNamespace(
+        name="nt", walk=os.walk, fsync=windows_fsync, getenv=os.getenv,
+    ))
+    response = client.post(URL, json=_body())
+    assert response.status_code == 200, response.text
+    assert minute_adjust.minute_basis_is_raw(tmp_path)
+
+
 def test_recover_interrupted_publish_on_next_launch(tmp_path, client):
     part = _sample(tmp_path)
     original = part.read_bytes()

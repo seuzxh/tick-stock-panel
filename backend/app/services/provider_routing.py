@@ -190,7 +190,8 @@ def _sync_directory(path: Path) -> None:
 def _sync_table(table: Path) -> None:
     for folder, _, names in os.walk(table, topdown=False):
         for name in names:
-            with (Path(folder) / name).open("rb") as stream:
+            # Windows _commit requires a writable file descriptor.
+            with (Path(folder) / name).open("r+b" if os.name == "nt" else "rb") as stream:
                 os.fsync(stream.fileno())
         _sync_directory(Path(folder))
 

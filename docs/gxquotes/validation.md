@@ -44,8 +44,36 @@
 - 前端 133 个测试文件共 1,002 项通过，生产构建成功。文档站严格构建通过。
 - 检查了 `tivelo_data-0.1.0a1-py3-none-any.whl` 的 62 个条目和 `tivelo_data-0.1.0a1.tar.gz` 的 96 个条目。模块、可选依赖及依赖元数据中均无旧行情 SDK。
 - macOS arm64 本地构建为 `TSP.app` 0.4.4。[离线自检](../../backend/app/market_install_check.py)加载三种内置来源、原生脚本运行库和资讯采集器，检查九项能力及旧 SDK、元数据和分级文件残留。使用临时数据目录启动应用后端，访问 `/health` 后正常关闭。引擎状态命令和签名完整性检查另行运行。
-- 完整 Docker 镜像及各桌面平台的发行流程已加入离线检查。本机未运行 Docker、Linux 或 Windows 发行包，未验证安装器覆盖升级和图形窗口交互。
+- 完整 Docker 镜像及各桌面平台的发行流程已加入离线检查。上述本地验证未运行 Docker、Linux 或 Windows 发行包；后续 Windows CI 验证构建见下节，覆盖升级和图形窗口交互仍待实机验证。
 - [交易日复验清单](../gxquotes-trading-day.md)覆盖开盘、午休、尾盘、停牌、断网恢复和跨日重启。切换实际工作台前应按目标网关的授权范围复验。
+
+### 测试用例来源与 Windows 验收（0.4.4-3）
+
+测试用例来自项目的接口契约、迁移设计和已修复故障，保存在 `backend/tests`、`frontend/src` 与 `.github/workflows` 中；不是 GXQuotes 网关或旧 ZIP 插件附带的认证用例。外部 Provider、内置迁移、Windows 安装目录和发行流程的早期提交分别为 `c8cc1be6`、`08a6ef60`、`7cae7807`、`168f996c`；指数异常日 K 的隔离处理见 `4c57a7f5`。离线测试使用合成响应、模拟器和临时数据目录，只验证预设输入下的代码行为。真实网关抽样见本页开头；竞价数据另见[现场验收记录](../validation/gxquotes-auction-scan-acceptance.md)。
+
+| 用例来源 | 测试或流程 | 主要检查 | 证据边界 |
+| --- | --- | --- | --- |
+| 行情协议与 Provider 字段/单位契约 | [`test_gxquotes_provider.py`](../../backend/tests/test_gxquotes_provider.py)、[`test_gxquotes_gateway.py`](../../backend/tests/test_gxquotes_gateway.py) | 请求、分页、证券身份、原价和量额换算、无效 OHLC、空值、失败批次、网关配置与日志脱敏 | 合成上游响应；不证明当前网关的实时覆盖和延迟 |
+| 默认路由与旧库迁移 | [`test_gxquotes_default.py`](../../backend/tests/test_gxquotes_default.py)、[`test_gxquotes_migration.py`](../../backend/tests/test_gxquotes_migration.py)、[`test_no_retired_source.py`](../../backend/tests/test_no_retired_source.py) | 新装默认值、旧选项保留、股票/ETF 分钟库迁移、写盘中断回滚、旧源不得重新联网 | 临时目录与模拟故障；不证明用户机器上的真实旧库已迁移 |
+| 指数/ETF 日 K 管道 | [`test_daily_pipeline_index_etf.py`](../../backend/tests/test_daily_pipeline_index_etf.py)、[`test_index_sync_custom_daily.py`](../../backend/tests/test_index_sync_custom_daily.py) | 无效指数日 K 逐条隔离、部分失败记账、后续 ETF 阶段继续执行；严格路径仍拒绝异常 | 合成日 K；不证明已知异常证券的上游记录得到更正 |
+| Windows 安装、路径与启动 | [`test_windows_installer_contract.py`](../../backend/tests/test_windows_installer_contract.py)、[`test_data_dir_upgrade.py`](../../backend/tests/test_data_dir_upgrade.py)、[`test_desktop_startup.py`](../../backend/tests/test_desktop_startup.py) | 安装目录、旧数据目录恢复、单实例锁、启动失败显示与桌面窗口调用 | 测试代码及模拟器；真实窗口仍需 Windows 桌面核验 |
+| 自动构建 | [`ci.yml`](../../.github/workflows/ci.yml)、[`release.yml`](../../.github/workflows/release.yml) | Windows Python 3.12 定向回归；安装包构建、静默安装、内置行情源与引擎自检 | `ci.yml` 只在 `main` 推送或面向 `main` 的 PR 上运行；发行流程按每次运行记录判断 |
+
+2026-12-09 的 [`0.4.4-1` 验证构建](https://github.com/seuzxh/tick-stock-panel/actions/runs/48244791159)基于 `7bd3a193`。后续主线加入 Windows 迁移写盘修复 `2cf0e670`、指数异常日 K 隔离修复 `4c57a7f5`，并在 `1c654d84` 标记为 `0.4.4-3`。2026-12-10 的 [`0.4.4-3` Windows 验证构建](https://github.com/seuzxh/tick-stock-panel/actions/runs/48497801235)成功，产物为 [`TSP-Setup-x64-0.4.4-3.exe`](https://github.com/seuzxh/tick-stock-panel/actions/runs/48497801235/artifacts/16379351486)。该次流程完成构建、临时目录静默安装、`--check-market-sources` 和引擎 `status/check`；`WINDOWS_UPGRADE_FROM` 为空，**没有执行旧版覆盖安装自动验收**。安装包构建也不等于 GUI、真实网关或完整交易日验收。
+
+Windows 实机验收应记录安装包构建号、应用版本、Windows 版本、数据目录位置和脱敏结果。升级和故障注入先备份完整数据目录，再在副本上执行。公开记录不得包含网关地址、密钥或原始证券响应。
+
+| 编号 | 操作 | 通过条件 | 截至 2026-12-10 的状态 |
+| --- | --- | --- | --- |
+| W01 安装包身份 | 从上述 Actions 下载并解压 EXE，核对文件名、构建提交和应用“关于”版本 | 文件为 `TSP-Setup-x64-0.4.4-3.exe`，构建提交为 `1c654d84`，应用显示 `0.4.4-3` | CI 产物已上传；目标 Windows 界面未核对 |
+| W02 全新安装与重启 | 安装、启动、关闭、再次启动，打开工作台和“设置 → 数据源” | 无启动错误；数据和配置在重启后保留；单实例行为正常 | CI 已静默安装并完成命令行自检；GUI 待验 |
+| W03 内置插件与路由 | 不导入外部 GXQuotes ZIP，配置授权网关并测试连接，查看九项能力路由 | GXQuotes 内置且七项行情能力路由正确，财务为 AKShare、复权因子为 BaoStock；旧库保留用户明确选定的第三方来源；缺配置时明确未就绪 | CI 已检查包内来源；真实网关与界面待验 |
+| W04 行情字段与指数异常 | 沪、深、京股票及 ETF、指数各取样本，同步目录、日 K、分钟、快照、五档和 L1 聚合成交；遇到异常指数日 K 时检查日志与后续进度 | 身份、日期、北京时间、原价、元/手/股单位正确；若出现异常指数记录，日志带证券、日期和 OHLC 信息并计为部分失败，后续 ETF 阶段仍执行；不能改写异常价格或伪装成功 | 离线回归已有覆盖；目标网关及完整同步待验 |
+| W05 旧版覆盖升级 | 在 `0.4.4` 数据目录副本上覆盖安装 `0.4.4-3`，按预览确认迁移并重启 | 安装位置、自选股、配置、有效凭据和研究快照保留；股票/ETF 分钟库迁为原价或失败回滚；退役源密钥按迁移规则清理 | 此次 Actions 未设置 `upgrade_from`；Windows 实机待验 |
+| W06 故障与恢复 | 在副本上测试无效网关、断网、批次失败和迁移中断，再恢复或重启 | 不回退到退役源，不将失败显示为零数据成功；旧有效数据和路由不被部分结果覆盖；日志不泄露密钥 | 模拟场景有自动化覆盖；Windows 实机待验 |
+| W07 交易日运行 | 按[交易日复验清单](../gxquotes-trading-day.md)观察开盘、连续交易、午休、收盘和跨日重启 | 记录覆盖率、失败批次、行情时间及耗时；日 K、分钟与实时口径一致；未验收的竞价扫描保持默认关闭 | 完整交易日待验 |
+
+W01–W07 的实机结果分别记录“通过/失败/未执行”、时间、脱敏计数和复现步骤。离线测试数量或一次静默安装不能代替未执行项。
 
 ### 复现方法
 

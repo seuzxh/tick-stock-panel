@@ -11,6 +11,8 @@
 """
 from __future__ import annotations
 
+from datetime import date as _date
+
 import logging
 from collections.abc import Callable
 from pathlib import Path
@@ -18,17 +20,17 @@ from pathlib import Path
 import polars as pl
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
-from apscheduler.triggers.interval import IntervalTrigger
 
 from app.config import settings
+from app.data_providers.base import ProviderRequestError
 from app.indicators.pipeline import filter_halt_days, run_pipeline
 from app.market_time import cn_today
 from app.parquet import parquet_glob
 from app.services import index_sync, instrument_sync, kline_sync
 from app.services import preferences as _prefs
-from app.tickflow.capabilities import Cap, CapabilitySet
-from app.tickflow.pools import get_pool
-from app.tickflow.repository import KlineRepository
+from app.data_providers.runtime import CapabilitySet
+from app.services.market_pools import get_pool
+from app.market_repository import KlineRepository
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +82,7 @@ def _prune_stale_price_partitions(
     """删除收盘价与官方日线不一致的 enriched 日期分区。
 
     实时 flush 写入的当日分区行数与 daily 相同, 但收盘价可能停留在收盘集合
-    竞价前的快照 (实测: TickFlow 实时端点收盘后仍长期返回旧价, 3392/5554 只
+    竞价前的快照 (实测: 实时快照收盘后仍长期返回旧价, 3392/5554 只
     股票当日收盘价与官方日线不符), #223 的行数校验识别不到。对最近若干交易日
     做值级比对: enriched.raw_close 与 daily.close 任一标的差超过半个最小报价
     单位即删分区, 由后续增量重算按官方日线全市场重建。
@@ -147,8 +149,8 @@ def _resolve_universe(capset: CapabilitySet, repo=None) -> list[str]:
     这里只读 parquet; 维表缺失时仅剩自选, 宁缺毋假 (不塞演示标的),
     由上游按空池结果如实呈现。
 
-    repo 传入时过滤自选里的指数 symbol (指数日K走独立 kline_index_* 存储,
-    进股票池会污染 kline_daily/kline_minute)。ETF 刻意保留 (既有行为)。
+    repo 传入时过滤自选里的指数和 ETF symbol；两者分别走独立存储，
+    进入股票池会污染 kline_daily/kline_minute。
     """
     base: set[str] = set(get_pool("watchlist"))
     inst_path = Path(settings.data_dir) / "instruments" / "instruments.parquet"
@@ -162,6 +164,7 @@ def _resolve_universe(capset: CapabilitySet, repo=None) -> list[str]:
         logger.warning("instruments 维表缺失, 标的池仅剩自选 %d 只", len(base))
     if repo is not None:
         base -= set(repo.get_index_symbol_set())
+        base -= set(repo.get_etf_symbol_set())
     return sorted(base)
 
 
@@ -171,6 +174,8 @@ def run_instruments_sync(repo: KlineRepository) -> dict:
     维表含当日涨跌停价 (limit_up/down), 同步完成后刷新 enriched 内存缓存,
     确保跨天后连板梯队/策略等读到的是基于最新维表的数据 (而非前一交易日残留)。
     """
+    from app.services.provider_routing import ensure_market_ready
+    ensure_market_ready()
     rows = instrument_sync.sync_instruments(repo.store.data_dir)
     _refresh_instruments_view(repo)
     _invalidate("instruments")
@@ -199,6 +204,8 @@ def run_now(
         不再全市场重拉)。None = 全标的池。仅作用于日K (kline_daily) 阶段;
         ETF/指数族沿用各自的全量口径。
     """
+    from app.services.provider_routing import ensure_market_ready
+    ensure_market_ready()
     emit = on_progress or _noop
     skipped: list[str] = []
     # 阶段软失败累积: 下列阶段 try/except 吞异常以不中断管道, 但失败即代表数据可能陈旧。
@@ -226,7 +233,6 @@ def run_now(
     #   付费档 + 今天有数据 → 实时行情接口拉一次覆写（1请求全市场）
     #   有历史数据 → batch K-line API 补齐缺口
     #   无任何数据 → batch K-line API 拉首次 1 年
-    from datetime import date as _date
     from datetime import datetime as _dt
     from datetime import timedelta as _td
     latest_daily = repo.latest_daily_date()
@@ -309,22 +315,6 @@ def run_now(
             preview = ", ".join(repair_failed_symbols[:10])
             more = "" if len(repair_failed_symbols) <= 10 else f" 等 {len(repair_failed_symbols)} 只"
             stage_errors.append(f"日K修复有 {len(repair_failed_symbols)} 只标的拉取失败: {preview}{more}")
-    elif (
-        today_exists
-        and stale_day is None
-        and capset.has(Cap.QUOTE_POOL)
-        and _prefs.get_daily_data_provider() == "tickflow"
-    ):
-        # 付费档:今天有数据(QuoteService 已落盘)→ 实时行情覆写,确保最新。
-        # stale_day 非空时禁用本分支: "只刷今天"会让停机日的盘中快照永久留存,
-        # 降级到下方 batch 路径从坏日起重拉。
-        # free/none 档无 quote.pool 能力,即便今天已有数据(如从 expert 降级),
-        # 也降级到下方 batch 路径刷新,避免调用无权限的实时行情接口。
-        emit("sync_daily", 12, f"获取日K [{today} ~ {today}] 实时行情…")
-        written_daily = kline_sync.sync_daily_by_quotes(repo)
-        new_daily_days = 1
-        emit("sync_daily", 45, f"日K 完成,{written_daily} 只标的")
-        logger.info("sync_daily: [%s ~ %s] live quotes, %d symbols", today, today, written_daily)
     elif latest_daily or stale_day:
         # 有历史 → batch 补齐缺口。
         # 也覆盖"今天已有数据但无实时行情权限(free/none)"的降级场景:
@@ -371,22 +361,6 @@ def run_now(
         logger.info("sync_daily: [%s ~ %s] done", start_date, today)
     _invalidate("daily")
 
-    # 完整性修复时删除股票 enriched 的坏分区: 增量重算只算 enriched 里不存在
-    # 的日期, 盘中快照日分区已存在(虽是错的), 不删永远不会被重算。删除后
-    # Step 2 把这些日期当"新日期"重算 (剩余分区最近 60 天做历史前缀, 窗口 ≤5 天回看充足)。
-    repair_start = override_start_date if override_start_date is not None else stale_day
-    if repair_start is not None:
-        try:
-            from app.services.data_integrity import prune_enriched_partitions
-            pruned = prune_enriched_partitions(
-                repo.store.data_dir, repair_start, "kline_daily_enriched",
-            )
-            if pruned:
-                logger.info("integrity: 已删除 %d 个待重算的 enriched 分区 (≥ %s)", pruned, repair_start)
-        except Exception as e:  # noqa: BLE001
-            logger.warning("enriched prune failed (soft): %s", e)
-
-
     # 单标的新鲜度: 全局 max(date) 会被任一有今日数据的标的"拉高", 掩盖停牌/复牌/
     # 一直拉失败而掉队的个股缺口(全局判据只刷"今天", 永不回补掉队标的的历史缺口)。
     # 这里检测并**可见化**(WARNING + 计入结果), 让掉队标的不再隐形。
@@ -407,13 +381,16 @@ def run_now(
     #     首次会覆盖整个日K区间内的历史除权事件; 补缺口天然只增量(起点=latest_daily≈昨天)
     #   日K实时增量/跳过(分支2/分支1) → 除权兜底拉最近 30 天, 补可能遗漏的新除权
     #     (这两类分支不拉历史日K, 除权不能用日K范围, 只能兜底最近几日)
-    written_adj = 0
     affected_symbols: list[str] = []
-    adj_provider = _prefs.get_adj_factor_provider()
-    can_sync_adj = capset.has(Cap.ADJ_FACTOR) or adj_provider != "tickflow"
+    can_sync_adj = kline_sync.adj_factor_available(capset)
+    adj_factor_gaps: dict[str, list[str]] = {}
     if can_sync_adj:
+        factor_symbols, gaps = kline_sync.adj_factor_symbols(universe, "stock")
+        if gaps:
+            adj_factor_gaps["stock"] = gaps
+            emit("sync_adj", 50, f"除权因子未覆盖 {len(gaps)} 只股票，保留原价")
         from datetime import datetime, timedelta
-        adj_end = datetime.now()
+        adj_end = datetime.combine(today, datetime.max.time())
         if daily_range_start is not None:
             adj_start = datetime.combine(daily_range_start, datetime.min.time())
         else:
@@ -428,22 +405,42 @@ def run_now(
         def _adj_chunk_progress(cur: int, tot: int) -> None:
             emit("sync_adj", 50 + int(10 * cur / tot),
                  f"除权因子批次 {cur}/{tot}", stage_pct=int(100 * cur / tot), skip_log=True)
-        written_adj, affected_symbols = kline_sync.sync_adj_factor(
-            universe, repo, capset,
-            start_time=adj_start, end_time=adj_end,
-            on_chunk_done=_adj_chunk_progress,
-        )
-        if affected_symbols:
-            _refresh_single_view(repo, "adj_factor")
-            emit("sync_adj", 60, f"除权因子完成,新增 {len(affected_symbols)} 只个股")
-            logger.info("sync_adj: [%s ~ %s] done, %d symbols", adj_start_str, adj_end_str, len(affected_symbols))
+        try:
+            _, affected_symbols = kline_sync.sync_adj_factor(
+                factor_symbols, repo, capset,
+                start_time=adj_start, end_time=adj_end,
+                on_chunk_done=_adj_chunk_progress,
+            )
+        except ProviderRequestError as exc:
+            # run_pipeline only reads verified events from the selected source.
+            stage_errors.append(f"股票复权因子同步失败: {exc}")
+            logger.warning("sync_adj: %s", stage_errors[-1])
+            emit("sync_adj", 60, "复权因子同步失败，使用同源历史因子，缺失时保留原价")
         else:
-            emit("sync_adj", 60, "除权因子完成,无新增")
-            logger.info("sync_adj: [%s ~ %s] no new factors", adj_start_str, adj_end_str)
-        _invalidate("adj_factor")
+            if affected_symbols:
+                _refresh_single_view(repo, "adj_factor")
+                emit("sync_adj", 60, f"除权因子完成,新增 {len(affected_symbols)} 只个股")
+                logger.info("sync_adj: [%s ~ %s] done, %d symbols", adj_start_str, adj_end_str, len(affected_symbols))
+            else:
+                emit("sync_adj", 60, "除权因子完成,无新增")
+                logger.info("sync_adj: [%s ~ %s] no new factors", adj_start_str, adj_end_str)
+            _invalidate("adj_factor")
     else:
         skipped.append("sync_adj")
         logger.info("sync_adj skipped: no ADJ_FACTOR capability")
+
+    # 取数结束后才清理待修复分区，让增量计算把这些日期当作新日期重算。
+    repair_start = override_start_date if override_start_date is not None else stale_day
+    if repair_start is not None:
+        try:
+            from app.services.data_integrity import prune_enriched_partitions
+            pruned = prune_enriched_partitions(
+                repo.store.data_dir, repair_start, "kline_daily_enriched",
+            )
+            if pruned:
+                logger.info("integrity: 已删除 %d 个待重算的 enriched 分区 (≥ %s)", pruned, repair_start)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("enriched prune failed (soft): %s", e)
 
     # Step 2: 计算 enriched
     #   判断策略:
@@ -548,11 +545,7 @@ def run_now(
     pull_index = _prefs.get_pipeline_pull_index()
     pull_etf = _prefs.get_pipeline_pull_etf()
 
-    from app.data_providers import custom as custom_sources
-    daily_provider = _prefs.get_daily_data_provider()
-    daily_allowed = capset.has(Cap.KLINE_DAILY_BATCH) or (
-        daily_provider != "tickflow" and custom_sources.provider_has_dataset(daily_provider, "daily")
-    )
+    daily_allowed = kline_sync.daily_available(capset)
     if daily_allowed and (pull_index or pull_etf):
         _types = []
         if pull_index:
@@ -561,104 +554,142 @@ def run_now(
             _types.append("ETF")
         emit("sync_index", 88, f"同步{'+'.join(_types)}日K…")
         # 子阶段进度分配: 88.0(开始) → 89.0(完成), 指数占前半, ETF 占后半
+        index_failed = False
+        etf_failed = False
         try:
             if pull_index:
-                emit("sync_index", 88, "同步指数维表…")
-                index_count = index_sync.sync_index_instruments(repo, pull_index=True, pull_etf=False)
-                emit("sync_index", 88, f"指数维表完成,{index_count} 只")
-                index_dir = repo.store.data_dir / "kline_index_enriched"
-                index_dates = sorted(
-                    d.name[5:] for d in index_dir.glob("date=*")
-                    if d.is_dir() and d.name.startswith("date=")
-                ) if index_dir.exists() else []
-                # 数据修正模式下用传入起点; 否则用本地指数最新日期补到今天;
-                # 完整性修复时起点再提前到最早坏日 (实时写过今天的指数分区时,
-                # "最新日期=今天"会让停机日的快照/缺口永久留存)
-                if override_start_date:
-                    index_start = override_start_date
-                else:
-                    index_start = _date.fromisoformat(index_dates[-1]) if index_dates else today - _td(days=365)
-                if index_stale_day is not None and index_start > index_stale_day:
-                    index_start = index_stale_day
+                try:
+                    emit("sync_index", 88, "同步指数维表…")
+                    index_count = index_sync.sync_index_instruments(repo, pull_index=True, pull_etf=False)
+                    emit("sync_index", 88, f"指数维表完成,{index_count} 只")
+                    index_dir = repo.store.data_dir / "kline_index_enriched"
+                    index_dates = sorted(
+                        d.name[5:] for d in index_dir.glob("date=*")
+                        if d.is_dir() and d.name.startswith("date=")
+                    ) if index_dir.exists() else []
+                    # 数据修正模式下用传入起点; 否则用本地指数最新日期补到今天;
+                    # 完整性修复时起点再提前到最早坏日 (实时写过今天的指数分区时,
+                    # "最新日期=今天"会让停机日的快照/缺口永久留存)
+                    if override_start_date:
+                        index_start = override_start_date
+                    else:
+                        index_start = _date.fromisoformat(index_dates[-1]) if index_dates else today - _td(days=365)
+                    if index_stale_day is not None and index_start > index_stale_day:
+                        index_start = index_stale_day
 
-                def _index_chunk(cur: int, tot: int) -> None:
-                    emit("sync_index", 88, f"指数日K批次 {cur}/{tot}",
-                         stage_pct=int(100 * cur / tot) if tot else 100, skip_log=cur < tot)
+                    def _index_chunk(cur: int, tot: int) -> None:
+                        emit("sync_index", 88, f"指数日K批次 {cur}/{tot}",
+                             stage_pct=int(100 * cur / tot) if tot else 100, skip_log=cur < tot)
 
-                written_index_daily = index_sync.sync_and_persist_index_daily(
-                    repo,
-                    capset,
-                    start_date=_dt.combine(index_start, _dt.min.time()),
-                    end_date=_dt.combine(today, _dt.min.time()),
-                    on_chunk_done=_index_chunk,
-                )
-                emit("sync_index", 88, f"指数日K完成,{written_index_daily} 行")
-                _invalidate("index_instruments")
-                _invalidate("index_daily")
-                _invalidate("index_enriched")
+                    index_rejected: list[dict] = []
+                    written_index_daily = index_sync.sync_and_persist_index_daily(
+                        repo,
+                        capset,
+                        start_date=_dt.combine(index_start, _dt.min.time()),
+                        end_date=_dt.combine(today, _dt.min.time()),
+                        on_chunk_done=_index_chunk,
+                        rejected_out=index_rejected,
+                    )
+                    if index_rejected:
+                        example = index_rejected[0]
+                        detail = f"{example['symbol']} {example['date']}"
+                        logger.warning(
+                            "index daily partial: rejected %d invalid OHLC rows; first=%s",
+                            len(index_rejected), detail,
+                        )
+                        emit("sync_index", 88,
+                             f"指数日K部分完成,{written_index_daily} 行，跳过 {len(index_rejected)} 条异常数据")
+                        stage_errors.append(
+                            f"index sync partial: 跳过 {len(index_rejected)} 条异常日K，首条 {detail}"
+                        )
+                        index_failed = True
+                    else:
+                        emit("sync_index", 88, f"指数日K完成,{written_index_daily} 行")
+                    _invalidate("index_instruments")
+                    _invalidate("index_daily")
+                    _invalidate("index_enriched")
+
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("sync_index failed: %s", e)
+                    emit("sync_index", 89, f"指数同步失败:{e}")
+                    stage_errors.append(f"index sync: {e}")
+                    index_failed = True
 
             if pull_etf:
-                emit("sync_index", 88, "同步 ETF 维表…")
-                etf_count = index_sync.sync_etf_instruments(repo)
-                emit("sync_index", 88, f"ETF 维表完成,{etf_count} 只")
-                etf_symbols: list[str] = []
-                etf_inst = repo.get_etf_instruments()
-                if not etf_inst.is_empty() and "symbol" in etf_inst.columns:
-                    etf_symbols = sorted(set(etf_inst["symbol"].to_list()))
-                if etf_symbols and capset.has(Cap.ADJ_FACTOR):
-                    try:
-                        emit("sync_index", 88, "同步 ETF 除权因子…")
-                        from datetime import datetime, timedelta
-                        adj_end = datetime.now()
-                        adj_path = repo.store.data_dir / "adj_factor_etf" / "all.parquet"
-                        # 首次无文件时与 ETF 日K 默认一年窗口对齐, 不要只拉 30 天。
-                        history_start = adj_end - timedelta(days=365)
-                        adj_start = index_sync.etf_adj_factor_window_start(adj_path, history_start)
-                        _, affected_etfs = index_sync.sync_etf_adj_factor(
-                            etf_symbols,
-                            repo,
-                            capset,
-                            start_time=adj_start,
-                            end_time=adj_end,
-                        )
-                        etf_adj_symbols = len(affected_etfs)
-                        emit("sync_index", 88, f"ETF 除权因子完成,{etf_adj_symbols} 只")
-                    except Exception as e:  # noqa: BLE001
-                        logger.warning("ETF adj_factor skipped: %s", e)
-                        stage_errors.append(f"ETF adj_factor: {e}")
-                etf_dir = repo.store.data_dir / "kline_etf_enriched"
-                etf_dates = sorted(
-                    d.name[5:] for d in etf_dir.glob("date=*")
-                    if d.is_dir() and d.name.startswith("date=")
-                ) if etf_dir.exists() else []
-                if override_start_date is not None:
-                    etf_start = override_start_date
-                else:
-                    etf_start = _date.fromisoformat(etf_dates[-1]) if etf_dates else today - _td(days=365)
-                # 同指数: 完整性修复时把 ETF 起点提前到最早坏日
-                if etf_stale_day is not None and etf_start > etf_stale_day:
-                    etf_start = etf_stale_day
+                try:
+                    emit("sync_index", 88, "同步 ETF 维表…")
+                    etf_count = index_sync.sync_etf_instruments(repo)
+                    emit("sync_index", 88, f"ETF 维表完成,{etf_count} 只")
+                    etf_symbols: list[str] = []
+                    etf_inst = repo.get_etf_instruments()
+                    if not etf_inst.is_empty() and "symbol" in etf_inst.columns:
+                        etf_symbols = sorted(set(etf_inst["symbol"].to_list()))
+                    if etf_symbols and can_sync_adj:
+                        etf_symbols, gaps = kline_sync.adj_factor_symbols(etf_symbols, "etf")
+                        if gaps:
+                            adj_factor_gaps["etf"] = gaps
+                            emit("sync_index", 88, f"除权因子未覆盖 {len(gaps)} 只 ETF，保留原价")
+                    if etf_symbols and can_sync_adj:
+                        try:
+                            emit("sync_index", 88, "同步 ETF 除权因子…")
+                            from datetime import datetime, timedelta
+                            adj_end = datetime.combine(today, datetime.max.time())
+                            adj_path = repo.store.data_dir / "adj_factor_etf" / "all.parquet"
+                            # 首次无文件时与 ETF 日K 默认一年窗口对齐, 不要只拉 30 天。
+                            history_start = adj_end - timedelta(days=365)
+                            adj_start = index_sync.etf_adj_factor_window_start(adj_path, history_start)
+                            _, affected_etfs = index_sync.sync_etf_adj_factor(
+                                etf_symbols,
+                                repo,
+                                capset,
+                                start_time=adj_start,
+                                end_time=adj_end,
+                            )
+                            etf_adj_symbols = len(affected_etfs)
+                            emit("sync_index", 88, f"ETF 除权因子完成,{etf_adj_symbols} 只")
+                        except Exception as e:  # noqa: BLE001
+                            logger.warning("ETF adj_factor skipped: %s", e)
+                            stage_errors.append(f"ETF adj_factor: {e}")
+                    etf_dir = repo.store.data_dir / "kline_etf_enriched"
+                    etf_dates = sorted(
+                        d.name[5:] for d in etf_dir.glob("date=*")
+                        if d.is_dir() and d.name.startswith("date=")
+                    ) if etf_dir.exists() else []
+                    if override_start_date is not None:
+                        etf_start = override_start_date
+                    else:
+                        etf_start = _date.fromisoformat(etf_dates[-1]) if etf_dates else today - _td(days=365)
+                    # 同指数: 完整性修复时把 ETF 起点提前到最早坏日
+                    if etf_stale_day is not None and etf_start > etf_stale_day:
+                        etf_start = etf_stale_day
 
-                def _etf_chunk(cur: int, tot: int) -> None:
-                    emit("sync_index", 88, f"ETF 日K批次 {cur}/{tot}",
-                         stage_pct=int(100 * cur / tot) if tot else 100, skip_log=cur < tot)
+                    def _etf_chunk(cur: int, tot: int) -> None:
+                        emit("sync_index", 88, f"ETF 日K批次 {cur}/{tot}",
+                             stage_pct=int(100 * cur / tot) if tot else 100, skip_log=cur < tot)
 
-                written_etf_daily = index_sync.sync_and_persist_etf_daily(
-                    repo,
-                    capset,
-                    start_date=_dt.combine(etf_start, _dt.min.time()),
-                    end_date=_dt.combine(today, _dt.min.time()),
-                    on_chunk_done=_etf_chunk,
-                )
-                emit("sync_index", 88, f"ETF 日K完成,{written_etf_daily} 行")
-                _invalidate("etf_instruments")
-                _invalidate("etf_daily")
+                    written_etf_daily = index_sync.sync_and_persist_etf_daily(
+                        repo,
+                        capset,
+                        start_date=_dt.combine(etf_start, _dt.min.time()),
+                        end_date=_dt.combine(today, _dt.min.time()),
+                        on_chunk_done=_etf_chunk,
+                    )
+                    emit("sync_index", 88, f"ETF 日K完成,{written_etf_daily} 行")
+                    _invalidate("etf_instruments")
+                    _invalidate("etf_daily")
+
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("sync_etf failed: %s", e)
+                    emit("sync_index", 89, f"ETF同步失败:{e}")
+                    stage_errors.append(f"etf sync: {e}")
+                    etf_failed = True
 
             repo.refresh_index_views()
             emit(
                 "sync_index",
                 89,
-                f"同步完成,指数 {index_count} 只/{written_index_daily} 行, ETF {etf_count} 只/{written_etf_daily} 行"
+                ("同步部分失败" if index_failed or etf_failed else "同步完成")
+                + f",指数 {index_count} 只/{written_index_daily} 行, ETF {etf_count} 只/{written_etf_daily} 行"
                 + (f", ETF复权 {etf_adj_symbols} 只" if etf_adj_symbols else ""),
             )
         except Exception as e:  # noqa: BLE001
@@ -673,12 +704,10 @@ def run_now(
     minute_on = preferences.get_minute_sync_enabled()
     minute_days = preferences.get_minute_sync_days()
     written_minute = 0
-    # 门控口径与 api/kline._minute_allowed 一致: TickFlow 需 KLINE_MINUTE_BATCH
-    # 能力; 自定义源声明 minute 数据集即放行 (resolver 异常按降级 TickFlow 处理)。
-    _, minute_fallback, _minute_resolve_err = kline_sync._resolve_minute_provider(
-        preferences.get_minute_data_provider()
+    _, _minute_resolve_err = kline_sync._resolve_minute_provider(
+        kline_sync._selected_minute_provider_name()
     )
-    minute_allowed = (not minute_fallback) or capset.has(Cap.KLINE_MINUTE_BATCH)
+    minute_allowed = _minute_resolve_err is None
     if minute_on and minute_allowed:
         minute_start = today - _td(days=minute_days)
         emit("sync_minute", 90, f"获取分钟K [{minute_start} ~ {today}]…")
@@ -809,6 +838,7 @@ def run_now(
         "universe_size": len(universe),
         "daily_days": new_daily_days,
         "adj_factor_symbols": len(affected_symbols),
+        "adj_factor_gaps": adj_factor_gaps,
         "enriched_days": written_enriched,
         "index_count": index_count,
         "index_daily_rows": written_index_daily,
@@ -876,9 +906,10 @@ def run_adj_factor_sync(
     """
     from datetime import datetime
 
+    from app.services.provider_routing import ensure_market_ready
+    ensure_market_ready()
     emit = on_progress or _noop
-    adj_provider = _prefs.get_adj_factor_provider()
-    if not (capset.has(Cap.ADJ_FACTOR) or adj_provider != "tickflow"):
+    if not kline_sync.adj_factor_available(capset):
         return {
             "adj_factor_symbols": 0,
             "adj_written": 0,
@@ -907,9 +938,12 @@ def run_adj_factor_sync(
         len(universe), window_label,
     )
     emit("sync_adj", 10, f"获取除权因子 [{window_label}, {len(universe)} 只]…")
+    factor_symbols, gaps = kline_sync.adj_factor_symbols(universe, "stock")
+    if gaps:
+        emit("sync_adj", 10, f"除权因子未覆盖 {len(gaps)} 只股票，保留原价")
     written_adj, affected = kline_sync.sync_adj_factor(
-        universe, repo, capset,
-        start_time=start, end_time=datetime.now(),
+        factor_symbols, repo, capset,
+        start_time=start, end_time=datetime.combine(cn_today(), datetime.max.time()),
         on_chunk_done=_adj_chunk_progress,
     )
     affected = sorted(set(affected))
@@ -941,6 +975,7 @@ def run_adj_factor_sync(
         "universe_size": len(universe),
         "adj_written": written_adj,
         "adj_factor_symbols": len(affected),
+        "adj_factor_gaps": {"stock": gaps} if gaps else {},
         "enriched_days": written_enriched,
         "skipped_stages": [],
     }
@@ -1402,36 +1437,6 @@ def start_scheduler(repo: KlineRepository, capset: CapabilitySet) -> AsyncIOSche
                             timezone="Asia/Shanghai"),
         id="depth_finalize",
         misfire_grace_time=3600,
-        replace_existing=True,
-    )
-
-    # 周期性能力重探: 付费 Key 中途过期/续费无需重启即可被发现。
-    # 只热更新 app.state.capabilities(API 端点、盘后管道 _pipeline_then_refresh 均读它);
-    # 档位变化记 WARNING, 让「Key 失效」在日志/前端可见, 不再静默按旧档位打 403 端点。
-    def _reprobe_capabilities():
-        from app.tickflow.policy import detect_capabilities, tier_label
-        app_state = _get_app_state()
-        if app_state is None:
-            return
-        try:
-            old = getattr(app_state, "capabilities", None)
-            old_n = len(old.all()) if old else -1
-            new_capset = detect_capabilities(force=True)
-            app_state.capabilities = new_capset
-            new_n = len(new_capset.all())
-            if old_n != new_n:
-                logger.warning(
-                    "能力集变化: %d → %d capabilities (档位=%s)。Key 过期/续费或端点波动, "
-                    "已热更新 app.state.capabilities。", old_n, new_n, tier_label(),
-                )
-        except Exception as e:  # noqa: BLE001
-            logger.warning("周期能力重探失败(保留现有能力集): %s", e)
-
-    scheduler.add_job(
-        _reprobe_capabilities,
-        trigger=IntervalTrigger(minutes=60),
-        id="reprobe_capabilities",
-        misfire_grace_time=600,
         replace_existing=True,
     )
 

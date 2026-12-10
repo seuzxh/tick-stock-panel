@@ -321,7 +321,7 @@ def test_export_includes_env_keys_without_secrets_file(src_env, monkeypatch):
     path = src_env / "user_data" / "secrets.json"
     path.unlink()
     monkeypatch.setattr(settings, "ai_api_key", "test-env-ai-key")
-    monkeypatch.setattr(settings, "tickflow_api_key", "test-env-tickflow-key")
+    monkeypatch.setenv("TICKFLOW_API_KEY", "test-env-tickflow-key")
     monkeypatch.setattr(settings, "ai_base_url", "https://example.test/v1")
     monkeypatch.setattr(settings, "ai_model", "test-env-model")
     monkeypatch.setenv("UNRELATED_BACKUP_TEST_SECRET", "must-not-export")
@@ -329,7 +329,7 @@ def test_export_includes_env_keys_without_secrets_file(src_env, monkeypatch):
     entries = _zip_entries(config_backup.build_backup(categories={"secrets"})[0])
     saved = json.loads(entries["user_data/secrets.json"])
     assert saved["ai_api_key"] == "test-env-ai-key"
-    assert saved["tickflow_api_key"] == "test-env-tickflow-key"
+    assert "tickflow_api_key" not in saved
     assert saved["ai_base_url"] == "https://example.test/v1"
     assert saved["ai_model"] == "test-env-model"
     assert "must-not-export" not in entries["user_data/secrets.json"].decode()
@@ -361,7 +361,7 @@ def test_export_resolves_plugin_and_ext_keys_with_store_priority(src_env, monkey
     }), encoding="utf-8")
     original = path.read_bytes()
     monkeypatch.setattr(settings, "ai_api_key", "test-fallback-key")
-    monkeypatch.setattr(settings, "tickflow_api_key", "test-fallback-key")
+    monkeypatch.setenv("TICKFLOW_API_KEY", "test-fallback-key")
     monkeypatch.setattr(settings, "ai_base_url", "https://fallback.test/v1")
     monkeypatch.setattr(loader, "list_plugins", lambda: [
         {"name": "sample", "api_key_env": "SAMPLE_BACKUP_API_KEY", "available": False},
@@ -372,7 +372,8 @@ def test_export_resolves_plugin_and_ext_keys_with_store_priority(src_env, monkey
 
     entries = _zip_entries(config_backup.build_backup(categories={"secrets"})[0])
     saved = json.loads(entries["user_data/secrets.json"])
-    for key in ("ai_api_key", "tickflow_api_key", "sample_api_key", "ext_ext1_api_key"):
+    assert "tickflow_api_key" not in saved
+    for key in ("ai_api_key", "sample_api_key", "ext_ext1_api_key"):
         assert saved[key] == (stored_key or "test-fallback-key")
     assert saved["ai_base_url"] == "https://local.test/v1"
     assert saved["ai_round_checkpoint"] == 0
@@ -394,7 +395,7 @@ def test_api_env_key_backup_restores_on_new_device(src_env, tmp_path_factory, mo
     monkeypatch.setattr(auth_service, "is_configured", lambda: False)
     (src_env / "user_data" / "secrets.json").unlink()
     monkeypatch.setattr(settings, "ai_api_key", "test-env-ai")
-    monkeypatch.setattr(settings, "tickflow_api_key", "test-env-tickflow")
+    monkeypatch.setenv("TICKFLOW_API_KEY", "test-env-tickflow")
     monkeypatch.setattr(settings, "ai_base_url", "https://backup.test/v1")
     monkeypatch.setattr(settings, "ai_model", "backup-test-model")
     monkeypatch.setattr(loader, "list_plugins", lambda: [
@@ -415,7 +416,7 @@ def test_api_env_key_backup_restores_on_new_device(src_env, tmp_path_factory, mo
         archive = response.content
         root = _fresh_env(tmp_path_factory, monkeypatch)
         monkeypatch.setattr(settings, "ai_api_key", "")
-        monkeypatch.setattr(settings, "tickflow_api_key", "")
+        monkeypatch.setenv("TICKFLOW_API_KEY", "")
         monkeypatch.setattr(settings, "ai_base_url", "https://new-device.test/v1")
         monkeypatch.setattr(settings, "ai_model", "new-device-model")
         monkeypatch.delenv("SAMPLE_BACKUP_API_KEY")
@@ -429,7 +430,7 @@ def test_api_env_key_backup_restores_on_new_device(src_env, tmp_path_factory, mo
         assert restored.json()["secrets_merged"] is True
 
     assert secrets_store.get_ai_key() == "test-env-ai"
-    assert secrets_store.get_tickflow_key() == "test-env-tickflow"
+    assert "tickflow_api_key" not in secrets_store.load()
     assert secrets_store.get_ai_config("ai_base_url") == "https://backup.test/v1"
     assert secrets_store.get_ai_config("ai_model") == "backup-test-model"
     assert secrets_store.get_env_backed_secret("sample_api_key", "SAMPLE_BACKUP_API_KEY") == "test-env-plugin"
@@ -848,3 +849,50 @@ def test_sensitive_categories_require_explicit_selection(src_env):
         zf.writestr("paper/accounts/acc1/evil.sh", "x")
     summary = config_backup.inspect_archive(out2.getvalue())
     assert summary["out_of_scope_files"] == 1
+
+
+def test_backup_cannot_change_local_routing_generation(src_env):
+    from app.services import preferences
+
+    preferences.save({"provider_routes_version": 1, "daily_data_provider": "other"})
+    data, _ = config_backup.build_backup(categories=["preferences"])
+    preferences.save({"provider_routes_version": 2, "daily_data_provider": "gxquotes"})
+    config_backup.apply_archive(data)
+    assert preferences.load()["provider_routes_version"] == 2
+    assert preferences.get_daily_data_provider() == "gxquotes"  # pending migration keeps local routes
+
+
+def test_backup_cannot_skip_minute_migration(src_env):
+    from app.services import preferences
+
+    preferences.save({"provider_routes_version": 2, "minute_data_provider": "gxquotes"})
+    data, _ = config_backup.build_backup(categories=["preferences"])
+    preferences.save({"provider_routes_version": 1, "minute_data_provider": "tickflow"})
+    _write(config_backup._data_dir() / "kline_minute/date=2026-12-04/part.parquet", b"old")
+    with pytest.raises(config_backup.ConfigBackupError, match="迁移"):
+        config_backup.apply_archive(data)
+    assert preferences.get_minute_data_provider() == ""
+
+
+@pytest.mark.parametrize("table", ["adj_factor", "kline_etf_enriched"])
+def test_backup_cannot_switch_factor_history_before_any_writes(src_env, table):
+    from app.services import preferences
+
+    preferences.save({"provider_routes_version": 3, "adj_factor_provider": ""})
+    data, _ = config_backup.build_backup(categories=["preferences", "watchlist", "secrets"])
+    preferences.save({"adj_factor_provider": "baostock", "quote_interval": 27})
+    history = _write(src_env / table / "part.parquet", b"history")
+    groups = _write(src_env / "user_data/watchlist_groups.json", "[]")
+    secrets = _write(src_env / "user_data/secrets.json", "{}")
+    with pytest.raises(config_backup.ConfigBackupError, match="数据源设置"):
+        config_backup.apply_archive(data, allow_overwrite=True)
+    assert preferences.get_adj_factor_provider() == "baostock"
+    assert preferences.load()["quote_interval"] == 27
+    assert groups.read_text() == "[]" and secrets.read_text() == "{}"
+    assert history.read_bytes() == b"history"
+
+    # Restoring the same route or omitting preferences needs no conversion.
+    config_backup.apply_archive(data, categories=["watchlist"], allow_overwrite=True)
+    assert groups.read_text() != "[]"
+    data, _ = config_backup.build_backup(categories=["preferences"])
+    assert config_backup.apply_archive(data)["preferences_merged"]

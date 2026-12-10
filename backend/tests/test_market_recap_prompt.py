@@ -80,10 +80,10 @@ async def test_stream_passes_custom_prompt_to_llm(monkeypatch, tmp_path):
     }
     monkeypatch.setattr(market_recap, "build_market_overview", lambda *a, **k: overview)
     monkeypatch.setattr(
-        "app.services.dragon_tiger.build_recap_context", lambda data_dir: "",
+        "app.services.dragon_tiger.build_recap_context", lambda repo, target=None: "",
     )
     monkeypatch.setattr(
-        "app.services.auction_benchmark.build_recap_context", lambda data_dir: "",
+        "app.services.auction_scan_context.build_recap_context", lambda data_dir, target=None: "",
     )
 
     captured: list[list[dict]] = []
@@ -150,3 +150,61 @@ def test_api_put_overlong_returns_400():
     )
     assert resp.status_code == 400
     assert "过长" in resp.json()["detail"]
+
+
+async def test_stream_dragon_tiger_receives_resolved_historical_day(monkeypatch, tmp_path):
+    from datetime import date
+
+    from app.services import market_recap
+    overview = {'as_of': '2026-12-04', 'indices': [], 'emotion': {}, 'breadth': {},
+                'amount': {}, 'limit': {}}
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    monkeypatch.setattr(market_recap, 'build_market_overview', lambda *a, **k: overview)
+    def context(actual_repo, target):
+        assert actual_repo is repo
+        assert target == date(2026, 12, 4)
+        return '龙虎榜真实榜单日期：2026-12-03，显示上一期'
+    monkeypatch.setattr('app.services.dragon_tiger.build_recap_context', context)
+    monkeypatch.setattr('app.services.auction_scan_context.build_recap_context', lambda *_: '')
+    async def stream(messages, **kwargs):
+        assert '2026-12-03' in messages[-1]['content']
+        assert '显示上一期' in messages[-1]['content']
+        yield '正文'
+    monkeypatch.setattr('app.services.ai_provider.stream_ai_text', stream)
+    events = [json.loads(e) async for e in market_recap.recap_market_stream(repo, as_of=date(2026, 12, 6))]
+    assert events[-1]['type'] == 'done'
+    assert not any(e['type'] == 'error' for e in events)
+
+
+async def test_stream_uses_requested_recap_day_for_both_contexts(monkeypatch, tmp_path):
+    from datetime import date
+
+    from app.services import auction_scan_context, market_recap
+    day = date(2026, 4, 15)
+    monkeypatch.setattr(market_recap, 'build_market_overview', lambda *a: {
+        'as_of': day.isoformat(), 'indices': [], 'emotion': {}, 'breadth': {},
+        'amount': {}, 'limit': {},
+    })
+    def context(_root, target=None):
+        return '同日专题' if target == day else '错误日期专题'
+    monkeypatch.setattr('app.services.dragon_tiger.build_recap_context', context)
+    monkeypatch.setattr(auction_scan_context, 'build_recap_context', context, raising=False)
+    monkeypatch.setattr('app.services.auction_benchmark.build_recap_context',
+                        lambda *_: pytest.fail('旧同花顺摘要不能再被调用'))
+    prompts = []
+    async def stream(messages, **kwargs):
+        prompts.append(messages[1]['content'])
+        yield 'done'
+    monkeypatch.setattr('app.services.ai_provider.stream_ai_text', stream)
+    repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
+    events = [json.loads(e) async for e in market_recap.recap_market_stream(repo, as_of=day)]
+    assert all(e['type'] != 'error' for e in events)
+    assert prompts and '同日专题' in prompts[0]
+    assert '错误日期专题' not in prompts[0]
+
+
+def test_scan_prompt_is_not_labeled_as_legacy_benchmark():
+    from app.services.market_recap import _build_user_prompt
+    text = _build_user_prompt({'as_of': '2026-04-15'}, [], '', bench_context='GXQuotes 09:25 合成扫描')
+    assert '竞价扫描' in text
+    assert '风向标' not in text and '同花顺' not in text

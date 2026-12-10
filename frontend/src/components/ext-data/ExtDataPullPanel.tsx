@@ -262,6 +262,11 @@ function ExtPullConfigDialog({ config, onSaved, onClose }: {
   const pull = config.pull
   const fanout = pull?.fanout
   const [url, setUrl] = useState(pull?.url ?? '')
+  const news = pull?.collector === 'market_news.events'
+  const stockNews = news && (pull?.collector_params?.kind ?? config.id) !== 'market_briefs'
+  const savedSymbols = pull?.collector_params?.symbols
+  const [symbols, setSymbols] = useState(Array.isArray(savedSymbols) ? savedSymbols.join(', ') : String(savedSymbols ?? ''))
+  const hasSource = Boolean(pull?.collector || url.trim())
   const [method, setMethod] = useState(pull?.method ?? 'GET')
   const [headerStr, setHeaderStr] = useState(
     pull?.headers ? JSON.stringify(pull.headers, null, 2) : ''
@@ -338,6 +343,10 @@ function ExtPullConfigDialog({ config, onSaved, onClose }: {
 
   // 构建保存 payload (复用当前编辑态), enabledOverride 用于开关自动保存
   const buildPayload = (enabledOverride?: boolean) => {
+    if (stockNews && !symbols.replace(/[,，\s]/g, '') && enabledOverride !== false) {
+      setError('请填写带交易所后缀的证券代码')
+      return null
+    }
     if (scheduleMode === 'fixed' && !scheduleTime) {
       setError('固定时刻模式请先选择时刻（或切回「按间隔」）')
       return null
@@ -361,7 +370,12 @@ function ExtPullConfigDialog({ config, onSaved, onClose }: {
     // 双写分钟值，版本回滚到旧版时仍能读到最接近的频率。
     const effSeconds = scheduleUnit === 'seconds' ? schedule : null
     return {
-      url, collector: pull?.collector ?? null, collector_params: pull?.collector_params ?? null, method, headers, body: body || undefined,
+      url, collector: pull?.collector ?? null,
+      collector_params: stockNews ? {
+        ...pull?.collector_params,
+        symbols: [...new Set(symbols.toUpperCase().split(/[,，\s]+/).filter(Boolean))],
+      } : pull?.collector_params ?? null,
+      method, headers, body: body || undefined,
       response_path: responsePath, field_map, auth,
       schedule_minutes: effSeconds != null ? Math.ceil(effSeconds / 60) : schedule,
       schedule_seconds: effSeconds,
@@ -455,7 +469,7 @@ function ExtPullConfigDialog({ config, onSaved, onClose }: {
   const [toggling, setToggling] = useState(false)
   const handleToggle = (next: boolean) => {
     if (toggling) return
-    if (next && !url.trim()) {
+    if (next && !hasSource) {
       toast('请先填写拉取 URL', 'error')
       return
     }
@@ -563,6 +577,15 @@ function ExtPullConfigDialog({ config, onSaved, onClose }: {
             <SectionHead num="01" title={fanout ? '第一级 (目录) 请求' : '请求'}>
               <span className="text-[10px] text-muted/70">保存后「测试」会按此配置真实请求一次</span>
             </SectionHead>
+            {news ? stockNews ? (
+              <label className="block text-xs text-secondary">
+                证券代码（用逗号分隔）
+                <input aria-label="证券代码" className={INPUT_CLS} value={symbols}
+                  onChange={e => setSymbols(e.target.value)} placeholder="600519.SH, 000001.SZ" />
+              </label>
+            ) : (
+              <p className="text-xs text-secondary">市场快讯按全市场采集，无需填写证券代码。</p>
+            ) : <>
             <div className="flex gap-2">
               <select
                 value={method} onChange={e => setMethod(e.target.value)}
@@ -600,6 +623,7 @@ function ExtPullConfigDialog({ config, onSaved, onClose }: {
                 />
               </div>
             </div>
+            </>}
             <div className="mt-3">
               <div className="text-[11px] font-medium text-secondary mb-1.5">
                 拉取超时（秒）
@@ -1074,7 +1098,7 @@ function ExtPullConfigDialog({ config, onSaved, onClose }: {
         <div className="flex items-center gap-2 px-6 py-4 border-t border-border/50 bg-elevated/30">
           <button
             onClick={handleTest}
-            disabled={testing || !url}
+            disabled={testing || !hasSource}
             className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg border border-border bg-elevated text-xs text-foreground hover:bg-border/30 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/40 transition-colors"
           >
             {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
@@ -1082,7 +1106,7 @@ function ExtPullConfigDialog({ config, onSaved, onClose }: {
           </button>
           <button
             onClick={handleRun}
-            disabled={running || !url}
+            disabled={running || !hasSource}
             className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-accent/15 border border-accent/25 text-accent text-xs font-medium hover:bg-accent/20 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/40 transition-colors"
           >
             {running ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
@@ -1091,7 +1115,7 @@ function ExtPullConfigDialog({ config, onSaved, onClose }: {
           <div className="flex-1" />
           <button
             onClick={() => handleSave(false)}
-            disabled={saving || !url}
+            disabled={saving || !hasSource}
             className="inline-flex items-center gap-1.5 h-9 px-5 rounded-lg bg-accent text-white text-xs font-medium hover:bg-accent/90 active:translate-y-px disabled:opacity-40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/40 transition-all shadow-sm shadow-accent/20"
           >
             {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}

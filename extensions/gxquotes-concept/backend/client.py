@@ -90,7 +90,7 @@ def resolve_gateway_base_url() -> str:
     if not candidates:
         raise GXQuotesConfigError(
             "未配置 GXQuotes 网关地址：请在环境变量 KLINE_API_BASE_URL（或 secrets.json 的 "
-            "gxquotes_base_url）中配置已授权网关，当前不可用且不回退 TickFlow"
+            "gxquotes_base_url）中配置已授权网关"
         )
 
     raw = candidates[0].rstrip("/")

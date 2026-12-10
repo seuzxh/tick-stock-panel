@@ -12,7 +12,6 @@ import {
   CheckSquare,
   Trash2,
   Plus,
-  Wifi,
   SlidersHorizontal,
   AlertTriangle,
   Info,
@@ -20,19 +19,17 @@ import {
   Upload,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { EndpointTestDialog } from '@/components/EndpointTestDialog'
 import { api, type ExtDataConfig } from '@/lib/api'
 import {
   useCapabilities,
   useCapabilityMatrix,
-  useSettings,
   usePreferences,
   useQuoteStatus,
   useQuoteInterval,
   useDataStatus,
 } from '@/lib/useSharedQueries'
 import { useToggleRealtimeQuotes, useUpdateQuoteInterval } from '@/lib/useSharedMutations'
-import { MissingCapChip, routeCap, routeCapUsable, routeProviderDisplay, type RouteCapId } from '@/lib/capability-labels'
+import { MissingCapChip, routeProblem, routeCap, routeCapUsable, routeProviderDisplay, type RouteCapId } from '@/lib/capability-labels'
 import { QK, DAILY_DATA_QUERY_PREFIXES } from '@/lib/queryKeys'
 import { PageHeader } from '@/components/PageHeader'
 import { useAdjFactorSyncGate } from '@/components/AdjFactorSyncGate'
@@ -70,9 +67,6 @@ export function Data() {
   const topRef = useRef<HTMLDivElement>(null)
 
   const caps = useCapabilities()
-  const settings = useSettings()
-  // 测试端点仅探测 TickFlow 通道 — 未配置 TickFlow Key 时隐藏入口
-  const hasTickflowKey = settings.data?.has_tickflow_key ?? settings.data?.mode === 'api_key'
 
   const status = useDataStatus({
     refetchInterval: (query) => {
@@ -165,7 +159,6 @@ export function Data() {
   const [indexExtendValue, setIndexExtendValue] = useState(6)
   const [indexExtendUnit, setIndexExtendUnit] = useState<'month' | 'year'>('month')
   const [schemaTable, setSchemaTable] = useState<string | null>(null)
-  const [showEndpointTest, setShowEndpointTest] = useState(false)
   const [showCreateExt, setShowCreateExt] = useState(false)
   const [showImportExt, setShowImportExt] = useState(false)
   const [showRepair, setShowRepair] = useState(false)
@@ -199,28 +192,24 @@ export function Data() {
     queryFn: api.dataSources,
     staleTime: 60_000,
   })
-  const activeProvider = prefs.data?.daily_data_provider || 'tickflow'
-  const activeDataSourceName = activeProvider === 'tickflow'
-    ? 'TickFlow'
-    : (findDataSource(dataSources.data, activeProvider)?.display_name || activeProvider)
+  const activeProvider = prefs.data?.daily_data_provider || ''
+  const activeDataSourceName = findDataSource(dataSources.data, activeProvider)?.display_name || activeProvider
 
   // —— 能力路由门控 (全项目统一判定) ——
-  // usable = 生效源当前能否提供该能力 (含插件/自定义源; TickFlow 档位不足则不可用),
-  // 区别于 useCapabilities 的 TickFlow 套餐视角。矩阵未加载时回退套餐视角, 避免首屏闪烁。
   const matrix = useCapabilityMatrix()
-  const tfCaps = caps.data?.capabilities
-  const usableOr = (id: RouteCapId, tfHas: boolean) => routeCapUsable(matrix.data, id) ?? tfHas
-  // 合并视角 caps: 套餐限额键位 + 路由可用性覆盖, 卡片徽章/显隐/设置弹窗共用
+  const runtimeCaps = caps.data?.capabilities
+  const usableOr = (id: RouteCapId, runtimeHas: boolean) => routeCapUsable(matrix.data, id) ?? runtimeHas
+  // 合并视角 caps: 运行时能力 + 路由可用性覆盖, 卡片徽章/显隐/设置弹窗共用
   const mergedCaps = useMemo(() => {
-    const m: Record<string, CapLimitValue> = { ...(tfCaps ?? {}) }
-    const merge = (tfKey: string, usable: boolean) => { m[tfKey] = usable ? (m[tfKey] ?? true) : false }
-    merge('adj_factor', usableOr('adj_factor', !!tfCaps?.['adj_factor']))
-    merge('kline.daily.batch', usableOr('daily', !!tfCaps?.['kline.daily.batch']))
-    merge('kline.minute.batch', usableOr('minute', !!tfCaps?.['kline.minute.batch']))
-    merge('financial', usableOr('financial', !!tfCaps?.['financial']))
+    const m: Record<string, CapLimitValue> = { ...(runtimeCaps ?? {}) }
+    const merge = (key: string, usable: boolean) => { m[key] = usable ? (m[key] ?? true) : false }
+    merge('adj_factor', routeCapUsable(matrix.data, 'adj_factor') === true)
+    merge('kline.daily.batch', usableOr('daily', !!runtimeCaps?.['kline.daily.batch']))
+    merge('kline.minute.batch', usableOr('minute', !!runtimeCaps?.['kline.minute.batch']))
+    merge('financial', routeCapUsable(matrix.data, 'financial') === true)
     return m
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tfCaps, matrix.data])
+  }, [runtimeCaps, matrix.data])
 
   const minuteAuto = prefs.data?.minute_sync_enabled ?? false
   const pipelineSched = prefs.data?.pipeline_schedule ?? { hour: 15, minute: 30 }
@@ -263,10 +252,11 @@ export function Data() {
   const quoteStatus = useQuoteStatus()
   const toggleQuote = useToggleRealtimeQuotes()
 
-  // 路由感知能力门控: 矩阵判定生效源可用性, 未加载回退套餐视角
-  const hasAdjCap = usableOr('adj_factor', !!tfCaps?.['adj_factor'])
-  const hasDailyBatchCap = usableOr('daily', !!tfCaps?.['kline.daily.batch'])
-  const hasMinuteCap = usableOr('minute', !!tfCaps?.['kline.minute.batch'])
+  // 路由感知能力门控: 矩阵判定生效源可用性, 未加载使用运行时能力
+  const hasAdjCap = routeCapUsable(matrix.data, 'adj_factor') === true
+  const hasFinancial = routeCapUsable(matrix.data, 'financial') === true
+  const hasDailyBatchCap = usableOr('daily', !!runtimeCaps?.['kline.daily.batch'])
+  const hasMinuteCap = usableOr('minute', !!runtimeCaps?.['kline.minute.batch'])
   const indexAuto = prefs.data?.pipeline_pull_index ?? true
   const etfAuto = prefs.data?.pipeline_pull_etf ?? false
   // 管道步骤 + 各步能力路由 (路由徽标数据源 = 能力矩阵, 单一权威; 指标为本地计算无路由)
@@ -333,8 +323,6 @@ export function Data() {
   // 的 null = 表确为空 (后端空表返回 null 而非 rows:0) → 显示首装引导。
   const statsPending = s?.stats_pending === true
   const hasData = statsPending || !!(s?.instruments?.rows || s?.daily?.rows)
-  // none 档(无 key / 无效 key) → 禁用立即同步 (同步依赖付费档的批量端点)
-  const isNoKey = settings.data?.mode === 'none'
   const indexOverviewStats = s ? {
     rows: 0,
     earliest_date: s.index_daily?.earliest_date ?? s.index_enriched?.earliest_date ?? null,
@@ -459,7 +447,7 @@ export function Data() {
         return (
           <StatCard
             title="除权因子"
-            hint="增量同步 · 全市场"
+            hint={hasAdjCap ? '增量同步 · 全市场' : '因子不可用，仅同步不复权价格'}
             stats={s?.adj_factor}
             loading={isLoading}
             active={activeCard === 'adj_factor'}
@@ -479,7 +467,7 @@ export function Data() {
         return (
           <StatCard
             title="Enriched"
-            hint="复权 OHLCV + 技术指标"
+            hint={hasAdjCap ? '复权 OHLCV + 技术指标' : 'OHLCV + 技术指标'}
             stats={s?.enriched}
             loading={isLoading}
             active={activeCard === 'enriched'}
@@ -566,7 +554,7 @@ export function Data() {
         return (
           <StatCard
             title="财务数据"
-            hint="财报 / 指标 / 历史股本"
+            hint={hasFinancial ? '财报 / 指标 / 历史股本' : '财务同步已停用，请配置数据源'}
             stats={s?.financials ? { rows: s.financials.rows } : null}
             loading={isLoading}
             tierKey="financials"
@@ -574,7 +562,7 @@ export function Data() {
             customProvider={routeProviderDisplay(matrix.data, 'financial')}
             subLabel={`历史股本 · ${historicalShareRows.toLocaleString()} 条`}
             // 财务不在盘后管道内, 顶部「立即同步」不含它 —— 给出独立的拉取入口
-            onPull={() => setOpenSettings(v => v === 'financial-sync' ? null : 'financial-sync')}
+            onPull={hasFinancial ? () => setOpenSettings(v => v === 'financial-sync' ? null : 'financial-sync') : undefined}
             pullTitle="手动拉取财务数据"
             onSettings={hasData ? () => setOpenSettings(v => v === 'financials' ? null : 'financials') : undefined}
             settingsOpen={openSettings === 'financials' || openSettings === 'financial-sync'}
@@ -615,7 +603,7 @@ export function Data() {
           <div className="flex items-center gap-3">
             <button
               onClick={() => adjGate.guard(() => startSync.mutate())}
-              disabled={isStarting}
+              disabled={isStarting || isRunning || !hasDailyBatchCap || matrix.data?.migration?.pending}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-btn bg-gradient-to-r from-accent/25 to-accent/10 border border-accent/30 text-accent text-xs font-medium hover:from-accent/35 hover:to-accent/20 disabled:opacity-40 transition-all duration-150 ${
                 !hasData && !isLoading && !isStarting && !isRunning ? 'animate-breath-sync' : ''
               }`}
@@ -661,15 +649,6 @@ export function Data() {
                 <Plus className="h-3.5 w-3.5" />
                 扩展数据
               </button>
-              {hasTickflowKey && (
-              <button
-                onClick={() => setShowEndpointTest(true)}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-btn text-secondary hover:text-accent hover:bg-accent/8 text-xs transition-colors duration-150"
-              >
-                <Wifi className="h-3.5 w-3.5" />
-                测试端点
-              </button>
-              )}
               <button
                 onClick={() => setOpenSettings('page-settings')}
                 className="inline-flex items-center gap-1 px-2 py-1 rounded-btn text-secondary hover:text-accent hover:bg-accent/8 text-xs transition-colors duration-150"
@@ -700,13 +679,11 @@ export function Data() {
       />
 
       <div className="mx-auto px-8 py-6 space-y-6 max-w-6xl">
-        {/* 无 Key 提示 —— 非阻断: 历史日K走免费通道, 实时等能力取决于所选数据源 */}
-        {isNoKey && (
+        {matrix.data && !hasDailyBatchCap && (
           <div className="flex items-center gap-2 rounded-card border border-border bg-elevated/40 px-3 py-2 text-xs">
             <Info className="h-4 w-4 shrink-0 text-muted" />
             <span className="text-secondary leading-relaxed">
-              当前无需 API Key,历史日K将使用免费通道获取。
-              实时行情、分钟K等能力取决于所选数据源,可在
+              日 K 数据源{routeProblem(routeCap(matrix.data, 'daily'))}，请前往
               <Link to="/settings?tab=data-sources&highlight=data-sources" className="mx-0.5 font-medium text-accent hover:underline">
                 数据源设置
               </Link>
@@ -1015,15 +992,6 @@ export function Data() {
         onClose={() => setSchemaTable(null)}
       />
 
-      {showEndpointTest && (
-        <EndpointTestDialog
-          hasKey={settings.data?.mode === 'api_key'}
-          tierLabel={settings.data?.tier_label ?? ''}
-          currentEndpoint={settings.data?.current_endpoint ?? ''}
-          onClose={() => setShowEndpointTest(false)}
-        />
-      )}
-
       <AnimatePresence>
         {showImportExt && <ExtConfigImportDialog onClose={() => setShowImportExt(false)} />}
         {showCreateExt && (
@@ -1093,7 +1061,7 @@ export function Data() {
             />
           </SettingsModal>
         )}
-        {openSettings === 'financial-sync' && (
+        {hasFinancial && openSettings === 'financial-sync' && (
           <SettingsModal title="财务数据 · 手动拉取" onClose={() => setOpenSettings(null)} width="max-w-lg">
             <FinancialSyncPanel />
           </SettingsModal>

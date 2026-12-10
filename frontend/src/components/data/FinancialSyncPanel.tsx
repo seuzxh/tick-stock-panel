@@ -96,12 +96,12 @@ export function FinancialSyncPanel() {
     )
   }
 
-  if (!status?.available) {
+  if (!status) {
     return (
       <div className="rounded-card border border-dashed border-border bg-base/30 px-4 py-6 text-center">
         <Table2 className="mx-auto h-6 w-6 text-muted" />
-        <div className="mt-2 text-xs text-secondary">当前数据源不提供财务数据</div>
-        <div className="mt-1 text-[11px] text-muted">在 设置 → 数据源 配置提供财务数据的数据源后可用</div>
+        <div className="mt-2 text-xs text-secondary">无法读取本地财务同步状态</div>
+        <div className="mt-1 text-[11px] text-muted">请刷新后重试</div>
       </div>
     )
   }

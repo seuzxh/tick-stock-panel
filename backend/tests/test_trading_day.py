@@ -5,14 +5,18 @@ from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
 
-from app.services import trading_day
+from app.config import settings
+from app.data_providers import custom
+from app.services import preferences, trading_day
 from app.services.trading_day import is_trading_day, reset_cache
 
 CN = timezone(timedelta(hours=8))
 
 
 @pytest.fixture(autouse=True)
-def _clean_cache():
+def _clean_cache(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(custom, "is_custom_provider", lambda name: name == "fuyao")
     reset_cache()
     yield
     reset_cache()
@@ -236,13 +240,73 @@ def test_unknown_verdict_is_cached_within_short_ttl(monkeypatch):
     assert calls == {"fuyao": 1}
 
 
-def test_missing_calendar_never_requests_tickflow(monkeypatch):
-    from app.tickflow import client
-    calls = []
+def test_missing_calendar_never_requests_other_source(monkeypatch):
     monkeypatch.setattr(trading_day, "_probe_fuyao", lambda now: None)
-    monkeypatch.setattr(client, "get_client", lambda: calls.append("tickflow"))
+    monkeypatch.setattr(custom, "get_provider", lambda name: pytest.fail("unexpected provider"))
     assert is_trading_day(datetime(2026, 9, 7, 10, tzinfo=CN)) is None
+
+
+def test_calendar_preferences_switch_and_disable_without_touching_routes(monkeypatch):
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api import settings as api
+
+    app = FastAPI()
+    app.include_router(api.router)
+    client = TestClient(app)
+    now = datetime(2026, 9, 7, 10, tzinfo=CN)
+    calls = []
+
+    def provider(name):
+        if name == "fuyao":
+            return SimpleNamespace(trading_days=lambda: calls.append(name) or {now.date()})
+        if name == "baostock":
+            return SimpleNamespace(trading_day_on=lambda day: calls.append(name) or False)
+        raise ValueError(name)
+
+    monkeypatch.setattr(custom, "get_provider", provider)
+    monkeypatch.setattr(custom, "is_custom_provider", lambda name: True)
+    url = "/api/settings/preferences/trading-calendar"
+    field = "trading_calendar_provider"
+    assert client.get("/api/settings/preferences").json()[field] == "fuyao"
     assert calls == []
+    assert is_trading_day(now) is True
+    stamp = preferences.data_source_stamp()
+    assert client.put(url, json={field: "baostock"}).json() == {field: "baostock"}
+    assert preferences.data_source_stamp() == stamp
+    assert trading_day.cached_verdict(now) is None
+    assert is_trading_day(now) is False
+    assert client.put(url, json={field: "other"}).status_code == 422
+    assert is_trading_day(now) is False
+    assert client.put(url, json={field: ""}).json() == {field: ""}
+    assert trading_day.cached_verdict(now) is None
+    assert is_trading_day(now) is None
+    assert calls == ["fuyao", "baostock"]
+    assert preferences.load() == {field: ""}
+
+
+def test_unset_calendar_and_provider_change_invalidate_cached_verdict(monkeypatch):
+    from types import SimpleNamespace
+
+    now = datetime(2026, 9, 7, 10, tzinfo=CN)
+    monkeypatch.setattr(custom, "is_custom_provider", lambda name: name == "baostock")
+    monkeypatch.setattr(custom, "get_provider", lambda name: SimpleNamespace(trading_day_on=lambda day: False))
+    assert preferences.get_trading_calendar_provider() == "baostock"
+    assert is_trading_day(now) is False
+    monkeypatch.setattr(custom, "is_custom_provider", lambda name: True)
+    assert trading_day.cached_verdict(now) is None
+    monkeypatch.setattr(trading_day, "_probe_fuyao", lambda now: True)
+    assert is_trading_day(now) is True
+
+
+def test_explicit_unavailable_calendar_does_not_switch(monkeypatch):
+    preferences.save({"trading_calendar_provider": "baostock"})
+    monkeypatch.setattr(custom, "get_provider", lambda name: pytest.fail("unexpected request"))
+    monkeypatch.setattr(trading_day, "_probe_fuyao", lambda now: pytest.fail("unexpected fallback"))
+    assert is_trading_day(datetime(2026, 9, 7, 10, tzinfo=CN)) is None
 
 
 @pytest.mark.parametrize("days", [
@@ -345,3 +409,37 @@ def test_abnormal_moves_unknown_is_not_holiday(monkeypatch):
     from app.services.abnormal_moves import _is_closed_session
     monkeypatch.setattr(trading_day, "is_trading_day", lambda now=None: None)
     assert _is_closed_session() is False
+
+
+def test_switch_during_probe_rejects_stale_verdict(monkeypatch):
+    now = datetime(2026, 9, 7, 10, tzinfo=CN)
+
+    def changed(now):
+        preferences.save({"trading_calendar_provider": ""})
+        return False
+
+    monkeypatch.setattr(trading_day, "_probe_fuyao", changed)
+    assert is_trading_day(now) is None
+    assert trading_day.cached_verdict(now) is None
+
+
+def test_explicit_calendar_disappears_while_holiday_is_cached(monkeypatch):
+    now = datetime(2026, 9, 7, 10, tzinfo=CN)
+    preferences.save({"trading_calendar_provider": "fuyao"})
+    monkeypatch.setattr(trading_day, "_probe_fuyao", lambda now: False)
+    assert is_trading_day(now) is False
+    monkeypatch.setattr(custom, "is_custom_provider", lambda name: False)
+    assert trading_day.cached_verdict(now) is None
+    assert is_trading_day(now) is None
+
+
+def test_quote_status_never_initiates_calendar_request(monkeypatch):
+    from app.services.quote_service import QuoteService
+
+    service = QuoteService()
+    monkeypatch.setattr(service, "_market_phase", lambda: "morning")
+    monkeypatch.setattr(trading_day, "is_trading_day", lambda: pytest.fail("unexpected request"))
+    monkeypatch.setattr(trading_day, "cached_verdict", lambda: False)
+    assert service.status()["is_polling_window"] is False
+    monkeypatch.setattr(trading_day, "cached_verdict", lambda: None)
+    assert service.status()["is_polling_window"] is True

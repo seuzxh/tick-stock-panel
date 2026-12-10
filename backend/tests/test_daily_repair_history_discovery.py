@@ -10,7 +10,7 @@ import pytest
 from app.indicators import pipeline
 from app.services import daily_health, data_integrity, integrity_check, kline_sync, preferences
 from app.services.pipeline_jobs import JobCancelledError
-from app.tickflow.repository import DataStore, KlineRepository, daily_dirname, enriched_dirname
+from app.market_repository import DataStore, KlineRepository, daily_dirname, enriched_dirname
 
 OLD = date(2026, 8, 31)
 RECENT = date(2026, 10, 30)

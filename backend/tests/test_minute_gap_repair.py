@@ -17,8 +17,8 @@ from app.services import heavy_job_limiter, pipeline_jobs, preferences
 from app.services.heavy_job_limiter import HeavyJobLimiter
 from app.services.kline_sync import sync_and_persist_minute
 from app.services.pipeline_jobs import JobStore
-from app.tickflow.capabilities import CapabilitySet
-from app.tickflow.repository import DataStore, KlineRepository
+from app.data_providers.runtime import CapabilitySet
+from app.market_repository import DataStore, KlineRepository
 
 
 def wait_for(predicate):
@@ -47,7 +47,7 @@ def repair_env(monkeypatch, tmp_path):
     monkeypatch.setattr(kline.kline_sync, "sync_and_persist_minute", sync)
     monkeypatch.setattr("app.jobs.daily_pipeline._refresh_single_view", refresh)
     monkeypatch.setattr("app.api.data.invalidate_storage_cache", invalidate)
-    monkeypatch.setattr("app.tickflow.pools.get_pool", pool)
+    monkeypatch.setattr("app.services.market_pools.get_pool", pool)
     app = FastAPI()
     app.include_router(kline.router)
     app.state.repo = SimpleNamespace(
@@ -281,7 +281,7 @@ def test_dated_job_rechecks_real_partitions_and_exposes_partial_source(repair_en
 
     monkeypatch.setattr(kline.kline_sync, "sync_and_persist_minute", sync_and_persist_minute)
     monkeypatch.setattr(kline.kline_sync, "_selected_minute_provider_name", lambda: "test")
-    monkeypatch.setattr(kline.kline_sync, "_resolve_minute_provider", lambda _: (Source(), False, None))
+    monkeypatch.setattr(kline.kline_sync, "_resolve_minute_provider", lambda _: (Source(), None))
     for day in days:
         kline.kline_sync._write_minute_partition(bars(day).tail(120), root / "kline_minute")
     targets = [{"symbol": symbol, "date": d.isoformat()} for d in days]

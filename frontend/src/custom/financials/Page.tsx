@@ -1,10 +1,10 @@
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
-import { RefreshCw, Download, Lock, Loader2, X, Search, FileText, Database, Clock, CheckCircle2, Hourglass, Lightbulb, ExternalLink, ChartPie } from 'lucide-react'
+import { RefreshCw, Download, Lock, Loader2, X, Search, FileText, Database, Clock, CheckCircle2, Hourglass, ChartPie } from 'lucide-react'
 import { PageHeader } from '@/components/PageHeader'
 import { EmptyState } from '@/components/EmptyState'
-import { useCapabilities, useCapabilityMatrix } from '@/lib/useSharedQueries'
-import { routeCapUsable } from '@/lib/capability-labels'
+import { useCapabilityMatrix } from '@/lib/useSharedQueries'
+import { routeCapUsable, routeCap, routeProblem } from '@/lib/capability-labels'
 import { useFinancialStatus, useFinancialSync } from '@/lib/useFinancials'
 import { StockFinancialSearch } from '@/components/financials/StockFinancialSearch'
 import { StockFinancialDetail } from '@/components/financials/StockFinancialDetail'
@@ -31,13 +31,10 @@ const TABLE_ICON: Record<string, typeof FileText> = {
 }
 
 export function Financials() {
-  const { data: caps } = useCapabilities()
   const { data: matrix } = useCapabilityMatrix()
   const { data: status, isLoading } = useFinancialStatus()
   // 路由感知门控: 生效源当前能否提供财务数据 (含插件/自定义源);
-  // 矩阵未加载时回退 TickFlow 套餐视角 + 后端可用状态
-  const hasFinancial = routeCapUsable(matrix, 'financial')
-    ?? (caps?.capabilities?.['financial'] != null || status?.available === true)
+  const hasFinancial = routeCapUsable(matrix, 'financial') === true && !matrix?.migration?.pending
   const syncMut = useFinancialSync()
   // 同步进行中 = 服务端真值(status.syncing)或本地乐观态(请求已发出待确认)。
   // 乐观窗口:点击后到 invalidate 触发的 refetch 返回之间,status.syncing 暂为 false,
@@ -65,53 +62,9 @@ export function Financials() {
     rememberStock(symbol, name)
   }
 
-  if (!hasFinancial) {
-    return (
-      <>
-        <PageHeader title="财务概况" subtitle="利润表 / 资负表 / 现金流 / 关键指标 / 股本 / AI分析" />
-        <div className="px-8 py-10">
-          <div className="mx-auto max-w-md rounded-card border border-warning/30 bg-warning/[0.04] p-8 text-center">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-warning/10">
-              <Lock className="h-6 w-6 text-warning" />
-            </div>
-            <h3 className="mt-4 text-[16px] leading-6 font-semibold text-foreground">财务数据不可用</h3>
-            <p className="mt-2 text-xs leading-relaxed text-secondary">
-              当前数据源未提供财务数据。配置提供财务数据的数据源后,此页自动显示财务数据面板。
-            </p>
-            <Link
-              to="/settings?tab=data-sources"
-              className="mt-4 inline-flex items-center gap-1.5 rounded-btn bg-accent/90 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-accent transition-colors"
-            >
-              前往数据源配置
-            </Link>
-            {/* 当前财务数据源(TickFlow)需付费,后续将接入免费数据源;期间欢迎在 issues 推荐免费源 */}
-            <div className="mt-5 rounded-btn border border-accent/25 bg-accent/[0.05] px-3.5 py-3 text-left">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-accent">
-                <Lightbulb className="h-3.5 w-3.5 shrink-0" />
-                关于数据源
-              </div>
-              <p className="mt-1.5 text-[11px] leading-relaxed text-secondary">
-                当前财务数据源需付费,后续会接入免费数据源。如你常用某个免费财务数据源,欢迎在 Issues 中多多推荐哈 ~
-              </p>
-              <a
-                href="https://github.com/shy3130/tickflow-stock-panel/issues"
-                target="_blank"
-                rel="noreferrer"
-                className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-accent hover:underline"
-              >
-                前往 Issues 推荐
-                <ExternalLink className="h-3 w-3" />
-              </a>
-            </div>
-          </div>
-        </div>
-      </>
-    )
-  }
-
   const handleSync = (table: string) => {
     // 防重复点击:syncing 中不再触发(后端 trigger 也有 _is_syncing 兜底)
-    if (syncing) return
+    if (syncing || !hasFinancial) return
     // 记录开始时间: 全量同步判断所有财务表, 单表同步只判断这一张
     setSyncStartedAt(Date.now())
     setSyncSingleTable(table === 'all' ? null : table)
@@ -124,7 +77,7 @@ export function Financials() {
             toast('财务数据正在同步中,请稍候', 'success')
           } else if (r.synced?.reason === 'no FINANCIAL capability') {
             // 能力未就绪:通常发生在升级/刷新 Key 后调度器状态未同步 —— 提示用户检查 Key
-            toast('财务数据能力未就绪,请检查 API Key 或刷新页面后重试', 'error')
+            toast('财务数据能力未就绪,请检查数据源配置', 'error')
           } else {
             toast(`同步未能开始${r.synced?.reason ? `:${r.synced.reason}` : ''}`, 'error')
           }
@@ -188,7 +141,7 @@ export function Financials() {
             <button
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-btn bg-gradient-to-r from-accent/25 to-accent/10 border border-accent/30 text-accent text-xs font-medium hover:from-accent/35 hover:to-accent/20 transition-all duration-150 disabled:opacity-40 disabled:cursor-not-allowed"
               onClick={() => handleSync('all')}
-              disabled={syncing}
+              disabled={syncing || !hasFinancial}
               title={syncing ? '正在同步，请稍候…' : '同步全部财务表'}
             >
               {syncing
@@ -199,7 +152,14 @@ export function Financials() {
           </div>
         }
       />
-
+      {!hasFinancial && (
+        <p className="mx-5 mt-4 rounded-card bg-elevated px-4 py-3 text-xs">
+          <Lock className="mr-2 inline h-4 w-4" />
+          当前仅可查看本地财务记录。{matrix?.migration?.pending ? '请先完成行情迁移' : routeProblem(routeCap(matrix, 'financial'))}。
+          启用 AKShare 可同步公开财报和股本。
+          <Link className="ml-2 text-accent" to="/settings?tab=data-sources">前往数据源配置</Link>
+        </p>
+      )}
       <div className="px-3 sm:px-8 py-6 space-y-6 max-w-7xl">
         {syncing && (
           <div className="flex items-center gap-2 rounded-card border border-accent/30 bg-accent/[0.06] px-3 py-2 text-xs text-accent">
@@ -250,7 +210,7 @@ export function Financials() {
                       <button
                         className="text-muted hover:text-accent transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                         onClick={() => handleSync(key)}
-                        disabled={syncing}
+                        disabled={syncing || !hasFinancial}
                         title={syncing ? '正在同步…' : `更新${label}`}
                       >
                         {syncing
@@ -286,7 +246,7 @@ export function Financials() {
           <div className="rounded-card border border-dashed border-border bg-surface px-6 py-14 text-center">
             <Database className="mx-auto h-8 w-8 text-muted" />
             <div className="mt-3 text-sm text-secondary">暂无财务数据</div>
-            <div className="mt-1 text-xs text-muted">点击右上角"全部同步"从当前数据源拉取</div>
+            <div className="mt-1 text-xs text-muted">{hasFinancial ? '点击右上角“全部同步”从当前数据源拉取' : '请先配置可用的财务来源'}</div>
           </div>
         ) : (
           <>

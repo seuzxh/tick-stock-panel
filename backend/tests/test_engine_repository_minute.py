@@ -18,7 +18,7 @@ from app.api.engine_jobs import router
 from app.services.engine_jobs.manager import EngineJobManager
 from app.services.kline_sync import _write_minute_partition
 from app.services.minute_adjust import mark_minute_basis_raw
-from app.tickflow.repository import DataStore, KlineRepository
+from app.market_repository import DataStore, KlineRepository
 
 
 @pytest.mark.parametrize("marked", [False, True])

@@ -22,6 +22,7 @@ from packaging.version import Version
 
 from app.config import settings
 from app.services.fs_utils import atomic_write_text
+from app.services.legacy_market import RetiredSourceError, is_retired
 from app.services.package_archive import MAX_EXPANDED as MAX_EXPANDED
 from app.services.package_archive import MAX_UPLOAD as MAX_UPLOAD
 from app.services.package_archive import compatibility, read_code_archive
@@ -29,7 +30,17 @@ from app.services.package_archive import compatibility, read_code_archive
 NAME = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 VERSION = re.compile(r"\d+\.\d+\.\d+(?:[a-zA-Z0-9.+-]*)\Z")
 ENTRY = re.compile(r"[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)*:[a-zA-Z_]\w*\Z")
-DATASETS = {"daily", "adj_factor", "minute", "full_minute", "realtime", "depth5", "financial"}
+DATASETS = {
+    "instruments",
+    "daily",
+    "adj_factor",
+    "minute",
+    "full_minute",
+    "realtime",
+    "depth5",
+    "financial",
+    "trade_detail",
+}
 # Once per process: never activate a staged update during a settings reload.
 _started: set[str] = set()
 
@@ -98,6 +109,8 @@ def manifest(name: str, version: str | None = None) -> dict | None:
 
 
 def validate_manifest(doc: dict):
+    if isinstance(doc, dict) and is_retired(doc.get("name")):
+        raise RetiredSourceError("行情源名称已停用")
     if not isinstance(doc, dict):
         raise ValueError("plugin.yaml 必须是对象")
     if not NAME.fullmatch(str(doc.get("name", ""))):
@@ -151,7 +164,7 @@ def inspect_archive(data: bytes) -> tuple[dict, dict[str, bytes]]:
                 raise ValueError(f"Python 文件语法错误: {name}") from exc
     errors = compatibility(doc)
     from . import loader
-    if (loader.plugins_dir() / doc["name"]).exists() or doc["name"] == "tickflow" or any(
+    if (loader.plugins_dir() / doc["name"]).exists() or is_retired(doc["name"]) or any(
         (loader.data_sources_dir() / f"{doc['name']}{suffix}").exists() for suffix in (".yaml", ".yml")
     ):
         raise ValueError("插件名称与内置插件或 HTTP 数据源冲突")
@@ -185,6 +198,8 @@ def load_entry(doc: dict, entry: str):
 
 
 def build_provider(doc: dict):
+    if is_retired(doc.get("name")):
+        raise RetiredSourceError("行情源名称已停用")
     issues = compatibility(doc)
     if issues:
         raise ValueError("；".join(issues))
@@ -208,7 +223,16 @@ def build_provider(doc: dict):
     try:
         if provider.name != doc["name"] or set(provider.config.datasets) != set(doc["datasets"]):
             raise ValueError("Provider 名称/能力声明与清单不一致")
-        required = {"daily": "get_daily", "adj_factor": "get_adj_factors", "minute": "get_minute", "realtime": "get_realtime", "depth5": "get_depth_batch", "financial": "get_financials"}
+        required = {
+            "instruments": "get_instruments",
+            "daily": "get_daily",
+            "adj_factor": "get_adj_factors",
+            "minute": "get_minute",
+            "realtime": "get_realtime",
+            "depth5": "get_depth_batch",
+            "financial": "get_financials",
+            "trade_detail": "get_trade_details",
+        }
         for dataset in doc["datasets"]:
             methods = ("get_intraday_batch", "get_minute") if dataset == "full_minute" else (required[dataset],)
             if not any(callable(getattr(provider, method, None)) for method in methods):
@@ -291,10 +315,12 @@ def referenced_by(name: str) -> list[str]:
 
 def manage(name: str, action: str, *, reset_routes: bool = False) -> dict:
     from app.data_providers.capabilities import CAPABILITY_REGISTRY
-    from app.services import preferences
+    from app.services import preferences, provider_routing
 
     from . import loader
-    with mutation(), preferences.mutation():
+    if NAME.fullmatch(name) and (loader.plugins_dir() / name / "plugin.yaml").is_file():
+        raise ValueError("内置插件不能通过外部插件管理")
+    with provider_routing.routing_lock, mutation(), preferences.mutation():
         state = read_state(name)
         if not state:
             raise ValueError("外部插件不存在")
@@ -314,6 +340,8 @@ def manage(name: str, action: str, *, reset_routes: bool = False) -> dict:
                 if field and str(prefs.get(field, "")).lower() == name:
                     original_routes[field] = prefs[field]
                     route_updates[field] = cap["default"]
+            if provider_routing.factor_switch_requires_migration(settings.data_dir, route_updates):
+                raise ValueError("本机已有复权历史，请先在数据源设置中切换复权因子来源，再卸载插件")
         if action == "rollback":
             if not state.get("previous"):
                 raise ValueError("没有可回退版本")
@@ -356,6 +384,46 @@ def manage(name: str, action: str, *, reset_routes: bool = False) -> dict:
         return {"name": name, "message": "操作完成" + ("，重启后生效" if action == "rollback" else "")}
 
 
+# Canonical 0.5.0 full and desktop-compat archives. Hash extracted content
+# because ZIP metadata varies and the editable state.json is not proof of identity.
+_GX_FILES = ("README.md", "boards.py", "client.py", "normalize.py", "plugin.yaml", "provider.py", "universe.py")
+_GX_DIGESTS = {
+    "d082274f5c6e3ebf7d8f49244643c9dc9d767c4cc37026503fb89a4251d7436e",
+    "59b8fac88fbd3140c0ba2dae77decea2d1c035753c80d6be2b4d452f7248572c",
+    "7a154fb7d58f37fd7cdefd8573bb6cfe157d1d5b00660675fb4644e7cd7b8f0b",
+    "98697d93c800474a3cfaf4b3873d0211927e1daf60fbaf0d4747e9369da2c460",
+    "87ac8f616799c88d5afacf91aeb3b69650a9d530cd4500d22139c4f4c9c045e2",
+}
+
+
+def gxquotes_block_reason() -> str:
+    """Keep installed files intact. Never import an external copy to identify it."""
+    conflict = "同名 GXQuotes 外部插件冲突，请备份并移出旧插件目录后重试"
+    try:
+        base = directory("gxquotes")
+        if not base.exists():
+            return ""
+        state = read_state("gxquotes")
+        if not state or state.get("pending") or state.get("active") != "0.5.0":
+            return conflict
+        folder = version_dir("gxquotes", state["active"])
+        if {p.name for p in folder.iterdir() if p.name != "__pycache__"} != set(_GX_FILES):
+            return conflict
+        digest = hashlib.sha256()
+        for name in _GX_FILES:
+            item = folder / name
+            if item.is_symlink() or not item.is_file() or item.stat().st_size > 128 * 1024:
+                return conflict
+            digest.update(hashlib.sha256(item.read_bytes()).digest())
+        if digest.hexdigest() not in _GX_DIGESTS:
+            return conflict
+        if state.get("enabled", True) is not True or state.get("remove"):
+            return "旧版 GXQuotes 已停用，保留原状态"
+    except (OSError, ValueError, TypeError, AttributeError):
+        return conflict
+    return ""
+
+
 def discover():
     """Apply pending versions once at cold discovery, before capability detection."""
     if not root().exists():
@@ -365,6 +433,9 @@ def discover():
         if not path.is_dir() or not NAME.fullmatch(path.name) or path.is_symlink():
             continue
         name = path.name
+        # Before pending upgrade, removal or parsing any uploaded manifest.
+        if (loader.plugins_dir() / name / "plugin.yaml").is_file():
+            continue
         try:
             with mutation():
                 state = read_state(name)
@@ -392,7 +463,7 @@ def discover():
                         write_state(name, state)
                 doc = manifest(name)
                 # Never let external packages shadow built-in or user YAML providers.
-                if (loader.plugins_dir() / name).exists() or name == "tickflow" or any(
+                if (loader.plugins_dir() / name).exists() or is_retired(name) or any(
                     (loader.data_sources_dir() / f"{name}{suffix}").exists() for suffix in (".yaml", ".yml")
                 ):
                     raise ValueError("插件名称冲突")

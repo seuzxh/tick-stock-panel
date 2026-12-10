@@ -1,7 +1,7 @@
 """指数 / ETF 数据同步服务。
 
-标的清单仅允许 GXQuotes；未选择该源或无法核验完整性时明确失败。
-沿用既有维表和仓库刷新，不使用行情排行补充名册。
+标的清单走独立 ``instruments`` 能力路由；来源不可用或无法证明目录完整性时
+明确失败并保留旧维表，不回退其他行情源，也不使用行情排行补充名册。
 """
 from __future__ import annotations
 
@@ -13,14 +13,14 @@ from datetime import datetime, timedelta
 
 import polars as pl
 
+from app.data_providers.runtime import CapabilitySet
 from app.indicators.pipeline import compute_enriched
+from app.market_repository import KlineRepository
 from app.parquet import parquet_glob, scan_daily_parquet
-from app.services import kline_sync, preferences
-from app.tickflow.capabilities import Cap, CapabilitySet
-from app.tickflow.rate_limits import chunked, min_batch, resolve_limit, sleep_between_batches
-from app.tickflow.repository import KlineRepository
+from app.services import adj_factor_store, kline_sync, preferences
 
 logger = logging.getLogger(__name__)
+
 
 class InstrumentCatalogUnavailableError(RuntimeError):
     """清单获取失败；调用方必须保留旧维表并报告不可用。"""
@@ -31,45 +31,81 @@ class InstrumentCatalogUnavailableError(RuntimeError):
         )
 
 
-def _fetch_instruments_by_type(instrument_type: str, provider_name: str) -> pl.DataFrame:
+def _fetch_instruments_by_type(
+    instrument_type: str, provider_name: str | None = None
+) -> pl.DataFrame:
+    """读取并严格校验完整指数/ETF 目录，不允许跨源或部分结果。"""
     from app.data_providers import custom as custom_sources
 
-    if provider_name != "gxquotes":
-        raise InstrumentCatalogUnavailableError(provider_name, instrument_type, "仅支持 GXQuotes，请切换日 K 来源")
+    provider_name = provider_name or preferences.configured_instruments_data_provider()
+    if not (
+        custom_sources.is_custom_provider(provider_name)
+        and custom_sources.provider_has_dataset(provider_name, "instruments")
+    ):
+        raise InstrumentCatalogUnavailableError(
+            provider_name,
+            instrument_type,
+            "所选标的目录源不可用或未声明 instruments 能力",
+        )
     try:
         provider = custom_sources.get_provider(provider_name)
         # 完整性必须由插件经核验后声明，排行和行情样本不能作为全量名册。
         complete_types = getattr(provider, "complete_instrument_types", ())
-        if not isinstance(complete_types, (tuple, list, set, frozenset)) or instrument_type not in complete_types:
-            raise InstrumentCatalogUnavailableError(provider_name, instrument_type, "数据源不可用或尚未核验完整名册")
+        if (
+            not isinstance(complete_types, (tuple, list, set, frozenset))
+            or instrument_type not in complete_types
+        ):
+            raise InstrumentCatalogUnavailableError(
+                provider_name, instrument_type, "数据源尚未声明完整名册"
+            )
         fetch = getattr(provider, "get_instruments", None)
         if not callable(fetch):
-            raise InstrumentCatalogUnavailableError(provider_name, instrument_type, "未实现标的清单接口")
+            raise InstrumentCatalogUnavailableError(
+                provider_name, instrument_type, "未实现标的清单接口"
+            )
         items = fetch(instrument_type)
     except InstrumentCatalogUnavailableError:
         raise
     except Exception as exc:
         # 不把供应商异常文本（可能包含凭据或 URL）传到日志和前端。
-        raise InstrumentCatalogUnavailableError(provider_name, instrument_type, "数据源加载或请求失败") from exc
+        raise InstrumentCatalogUnavailableError(
+            provider_name, instrument_type, "数据源加载或请求失败"
+        ) from exc
 
     if not isinstance(items, list) or not items:
-        raise InstrumentCatalogUnavailableError(provider_name, instrument_type, "目录为空或返回格式异常")
+        raise InstrumentCatalogUnavailableError(
+            provider_name, instrument_type, "目录为空或返回格式异常"
+        )
     rows: dict[str, dict] = {}
     for item in items:
         if not isinstance(item, dict):
-            raise InstrumentCatalogUnavailableError(provider_name, instrument_type, "标的记录格式异常")
+            raise InstrumentCatalogUnavailableError(
+                provider_name, instrument_type, "标的记录格式异常"
+            )
         symbol, name = item.get("symbol"), item.get("name")
         if (
             not isinstance(symbol, str)
             or not re.fullmatch(r"[0-9]{6}\.(SH|SZ|BJ)", symbol)
-            or not isinstance(name, str) or not name.strip()
+            or not isinstance(name, str)
+            or not name.strip()
             or item.get("asset_type") not in (None, instrument_type)
             or item.get("type") not in (None, instrument_type)
         ):
-            raise InstrumentCatalogUnavailableError(provider_name, instrument_type, "市场、代码、名称或资产类型异常")
-        row = {"symbol": symbol, "name": name.strip(), "code": symbol[:6], "asset_type": instrument_type}
+            raise InstrumentCatalogUnavailableError(
+                provider_name,
+                instrument_type,
+                "市场、代码、名称或资产类型异常",
+            )
+        row = {
+            "symbol": symbol,
+            "name": name.strip(),
+            "code": symbol[:6],
+            "asset_type": instrument_type,
+        }
         if symbol in rows and rows[symbol] != row:
-            raise InstrumentCatalogUnavailableError(provider_name, instrument_type, "重复代码的名称冲突")
+            raise InstrumentCatalogUnavailableError(
+                provider_name, instrument_type, "重复代码的名称冲突"
+            )
         rows[symbol] = row
     return pl.DataFrame(list(rows.values())).sort("symbol")
 
@@ -79,15 +115,16 @@ def sync_index_instruments(
     pull_index: bool = True,
     pull_etf: bool = True,
 ) -> int:
-    """按所选日 K 源更新完整清单；所有请求校验成功后才写入维表。"""
+    """按所选标的目录源更新；所有请求校验成功后才写入维表。"""
     if not pull_index and not pull_etf:
         return 0
-    # 读取显式选择，避免旧 getter 在插件卸载后隐式返回 TickFlow。
-    provider_name = preferences.configured_daily_data_provider()
-    frames = {}
+    provider_name = preferences.configured_instruments_data_provider()
+    frames: dict[str, pl.DataFrame] = {}
     for asset_type, enabled in (("index", pull_index), ("etf", pull_etf)):
         if enabled:
-            frames[asset_type] = _fetch_instruments_by_type(asset_type, provider_name)
+            frames[asset_type] = _fetch_instruments_by_type(asset_type, provider_name).with_columns(
+                pl.lit(provider_name).alias("source")
+            )
     if "index" in frames:
         repo.save_index_instruments(frames["index"])
     if "etf" in frames:
@@ -103,14 +140,16 @@ def sync_etf_instruments(repo: KlineRepository) -> int:
     return sync_index_instruments(repo, pull_index=False, pull_etf=True)
 
 
-def _iter_custom_daily_frames(provider, symbols, asset_type, start_time, end_time, on_chunk_done):
+def _iter_custom_daily_frames(provider, symbols, asset_type, start_time, end_time,
+                              on_chunk_done, on_rejected=None):
     """自定义源日K帧迭代器: iter_daily 流式优先, 仅实现 get_daily 的源包装为单帧。
 
     asset_type 按内部契约传 "index"/"etf"; 只服务股票的源 (fuyao/tdxquant/amber
-    对 asset_type≠stock 一律空手而归) 由此自然表达「不支持」, 由调用方回退。"""
+    对 asset_type≠stock 一律空手而归) 由此自然表达「不支持」, 保留本地数据。"""
     yield from kline_sync.iter_custom_daily_frames(
         provider, symbols, asset_type=asset_type, start_time=start_time,
         end_time=end_time, on_chunk_done=on_chunk_done,
+        **({"on_rejected": on_rejected} if on_rejected is not None else {}),
     )
 
 
@@ -124,47 +163,40 @@ def _sync_custom_daily(
     end_time: datetime,
     on_chunk_done: Callable[[int, int], None] | None,
     persist_frame: Callable[[pl.DataFrame], int],
+    rejected_out: list[dict] | None = None,
 ) -> int:
-    """日K源为自定义 provider 时接管指数/ETF 日K同步 (#502)。
+    """指数和 ETF 仅使用选中的日 K 来源，缺数时保留本地数据。"""
+    source = kline_sync.pin_history_source("daily")
+    if source.provider is None:
+        kline_sync._log_cap_unavailable("daily", f"{asset_label}日K同步")
+        return 0
 
-    与个股 sync_and_persist_daily_batch 同一路由语义, 路由判定在 TickFlow 能力
-    检查之前 —— 纯自定义源部署 (未配置 TickFlow) 也能同步指数/ETF。
-
-    返回 -1 表示「本次不由自定义源接管」, 调用方继续 TickFlow 原路径:
-    - 日K源是 tickflow, 或该源未声明 daily 数据集;
-    - 声明了但对该资产类型空手而归 —— 插件契约本就如此 (tdxquant 注释:
-      "asset_type 仅接受 stock, 其余空手而归(上层回退)"), 告警后回退,
-      与修复前行为一致, 不静默吞掉。
-
-    persist_frame 接收一帧原始日K并完成 append_*_daily + enriched 落盘,
-    返回行数 —— 指数/ETF 各自复用与 TickFlow 路径相同的落盘逻辑, 不另起一套。
-    """
-    provider_name = preferences.get_daily_data_provider()
-    if provider_name == "tickflow":
-        return -1
-    from app.data_providers import custom as custom_sources
-    if not custom_sources.provider_has_dataset(provider_name, "daily"):
-        return -1
-
-    provider = custom_sources.get_provider(provider_name)
+    provider_name, provider = source.name, source.provider
     total_rows = 0
     for raw in _iter_custom_daily_frames(
         provider, symbols, asset_type, start_time, end_time, on_chunk_done,
+        on_rejected=(rejected_out.append if rejected_out is not None
+                     and getattr(provider, "reports_index_daily_rejections", False)
+                     else None),
     ):
         if raw is None or raw.is_empty():
             continue
-        total_rows += persist_frame(raw)
+        with source.publication():
+            total_rows += persist_frame(raw.with_columns(pl.lit(provider_name).alias("source")))
         logger.info("%s daily synced (custom %s): +%d rows", asset_label, provider_name, raw.height)
         del raw
         gc.collect()
     if total_rows > 0:
         repo.refresh_index_views()
         return total_rows
+    if rejected_out:
+        logger.warning("%s日K全部被数据校验拒绝: %d 条异常记录", asset_label, len(rejected_out))
+        return 0
     logger.warning(
-        "自定义源 %s 未返回%s日K数据 (源仅服务股票时属预期), 本轮回退 TickFlow",
+        "自定义源 %s 未返回%s日K数据 (源仅服务股票时属预期), 保留本地数据",
         provider_name, asset_label,
     )
-    return -1
+    return 0
 
 
 def sync_and_persist_index_daily(
@@ -175,6 +207,7 @@ def sync_and_persist_index_daily(
     end_date: datetime | None = None,
     symbols_override: list[str] | None = None,
     on_chunk_done: Callable[[int, int], None] | None = None,
+    rejected_out: list[dict] | None = None,
 ) -> int:
     """同步指数/ETF 日K到独立 parquet,并计算 enriched。
 
@@ -207,57 +240,19 @@ def sync_and_persist_index_daily(
         del enriched
         return raw.height
 
-    # 自定义日K源优先接管指数日K (#502): 路由判定在 TickFlow 能力检查之前,
-    # 纯自定义源部署 (未配置 TickFlow) 也能同步; 空手而归时回退下方 TickFlow 路径。
-    custom_rows = _sync_custom_daily(
+    return _sync_custom_daily(
         repo, symbols,
         asset_type="index", asset_label="指数",
         start_time=start_time, end_time=end_time,
         on_chunk_done=on_chunk_done,
         persist_frame=_persist_index_frame,
+        rejected_out=rejected_out,
     )
-    if custom_rows >= 0:
-        return custom_rows
-
-    if not capset.has(Cap.KLINE_DAILY_BATCH):
-        kline_sync._log_cap_unavailable("daily", "指数/ETF 日K同步")
-        return 0
-    limit = resolve_limit(capset, Cap.KLINE_DAILY_BATCH)
-    batch_size = min_batch(preferences.get_index_daily_batch_size(), limit)
-
-    total_rows = 0
-    chunks = chunked(symbols, batch_size)
-    for i, chunk in enumerate(chunks):
-        sleep_between_batches(i, limit.rpm)
-        raw = kline_sync.sync_daily_batch(
-            chunk,
-            count=count,
-            batch_size=None,
-            start_time=start_time,
-            end_time=end_time,
-        )
-        if raw.is_empty():
-            continue
-
-        total_rows += _persist_index_frame(raw)
-        logger.info("index/etf daily synced: %d/%d chunks, +%d rows", i + 1, len(chunks), raw.height)
-        if on_chunk_done:
-            on_chunk_done(i + 1, len(chunks))
-        del raw
-        gc.collect()
-    repo.refresh_index_views()
-    return total_rows
 
 
 def _load_etf_factors(repo: KlineRepository) -> pl.DataFrame:
     factor_path = repo.store.data_dir / "adj_factor_etf" / "all.parquet"
-    if not factor_path.exists():
-        return pl.DataFrame()
-    try:
-        return pl.read_parquet(factor_path, glob=False)
-    except Exception as e:  # noqa: BLE001
-        logger.warning("ETF 复权因子读取失败: %s", e)
-        return pl.DataFrame()
+    return adj_factor_store.load_selected_factors(factor_path)
 
 
 def etf_adj_factor_window_start(adj_path, history_start: datetime) -> datetime:
@@ -267,7 +262,7 @@ def etf_adj_factor_window_start(adj_path, history_start: datetime) -> datetime:
     不要只拉最近 30 天: 拆分落在窗口外则全年日K都不复权。已有文件则从最新
     事件日续拉。
     """
-    if not adj_path.exists():
+    if not adj_factor_store.matches_provider(adj_path, preferences.get_adj_factor_provider()):
         return history_start
     try:
         max_date = pl.scan_parquet(adj_path, glob=False).select(pl.col("trade_date").max()).collect().item()
@@ -368,42 +363,10 @@ def sync_and_persist_etf_daily(
         del enriched, local, hist
         return raw.height
 
-    # 自定义日K源优先接管 ETF 日K (#502), 语义与上方指数分支一致
-    custom_rows = _sync_custom_daily(
+    return _sync_custom_daily(
         repo, symbols,
         asset_type="etf", asset_label="ETF",
         start_time=start_time, end_time=end_time,
         on_chunk_done=on_chunk_done,
         persist_frame=_persist_etf_frame,
     )
-    if custom_rows >= 0:
-        return custom_rows
-
-    if not capset.has(Cap.KLINE_DAILY_BATCH):
-        kline_sync._log_cap_unavailable("daily", "ETF 日K同步")
-        return 0
-    limit = resolve_limit(capset, Cap.KLINE_DAILY_BATCH)
-    batch_size = min_batch(preferences.get_index_daily_batch_size(), limit)
-
-    total_rows = 0
-    chunks = chunked(symbols, batch_size)
-    for i, chunk in enumerate(chunks):
-        sleep_between_batches(i, limit.rpm)
-        raw = kline_sync.sync_daily_batch(
-            chunk,
-            count=count,
-            batch_size=None,
-            start_time=start_time,
-            end_time=end_time,
-        )
-        if raw.is_empty():
-            continue
-
-        total_rows += _persist_etf_frame(raw)
-        logger.info("etf daily synced: %d/%d chunks, +%d rows", i + 1, len(chunks), raw.height)
-        if on_chunk_done:
-            on_chunk_done(i + 1, len(chunks))
-        del raw
-        gc.collect()
-    repo.refresh_index_views()
-    return total_rows

@@ -1,7 +1,7 @@
 """日内多盘扩展列的选盘时刻 (@HH:MM[:SS]) 与序列端点。
 
 多盘表 (配置 time_field, 如集合竞价) 一天多行; 列表取值默认收敛末行 (末盘)。
-@时刻 后缀取「该时刻或之前最近一盘」(与 tickflow-hub /snapshot?at= 同语义),
+@时刻 后缀取「该时刻或之前最近一盘」,
 序列端点 /series 供前端迷你图 (折线/柱状) 拉全天点列。
 """
 from __future__ import annotations

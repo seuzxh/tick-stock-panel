@@ -1,0 +1,155 @@
+site_name: Tick Stock Panel 文档
+site_description: 使用指南、Tivelo 引擎、行情架构、缓存设计与 gxquotes 接入调研
+site_url: https://seuzxh.github.io/tick-stock-panel/
+repo_url: https://github.com/seuzxh/tick-stock-panel
+edit_uri: edit/feat/gxquotes-default/docs/
+docs_dir: docs
+site_dir: site
+exclude_docs: |
+  /zhihu/
+hooks:
+  - scripts/docs/site_hooks.py
+nav:
+  - 文档首页: README.md
+  - Tivelo 引擎:
+      - tivelo/README.md
+      - 组件关系与执行链路: tivelo/architecture.md
+      - 组件用途:
+          - Contracts 公共契约: tivelo/contracts.md
+          - Data 数据引擎: tivelo/data.md
+          - Market CN 中国市场规则: tivelo/market-cn.md
+          - Backtest 回测引擎: tivelo/backtest.md
+          - Extensions 扩展管理: tivelo/extensions.md
+      - 打包、部署与存储: tivelo/deployment.md
+  - 行情接入:
+      - 行情架构概览: market-data-architecture.md
+      - 行情接口清单与接入对照: market-data-interface-catalog.md
+      - 默认路由与升级: gxquotes-routing.md
+      - 交易日复验: gxquotes-trading-day.md
+      - 研究采集与重放: gxquotes-engine-daily.md
+      - 实时行情与指标: market-data-realtime-flow.md
+      - 日线与分钟 K 线: market-data-kline-flow.md
+      - 关联与聚合分析: market-data-analysis-flow.md
+      - GXQuotes 接入:
+          - 接口与改造总览: gxquotes/README.md
+          - 早期接入计划: gxquotes/integration-plan.md
+          - 验证记录: gxquotes/validation.md
+          - 旧源接口与能力迁移日志: gxquotes/source-migration-log.md
+          - 迁移前接口核对（2026-12-06）: gxquotes/pre-migration-audit-2026-12-06.md
+          - 接口说明:
+              - 证券清单: gxquotes/instruments.md
+              - 日 K 线: gxquotes/daily-kline.md
+              - 分钟 K 线: gxquotes/minute-kline.md
+              - 实时快照: gxquotes/realtime-snapshot.md
+              - 完整分时: gxquotes/full-minute.md
+              - 五档盘口: gxquotes/depth5.md
+              - 分笔成交: gxquotes/trade-detail.md
+              - 板块目录: gxquotes/board-catalog.md
+              - 板块成员: gxquotes/board-members.md
+              - 股票板块关系: gxquotes/stock-board-relations.md
+      - 历史调研（迁移前）:
+          - 调研基线: market-data-research/README.md
+          - 调研清单: market-data-research-checklist.md
+          - 项目架构与字段血缘: market-data-research/architecture.md
+          - API 与前端消费: market-data-research/runtime-flows.md
+          - 物理存储与字段字典: market-data-research/storage.md
+          - DuckDB 视图与查询: market-data-research/views.md
+          - 研究引擎索引: market-data-research/research-index.md
+          - 原生结构与快照: market-data-research/research-contracts.md
+          - 缓存、版本与故障恢复: market-data-research/cache-consistency.md
+          - Provider 与字段转换: market-data-research/provider-contracts.md
+          - Archify 详细流程图: market-data-research/diagrams/README.md
+          - 数据样例与复现: market-data-research/examples.md
+          - 验收与运行观测: market-data-research/validation.md
+  - 工作台使用:
+      - 部署与配置:
+          - 部署指南: deployment.md
+          - 环境与数据配置: configuration.md
+          - 访问密码: deploy-password.md
+          - 版本说明: release-v0.4.1.md
+      - 功能与分析:
+          - 功能手册: features.md
+          - 自定义图表指标: custom-chart-indicators.md
+          - 市场阶段与主线: market-phase.md
+          - 因子与策略挖掘: mining.md
+      - 策略与回测:
+          - 策略指南: strategy.md
+          - AI 策略迭代: strategy-iteration.md
+          - 回测验证与证据: backtest-evidence.md
+          - 引擎研究任务: engine-platform/workbench-research-jobs.md
+  - 源码导读:
+      - 目录与阅读导航: code-guide/README.md
+      - Data Providers 行情入口: code-guide/data-providers.md
+      - Services 业务流程: code-guide/services.md
+      - Tivelo Data 独立引擎: code-guide/tivelo-data.md
+      - GXQuotes 使用与目录: gxquotes/usage-and-layout.md
+  - 开发与扩展:
+      - 前端视觉规范: visual-guidelines.md
+      - AI 与二次开发:
+          - AI 接入指南: ai-integration.md
+          - 二次开发与任务模板: secondary-development.md
+      - 行情源插件:
+          - 自定义 HTTP 数据源: custom-data-source.md
+          - Python 插件开发: plugin-development.md
+          - 外部数据源安装: external-data-source-packages.md
+          - Mock 联调示例: examples/custom-data-source/README.md
+      - 页面与扩展包:
+          - 页面插件 SDK: page-sdk.md
+          - 统一导入与扩展包: extension-packages.md
+          - 图表指标接入: custom-chart-indicators-integration.md
+      - 引擎契约:
+          - 数据与市场接入: engine-platform/data-and-market-contracts.md
+          - 扩展、发行与更新: engine-platform/extensions-and-releases.md
+  - 设计与历史:
+      - 扩展架构:
+          - 扩展分层设计: ext-architecture-plan.md
+          - 开放接口路线图: open-platform-plan.md
+      - 因子与策略:
+          - 因子系统设计: factor-system-design.md
+          - 因子平台规划: factor-platform-plan.md
+          - 自动策略实验室: auto-strategy-lab-plan.md
+          - 稳健优化设计: robust-optimizer-plan.md
+      - 行情与性能:
+          - 后端性能计划: backend-data-performance-plan.md
+      - 模拟盘与图表:
+          - 模拟盘设计: paper-trading-plan.md
+          - 个股图表技术设计: stock-detail-lightweight-charts-plan.md
+  - 网站维护: github-pages.md
+theme:
+  name: material
+  language: zh
+  features:
+    - navigation.tabs
+    - navigation.indexes
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+  palette:
+    - scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: 切换深色模式
+    - scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: 切换浅色模式
+plugins:
+  - search:
+      lang: [zh, en]
+markdown_extensions:
+  - tables
+  - admonition
+  - toc:
+      permalink: true
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+  - pymdownx.highlight
+  - pymdownx.tasklist:
+      custom_checkbox: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format

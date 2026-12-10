@@ -14,8 +14,8 @@ from pathlib import Path
 
 from app.market_time import CN_TZ, cn_today
 from app.parquet import parquet_glob
-from app.tickflow.capabilities import CapabilitySet
-from app.tickflow.repository import KlineRepository
+from app.data_providers.runtime import CapabilitySet
+from app.market_repository import KlineRepository
 
 logger = logging.getLogger(__name__)
 
@@ -53,10 +53,12 @@ def repair_integrity_issues(repo, capset, issues, *, backup_dir: Path, on_progre
 
     from app.indicators.pipeline import recompute_daily_symbols
     from app.services import daily_health, data_integrity, kline_sync
-    from app.tickflow.repository import daily_dirname
+    from app.market_repository import daily_dirname
 
     root = Path(repo.store.data_dir)
     targets = plan_daily_repair(issues)
+    if targets:
+        source = kline_sync.pin_history_source("daily")
     staging = root / ".daily_repair_staging" / backup_dir.name
     removals = {}
 
@@ -118,10 +120,11 @@ def repair_integrity_issues(repo, capset, issues, *, backup_dir: Path, on_progre
             emit("sync_daily", 45 + int(10 * i / max(len(targets), 1)), f"写入已校验的 {target.day} 修补日K")
             table = daily_dirname(target.asset_type)
             frame = pl.read_parquet(staging / table / f"date={target.day}/part.parquet", glob=False)
-            repo.replace_daily_rows(target.asset_type, target.day, frame,
-                                    symbols=list(target.symbols) if target.symbols is not None else None,
-                                    backup_dir=backup_dir / table / f"date={target.day}",
-                                    remove_symbols=removals[target])
+            with source.publication():
+                repo.replace_daily_rows(target.asset_type, target.day, frame,
+                                        symbols=list(target.symbols) if target.symbols is not None else None,
+                                        backup_dir=backup_dir / table / f"date={target.day}",
+                                        remove_symbols=removals[target])
             if removals[target]:
                 emit("sync_daily", 55, f"已备份并清理 {target.day} 的非交易遗留记录 ({len(removals[target])} 只)")
             remaining = data_integrity.inspect_daily_partition(root, table, target.day)

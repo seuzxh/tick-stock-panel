@@ -23,7 +23,7 @@ def _enforce_minute_beijing_wallclock(df: pl.DataFrame, *, source: str) -> pl.Da
     """分钟 K datetime 时区契约守卫: 统一为北京墙钟 (naive)。
 
     契约 (CONTRIBUTING §3.3): kline_minute.datetime 必须是北京时间墙钟, 如 09:35:00。
-    在两个源头入口强制 —— _normalize_minute (TickFlow 帧) 与 _try_custom_minute
+    在两个源头入口强制 —— _normalize_minute (标准帧) 与 _try_custom_minute
     (插件/自定义源帧); 落盘 (_write_minute_partition) 与内存消费 (监控/补拉/脉冲)
     均在其下游, 这里收口即全覆盖:
     - tz-aware → 转 Asia/Shanghai 后去时区;
@@ -85,7 +85,7 @@ def _enforce_minute_beijing_wallclock(df: pl.DataFrame, *, source: str) -> pl.Da
     return df
 
 
-def _normalize_minute(df_in, default_symbol: str | None = None, *, source: str = "tickflow") -> pl.DataFrame:
+def _normalize_minute(df_in, default_symbol: str | None = None, *, source: str = "unknown") -> pl.DataFrame:
     """把 SDK 返回的分钟 K 数据规范成 canonical 列 (datetime 收口为北京墙钟)。"""
     if df_in is None or len(df_in) == 0:
         return pl.DataFrame()
@@ -104,7 +104,7 @@ def _normalize_minute(df_in, default_symbol: str | None = None, *, source: str =
 
     # datetime 列:优先用 timestamp(毫秒精度),其次 trade_time
     if "timestamp" in df.columns:
-        # TickFlow 毫秒时间戳为 UTC 基准; 契约要求北京墙钟 naive
+        # 上游毫秒时间戳为 UTC 基准; 契约要求北京墙钟 naive
         # (统一归一口径, 见 CONTRIBUTING §3.3)
         df = df.with_columns(
             pl.from_epoch(pl.col("timestamp").cast(pl.Int64), time_unit="ms")
@@ -144,7 +144,7 @@ def _normalize_minute(df_in, default_symbol: str | None = None, *, source: str =
             df = df.with_columns(pl.col(col).cast(pl.Float64, strict=False))
 
     keep = [c for c in CANONICAL_MINUTE_COLS if c in df.columns]
-    return df.select(keep)
+    return df.select(keep).with_columns(pl.lit(source).alias("source"))
 
 
 def _compact_klines_to_df(raw, default_symbol: str | None = None) -> pl.DataFrame:

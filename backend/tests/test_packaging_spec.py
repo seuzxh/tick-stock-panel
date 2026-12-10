@@ -77,3 +77,37 @@ def test_installer_deploys_dotnet_config_beside_executable():
     setting = config.find("./runtime/loadFromRemoteSources")
     assert setting is not None
     assert setting.get("enabled") == "true"
+
+
+def test_spec_declares_builtin_gxquotes():
+    assert "app/plugins/gxquotes" in SPEC_CODE
+    for module in ("gateway", "client", "provider", "boards", "normalize", "universe"):
+        assert f"app.plugins.gxquotes.{module}" in SPEC_CODE
+
+
+def test_open_data_plugins_in_desktop_and_server_distributions():
+    for name in ("akshare", "baostock"):
+        assert f"app/plugins/{name}" in SPEC_CODE
+        assert f"app.plugins.{name}.provider" in SPEC_CODE
+        assert f'"{name}"' in SPEC_CODE
+    assert '"py_mini_racer"' in SPEC_CODE and '"mini-racer"' in SPEC_CODE
+    assert '"app.plugins.sdk_worker"' in SPEC_CODE
+    assert '"app.plugins.akshare.news"' in SPEC_CODE
+    assert "tiers.yaml" not in SPEC_CODE
+    dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "ARG BACKEND_EXTRAS=open-data" in dockerfile
+    assert '"run", "--no-sync"' in dockerfile
+    release = (REPO_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    assert "--extra desktop --extra open-data --extra legacy-cpu" in release
+
+
+def test_replacement_sources_are_checked_in_distribution():
+    installer = (REPO_ROOT / "packaging/tsp.iss").read_text(encoding="utf-8")
+    cleanup = installer.split("[InstallDelete]", 1)[1].split("[Files]", 1)[0]
+    assert r"{app}\_internal\tickflow-*.dist-info" in cleanup
+    assert r"{app}\_internal\tiers.yaml" in cleanup
+    assert r"{app}\data" not in cleanup
+    release = (REPO_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    assert 'subprocess.run([executable, "--check-market-sources"]' in release
+    docker = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert ".venv/bin/python -m app.market_install_check" in docker

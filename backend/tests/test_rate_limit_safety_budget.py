@@ -1,11 +1,11 @@
-"""TickFlow Pro 80% rpm safety budget (process-local)."""
+"""Provider-agnostic 80% rpm safety budget (process-local)."""
 
 from __future__ import annotations
 
 import time
 
-from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
-from app.tickflow.rate_limits import (
+from app.data_providers.runtime import Cap, CapabilityLimits, CapabilitySet
+from app.data_providers.rate_limits import (
     SAFETY_RPM_FACTOR,
     _next_slot,
     _slot_lock,
@@ -40,7 +40,7 @@ def test_two_first_batches_do_not_wait_even_when_slot_reserved() -> None:
     """Known limitation: concurrent/serial index=0 calls do not sleep (first-batch burst).
 
     Comments document that aggregate rpm is therefore not guaranteed when many
-    pipelines start with index=0; Phase 1 must avoid concurrent probe/sync.
+    pipelines start with index=0; callers must coordinate concurrent requests.
     """
     with _slot_lock:
         _next_slot.clear()

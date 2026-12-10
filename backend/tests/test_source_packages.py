@@ -205,6 +205,25 @@ def test_manifest_contract_and_dependency_compatibility(isolated):
         packages.install(data, preview["digest"])
 
 
+def test_trade_detail_manifest_requires_provider_method(monkeypatch):
+    class Provider:
+        name = "demo_source"
+        config = SimpleNamespace(datasets={"trade_detail": {}})
+
+        def close(self):
+            pass
+
+    doc = {
+        "name": "demo_source",
+        "entry": "provider:Provider",
+        "datasets": ["trade_detail"],
+    }
+    monkeypatch.setattr(packages, "compatibility", lambda manifest: [])
+    monkeypatch.setattr(packages, "load_entry", lambda manifest, entry: Provider)
+    with pytest.raises(ValueError, match="缺少 trade_detail 数据方法"):
+        packages.build_provider(doc)
+
+
 def test_name_conflict_and_yaml_mutation_rejected(isolated):
     loader.plugins_dir().mkdir()
     (loader.plugins_dir() / "demo_source").mkdir()
@@ -264,6 +283,20 @@ def test_confirmed_uninstall_resets_only_its_routes_and_preserves_keys(isolated)
     assert secrets_store.load()["demo_source_api_key"] == "keep-me"
 
 
+def test_uninstall_cannot_switch_factor_history_by_resetting_routes(isolated):
+    install(bundle())
+    preferences.save({"provider_routes_version": 3, "adj_factor_provider": "demo_source"})
+    history = isolated / "adj_factor/all.parquet"
+    history.parent.mkdir()
+    history.write_bytes(b"history")
+    before = packages.read_state("demo_source")
+    with pytest.raises(ValueError, match="数据源设置"):
+        packages.manage("demo_source", "remove", reset_routes=True)
+    assert packages.read_state("demo_source") == before
+    assert preferences.get_adj_factor_provider() == "demo_source"
+    assert history.read_bytes() == b"history"
+
+
 def test_uninstall_restores_installation_when_routing_write_fails(isolated, monkeypatch):
     install(bundle())
     preferences.save({"realtime_data_provider": "demo_source"})
@@ -320,7 +353,7 @@ def test_uninstall_restores_routes_and_provider_when_refresh_fails(isolated, mon
 
 
 def test_management_api_accepts_confirmed_route_reset_and_refreshes_capabilities(isolated, monkeypatch):
-    from app.tickflow import policy
+    from app.data_providers import runtime as policy
 
     monkeypatch.setattr("app.services.auth.is_configured", lambda: False)
     sentinel = object()
@@ -334,7 +367,7 @@ def test_management_api_accepts_confirmed_route_reset_and_refreshes_capabilities
         assert refused.status_code == 400
         result = client.post("/api/custom/source-packages/demo_source/manage", json={"action": "remove", "reset_routes": True})
         assert result.status_code == 200
-        assert preferences.get_realtime_data_provider() == "tickflow"
+        assert preferences.get_realtime_data_provider() == "gxquotes"
         assert app.state.capabilities is sentinel
 
 
@@ -378,7 +411,7 @@ def test_uninstall_serializes_with_a_concurrent_routing_request(isolated, monkey
         removal.result(timeout=3)
         with pytest.raises(HTTPException, match="等待卸载"):
             routing.result(timeout=3)
-    assert preferences.get_realtime_data_provider() == "tickflow"
+    assert preferences.get_realtime_data_provider() == "gxquotes"
 
 
 def test_handle_delays_close_until_stream_consumed():
@@ -513,3 +546,12 @@ def test_reload_picks_up_manually_changed_credentials(isolated):
     assert not loader.list_plugins()[0]["available"]
     with pytest.raises(ProviderRequestError):
         handle.get_realtime()
+
+
+def test_legacy_uninstall_never_restores_retired_source(isolated):
+    install(bundle())
+    preferences.save({"provider_routes_version": 1, "minute_data_provider": "demo_source"})
+    packages.manage("demo_source", "remove", reset_routes=True)
+    assert preferences.get_minute_data_provider() == "gxquotes"
+    from app.services.provider_routing import migration_pending
+    assert migration_pending()

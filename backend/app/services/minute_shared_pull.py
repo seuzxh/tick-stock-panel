@@ -48,6 +48,7 @@ def pull(repo, symbols: list[str], *, asset_type: str, start: datetime, end: dat
          batch_size: int, rpm: int, raw_basis: bool, on_updated=None) -> pl.DataFrame:
     root = Path(repo.store.data_dir)
     source = kline_sync.minute_source_stamp()
+    kline_sync.check_minute_write_basis(root, source.provider)
     folder = root / ("kline_etf_minute" if asset_type == "etf" else "kline_minute")
     partition = folder / f"date={start.date()}"
     local_version = tuple((p.name, p.stat().st_mtime_ns, p.stat().st_size)
@@ -63,6 +64,7 @@ def pull(repo, symbols: list[str], *, asset_type: str, start: datetime, end: dat
         )
         persisted = False
         with repo._write_lock:
+            kline_sync.check_minute_write_basis(root, source.provider)
             if (source != kline_sync.minute_source_stamp()
                     or minute_adjust.minute_basis_is_raw(root) != raw_basis):
                 raise WorkBusyError("分钟数据源或价格基准已变化，请重新加载")

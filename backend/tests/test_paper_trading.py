@@ -12,7 +12,7 @@ import pytest
 
 from app.market_time import CN_TZ
 from app.strategy import paper
-from app.tickflow.repository import DataStore, KlineRepository
+from app.market_repository import DataStore, KlineRepository
 
 SYM = "600519.SH"
 
@@ -46,7 +46,7 @@ def _write_factor(tmp_path, day: date, factor: float, asset_type: str = "stock")
     pl.DataFrame(
         {"symbol": [SYM], "trade_date": [day], "ex_factor": [factor]},
         schema={"symbol": pl.String, "trade_date": pl.Date, "ex_factor": pl.Float64},
-    ).write_parquet(out)
+    ).write_parquet(out, metadata={"tsp.factor_provider": "test"})
 
 
 # ── 纯函数口径 ──────────────────────────────────────────
@@ -314,7 +314,15 @@ def test_settle_idempotent_no_double_fill(tmp_path):
     assert cash == pytest.approx(1_000_000 - fills[0]["qty"] * fills[0]["price"] - fills[0]["fee"])
 
 
-def test_corporate_action_adjusts_position_and_idempotent(tmp_path):
+def test_paper_ignores_foreign_adjustment_source(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.services.preferences.get_adj_factor_provider", lambda: "other")
+    day = date(2026, 9, 24)
+    _write_factor(tmp_path, day, 1.25)
+    assert paper._factor_on(tmp_path, SYM, "stock", day.isoformat()) is None
+
+
+def test_corporate_action_adjusts_position_and_idempotent(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.services.preferences.get_adj_factor_provider", lambda: "test")
     day = date(2026, 9, 24)
     _cap_account(tmp_path)
     _write_daily(tmp_path, [

@@ -17,7 +17,7 @@ from app.api.engine_jobs import router
 from app.indicators.pipeline import _apply_adj_factor
 from app.services.engine_jobs.manager import EngineJobManager
 from app.services.kline_sync import _merge_adj_factor_store
-from app.tickflow.repository import DataStore, KlineRepository
+from app.market_repository import DataStore, KlineRepository
 
 
 def test_repository_writers_to_research_worker_and_both_free_backtest_views(

@@ -1,0 +1,1 @@
+"""Optional BaoStock data provider."""

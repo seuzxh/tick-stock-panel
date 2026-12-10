@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import polars as pl
 
 from app.services import kline_sync
-from app.tickflow.repository import DataStore, KlineRepository
+from app.market_repository import DataStore, KlineRepository
 
 
 def _write_instruments(data_dir, symbols: list[str]) -> None:
@@ -100,7 +100,7 @@ def test_sync_reports_zero_rows_in_caller_spelling(monkeypatch, tmp_path, caplog
     assert any("入库 0 行" in r.message for r in caplog.records)
 
 
-def test_sync_tickflow_path_normalizes_and_reports_zero(monkeypatch, tmp_path):
+def test_sync_gxquotes_path_normalizes_and_reports_zero(monkeypatch, tmp_path):
     _write_instruments(tmp_path, ["600000.SH"])
     repo = KlineRepository(DataStore(tmp_path))
     captured: dict = {}
@@ -109,9 +109,11 @@ def test_sync_tickflow_path_normalizes_and_reports_zero(monkeypatch, tmp_path):
         captured["symbols"] = list(symbols)
         return pl.DataFrame()  # 上游 200 空 payload → 全部 0 行
 
-    monkeypatch.setattr(kline_sync, "sync_daily_batch", _fake_sync_daily_batch)
+    monkeypatch.setattr("app.data_providers.custom.provider_has_dataset", lambda name, ds: ds == "daily")
+    monkeypatch.setattr("app.data_providers.custom.get_provider", lambda name: SimpleNamespace(
+        get_daily=_fake_sync_daily_batch))
     monkeypatch.setattr(
-        kline_sync.preferences, "get_daily_data_provider", lambda: "tickflow"
+        kline_sync.preferences, "get_daily_data_provider", lambda: "gxquotes"
     )
     capset = SimpleNamespace(has=lambda cap: True, limits=lambda cap: None)
     zero: list[str] = []
@@ -134,11 +136,11 @@ def test_api_sync_batch_returns_zero_row_symbols(monkeypatch, tmp_path):
 
     _write_instruments(tmp_path, ["600000.SH"])
     repo = KlineRepository(DataStore(tmp_path))
+    monkeypatch.setattr("app.data_providers.custom.provider_has_dataset", lambda name, ds: ds == "daily")
+    monkeypatch.setattr("app.data_providers.custom.get_provider", lambda name: SimpleNamespace(
+        get_daily=lambda symbols, **kwargs: pl.DataFrame()))
     monkeypatch.setattr(
-        kline_sync, "sync_daily_batch", lambda symbols, **kwargs: pl.DataFrame()
-    )
-    monkeypatch.setattr(
-        kline_sync.preferences, "get_daily_data_provider", lambda: "tickflow"
+        kline_sync.preferences, "get_daily_data_provider", lambda: "gxquotes"
     )
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
         repo=repo, capabilities=SimpleNamespace(has=lambda cap: True, limits=lambda cap: None),

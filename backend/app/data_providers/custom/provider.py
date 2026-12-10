@@ -1,6 +1,7 @@
 """Generic HTTP provider for custom market data sources."""
 from __future__ import annotations
 
+from app.services.legacy_market import is_retired, is_retired_url
 import logging
 import os
 import time
@@ -22,7 +23,7 @@ from app.data_providers.custom.mapper import (
 )
 from app.data_providers.normalizer import normalize_adj_factors, normalize_daily
 from app.market_time import cn_now
-from app.tickflow.rate_limits import chunked, sleep_between_batches
+from app.data_providers.rate_limits import chunked, sleep_between_batches
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +43,16 @@ _REQUIRED = {
     # full_minute (全量分钟) 与 minute 同形: 当日窗口批量拉取, 字段映射一致
     "full_minute": {"symbol", "datetime", "open", "high", "low", "close", "volume"},
     "depth5": {"symbol", "asks", "bids"},
+    "trade_detail": {
+        "symbol",
+        "sequence",
+        "timestamp",
+        "price",
+        "volume_shares",
+        "cumulative_volume_shares",
+        "trade_count",
+        "sign",
+    },
     # minute/full_minute 的 amount(成交额)按契约可空 (docs/plugin-development.md:
     # 无法提供可靠成交额时应返回 null 不得伪造, 均价线降级显示 —), 不列为必填 —
     # 否则缺成交额的源整个被 validate 拒绝, 保存后源从列表消失
@@ -102,15 +113,34 @@ def _normalize_pct_units(
     return df
 
 
+def _check_destination(request) -> None:
+    import socket
+
+    host = request.url.raw_host.decode("ascii")
+    if is_retired_url(str(request.url)):
+        raise ProviderRequestError("行情服务地址已停用")
+    addresses = socket.getaddrinfo(host, request.url.port, type=socket.SOCK_STREAM, flags=socket.AI_CANONNAME)
+    if any(row[3] and is_retired_url("https://" + row[3]) for row in addresses):
+        raise ProviderRequestError("行情服务地址已停用")
+
+
 class GenericHTTPProvider(CheckedDailyClient):
     """HTTP-backed custom source. It only handles fetching and schema mapping."""
 
     def __init__(self, config: CustomSourceConfig) -> None:
         super().__init__(config, lambda name: _token_from_env(name))
+        self._client.event_hooks["request"].append(_check_destination)
 
 
     def validate(self) -> list[str]:
         errors: list[str] = []
+        if is_retired(self.config.name):
+            errors.append("行情源名称已停用")
+        if type(self) is GenericHTTPProvider and "trade_detail" in self.config.datasets:
+            errors.append(
+                "trade_detail: direct YAML sources are unsupported; "
+                "install a Python provider implementing get_trade_details"
+            )
         for dataset, cfg in self.config.datasets.items():
             if cfg.research_profile is not None and cfg.research_profile not in RESEARCH_PROFILES.get(dataset, ()):
                 errors.append(f"{dataset}: unknown research profile")
@@ -120,6 +150,8 @@ class GenericHTTPProvider(CheckedDailyClient):
                     errors.append(f"{dataset}: {error}")
             if cfg.research_profile == CN_EX_FACTOR_PROFILE and cfg.transforms:
                 errors.append(f"{dataset}: the research profile requires ISO ex-dates and untransformed event ratios")
+            if is_retired_url(cfg.url):
+                errors.append(f"{dataset}: 行情服务地址已停用")
             if not cfg.url:
                 errors.append(f"{dataset}: url is required")
             required = _REQUIRED.get(dataset)
@@ -139,8 +171,8 @@ class GenericHTTPProvider(CheckedDailyClient):
                     errors.append(f"{dataset}: pct_unit 仅用于 realtime 数据集")
                 elif cfg.pct_unit not in ("percent", "decimal"):
                     errors.append(f"{dataset}: pct_unit 必须是 percent 或 decimal")
-            # depth5/financial 逐批只注入代码参数, 起止时间不参与请求, 不纳入重名检查
-            if dataset not in {"realtime", "depth5", "financial"}:
+            # depth5/financial/trade_detail 逐批只注入代码参数，起止时间不参与请求。
+            if dataset not in {"realtime", "depth5", "financial", "trade_detail"}:
                 request_params = [cfg.symbols_param, cfg.start_param, cfg.end_param]
                 if dataset in {"minute", "full_minute"}:
                     request_params.extend(

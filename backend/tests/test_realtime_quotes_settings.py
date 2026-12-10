@@ -1,4 +1,4 @@
-"""实时行情开关的 HTTP 契约: fuyao 独立于 TickFlow 档位, 数据门禁仍生效。"""
+"""实时行情开关的 HTTP 契约: fuyao 按自身能力启用, 数据门禁仍生效。"""
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
@@ -22,7 +22,7 @@ def quote_api(monkeypatch, tmp_path):
     saved = {"realtime_data_provider": "fuyao", "realtime_quotes_enabled": False}
     monkeypatch.setattr(preferences, "load", lambda: saved.copy())
     monkeypatch.setattr(preferences, "save", lambda updates: saved.update(updates))
-    monkeypatch.setattr(custom, "names", lambda: {"fuyao"})
+    monkeypatch.setattr(custom, "provider_has_dataset", lambda name, cap: (name, cap) == ("fuyao", "realtime"))
     service = QuoteService()
     # 真实运行 enable/disable 与持久化流程, 隔离后台网络和交易日探测。
     monkeypatch.setattr(service, "_poll_loop", lambda: None)
@@ -41,10 +41,8 @@ def quote_api(monkeypatch, tmp_path):
     service.stop()
 
 
-@pytest.mark.parametrize("tier", ["none", "free"])
-def test_fuyao_enables_without_tickflow_paid_key(quote_api, monkeypatch, tier):
+def test_fuyao_enables_with_declared_realtime(quote_api, monkeypatch):
     client, service, saved, _ = quote_api
-    monkeypatch.setattr(QuoteService, "_current_tier", staticmethod(lambda: tier))
 
     response = client.put(ENDPOINT, json={"realtime_quotes_enabled": True})
 

@@ -36,7 +36,7 @@ def test_feishu_sends_saved_url_and_secret(monkeypatch):
     assert calls["secret"] == "my-secret"
     # 诊断路径单次尝试, 不等生产退避重试
     assert calls["max_attempts"] == 1
-    assert calls["title"] == "TickFlow Stock Panel 推送测试"
+    assert calls["title"] == "Tick Stock Panel 推送测试"
     assert "推送配置正确" in calls["body"]
 
 
@@ -85,7 +85,7 @@ def test_wecom_sends_saved_url(monkeypatch):
 
     assert result["ok"] is True
     assert calls["url"] == WECOM_URL
-    assert calls["title"] == "TickFlow Stock Panel 推送测试"
+    assert calls["title"] == "Tick Stock Panel 推送测试"
     assert "推送配置正确" in calls["body"]
 
 
@@ -93,7 +93,7 @@ def test_custom_webhook_sends_saved_url_and_secret(monkeypatch):
     calls = {}
     monkeypatch.setattr(
         "app.services.preferences.get_custom_webhook_url",
-        lambda: "https://example.com/tickflow",
+        lambda: "https://example.com/webhook",
     )
     monkeypatch.setattr("app.secrets_store.get_custom_webhook_secret", lambda: "secret")
     monkeypatch.setattr(
@@ -111,7 +111,7 @@ def test_custom_webhook_sends_saved_url_and_secret(monkeypatch):
 
     assert result["ok"] is True
     assert calls == {
-        "url": "https://example.com/tickflow",
+        "url": "https://example.com/webhook",
         "event_type": "test",
         "secret": "secret",
         "max_attempts": 1,

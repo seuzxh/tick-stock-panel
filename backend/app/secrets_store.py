@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import json
+import threading
 import logging
 import os
 from pathlib import Path
@@ -62,7 +63,15 @@ def load() -> dict:
     return copy.deepcopy(_cache)
 
 
+_mutation = threading.RLock()
+
+
 def save(updates: dict) -> dict:
+    with _mutation:
+        return _save(updates)
+
+
+def _save(updates: dict) -> dict:
     """合并写入(不会清掉未提及的字段)。返回新内容。"""
     current = load()
     current.update({k: v for k, v in updates.items() if v is not None})
@@ -73,30 +82,36 @@ def save(updates: dict) -> dict:
     return current
 
 
-def clear(*keys: str) -> dict:
+def clear(*keys: str, durable: bool = False) -> dict:
+    with _mutation:
+        return _clear(*keys, durable=durable)
+
+
+def _clear(*keys: str, durable: bool) -> dict:
     """清掉指定字段(留空清全部)。"""
     p = _path()
-    if not p.exists():
-        return {}
+    if durable:
+        try:
+            current = json.loads(p.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        if not isinstance(current, dict):
+            raise ValueError("凭据配置损坏")
+    else:
+        if not p.exists():
+            return {}
+        current = load()
     if not keys:
         p.unlink()
         return {}
-    current = load()
+    if durable and not current.keys() & set(keys):
+        return current
     for k in keys:
         current.pop(k, None)
     atomic_write_text(
-        p, json.dumps(current, indent=2, ensure_ascii=False), mode=0o600,
+        p, json.dumps(current, indent=2, ensure_ascii=False), mode=0o600, durable=durable,
     )
     return current
-
-
-def get_tickflow_key() -> str:
-    """取当前 TickFlow Key:secrets.json 优先,否则 .env。"""
-    val = load().get("tickflow_api_key")
-    if val:
-        return val
-    from app.config import settings
-    return settings.tickflow_api_key or ""
 
 
 def get_ai_key() -> str:
@@ -162,7 +177,7 @@ def set_email_smtp_password(password: str) -> str:
 def get_env_backed_secret(field: str, env_name: str) -> str:
     """取环境变量后备的密钥(插件 API Key 等):secrets.json 优先,否则环境变量。
 
-    与 get_tickflow_key 同优先级语义:UI 写入 secrets.json 后即覆盖 .env。
+    界面保存的本地凭据优先于环境变量。
     """
     val = load().get(field)
     if val:

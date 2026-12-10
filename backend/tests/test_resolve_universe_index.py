@@ -3,7 +3,7 @@ import polars as pl
 import pytest
 
 from app.jobs import daily_pipeline
-from app.tickflow.repository import DataStore, KlineRepository
+from app.market_repository import DataStore, KlineRepository
 
 
 @pytest.fixture()
@@ -34,10 +34,30 @@ def test_resolve_universe_excludes_index_symbols(repo, monkeypatch, tmp_path):
     )
     monkeypatch.setattr(daily_pipeline.settings, "data_dir", tmp_path)
     monkeypatch.setattr(repo, "get_index_symbol_set", lambda: {"000001.SH"})
+    monkeypatch.setattr(repo, "get_etf_symbol_set", lambda: set())
 
     universe = daily_pipeline._resolve_universe(_Capset(), repo)
     assert "600000.SH" in universe
     assert "000001.SH" not in universe
+
+
+def test_resolve_universe_excludes_etf_symbols_from_stock_storage(repo, monkeypatch, tmp_path):
+    """自选 ETF 由 ETF 阶段处理，不能进入股票日 K 分区。"""
+    _write_instruments(tmp_path, ["600000.SH"])
+    monkeypatch.setattr(
+        daily_pipeline,
+        "get_pool",
+        lambda name, refresh=False: ["600000.SH", "510300.SH"]
+        if name == "watchlist"
+        else [],
+    )
+    monkeypatch.setattr(daily_pipeline.settings, "data_dir", tmp_path)
+    monkeypatch.setattr(repo, "get_index_symbol_set", lambda: set())
+    monkeypatch.setattr(repo, "get_etf_symbol_set", lambda: {"510300.SH"})
+
+    universe = daily_pipeline._resolve_universe(_Capset(), repo)
+
+    assert universe == ["600000.SH"]
 
 
 def test_resolve_universe_never_fetches_pools(repo, monkeypatch, tmp_path):
@@ -51,6 +71,7 @@ def test_resolve_universe_never_fetches_pools(repo, monkeypatch, tmp_path):
     monkeypatch.setattr(daily_pipeline, "get_pool", _guard)
     monkeypatch.setattr(daily_pipeline.settings, "data_dir", tmp_path)
     monkeypatch.setattr(repo, "get_index_symbol_set", lambda: set())
+    monkeypatch.setattr(repo, "get_etf_symbol_set", lambda: set())
 
     universe = daily_pipeline._resolve_universe(_Capset(has_batch=True), repo)
     assert universe == ["000001.SZ", "600000.SH"]
@@ -64,6 +85,7 @@ def test_resolve_universe_watchlist_only_when_no_table(repo, monkeypatch, tmp_pa
     )
     monkeypatch.setattr(daily_pipeline.settings, "data_dir", tmp_path)
     monkeypatch.setattr(repo, "get_index_symbol_set", lambda: set())
+    monkeypatch.setattr(repo, "get_etf_symbol_set", lambda: set())
 
     universe = daily_pipeline._resolve_universe(_Capset(), repo)
     assert universe == ["600000.SH"]

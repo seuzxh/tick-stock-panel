@@ -22,7 +22,7 @@ from fastapi.testclient import TestClient
 from app.api import kline as kline_api
 from app.market_time import CN_TZ
 from app.services import preferences, trading_day
-from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
+from app.data_providers.runtime import Cap, CapabilityLimits, CapabilitySet
 
 HOLIDAY = date(2026, 10, 1)          # 周四, 国庆休市
 LAST_SESSION = date(2026, 9, 30)      # 节前最后一个交易日

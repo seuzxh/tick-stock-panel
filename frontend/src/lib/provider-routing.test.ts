@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { CapabilityRoute, ProviderField } from '@/lib/api'
-import { DEFAULT_ROUTING, buildProviderRouting } from '@/lib/provider-routing'
+import { matrixRoutes, buildProviderRouting } from '@/lib/provider-routing'
 
 /** 与后端能力注册表同形的路由能力 (id = 数据集名, field = 偏好字段)。 */
 const CAPS: Pick<CapabilityRoute, 'id' | 'field'>[] = [
+  { id: 'instruments', field: 'instruments_data_provider' },
   { id: 'daily', field: 'daily_data_provider' },
   { id: 'adj_factor', field: 'adj_factor_provider' },
   { id: 'realtime', field: 'realtime_data_provider' },
@@ -11,9 +12,11 @@ const CAPS: Pick<CapabilityRoute, 'id' | 'field'>[] = [
   { id: 'depth5', field: 'depth5_data_provider' },
   { id: 'financial', field: 'financial_data_provider' },
   { id: 'full_minute', field: 'full_minute_data_provider' },
+  { id: 'trade_detail', field: 'trade_detail_data_provider' },
 ]
 
 const ALL_FIELDS: ProviderField[] = [
+  'instruments_data_provider',
   'daily_data_provider',
   'adj_factor_provider',
   'realtime_data_provider',
@@ -21,6 +24,7 @@ const ALL_FIELDS: ProviderField[] = [
   'depth5_data_provider',
   'financial_data_provider',
   'full_minute_data_provider',
+  'trade_detail_data_provider',
 ]
 
 const DEMO = 'demo_source'
@@ -29,20 +33,22 @@ describe('buildProviderRouting', () => {
   it('接管声明过的全部能力, 包括 depth5 与 full_minute', () => {
     const routing = buildProviderRouting(
       DEMO,
-      ['realtime', 'depth5', 'daily', 'minute', 'full_minute'],
+      ['instruments', 'realtime', 'depth5', 'daily', 'minute', 'full_minute', 'trade_detail'],
       CAPS,
     )
     expect(routing.daily_data_provider).toBe(DEMO)
+    expect(routing.instruments_data_provider).toBe(DEMO)
     expect(routing.realtime_data_provider).toBe(DEMO)
     expect(routing.minute_data_provider).toBe(DEMO)
     expect(routing.depth5_data_provider).toBe(DEMO)
     expect(routing.full_minute_data_provider).toBe(DEMO)
+    expect(routing.trade_detail_data_provider).toBe(DEMO)
   })
 
   it('未声明的能力不提交, 保留已有路由', () => {
     const routing = buildProviderRouting(
       DEMO,
-      ['realtime', 'depth5', 'daily', 'minute', 'full_minute'],
+      ['realtime', 'depth5', 'daily', 'minute', 'full_minute', 'trade_detail'],
       CAPS,
     )
     expect(routing.adj_factor_provider).toBeUndefined()
@@ -63,7 +69,14 @@ describe('buildProviderRouting', () => {
     )
     expect(routing.adj_factor_provider).toBe(DEMO)
     expect(routing.financial_data_provider).toBeUndefined()
-    expect(Object.keys(routing).sort()).toEqual(ALL_FIELDS.filter(f => f !== 'financial_data_provider').sort())
+    expect(Object.keys(routing).sort()).toEqual([
+      'adj_factor_provider',
+      'daily_data_provider',
+      'depth5_data_provider',
+      'full_minute_data_provider',
+      'minute_data_provider',
+      'realtime_data_provider',
+    ])
   })
 
   it('能力矩阵未加载时 fail-closed 抛错', () => {
@@ -73,14 +86,24 @@ describe('buildProviderRouting', () => {
   it('不可路由能力 (field=null) 被跳过', () => {
     const routing = buildProviderRouting(DEMO, ['daily'], [
       { id: 'daily', field: 'daily_data_provider' },
-      { id: 'tickflow_only', field: null },
+      { id: 'read_only', field: null },
     ])
     expect(routing.daily_data_provider).toBe(DEMO)
     expect(routing).toEqual({ daily_data_provider: DEMO })
   })
 
-  it('默认路由覆盖全部字段且均为 tickflow', () => {
-    expect(Object.keys(DEFAULT_ROUTING).sort()).toEqual([...ALL_FIELDS].sort())
-    expect(new Set(Object.values(DEFAULT_ROUTING))).toEqual(new Set(['tickflow']))
+  const rows = CAPS.map(cap => ({
+    ...cap, current: cap.id === 'daily' ? 'custom' : '',
+    default: ['adj_factor', 'financial'].includes(cap.id) ? '' : 'gxquotes',
+  }))
+  it('恢复矩阵默认值，包括待配置项', () => {
+    const result = matrixRoutes(rows, 'default')
+    expect(Object.keys(result).sort()).toEqual([...ALL_FIELDS].sort())
+    expect(Object.values(result).filter(v => v === 'gxquotes')).toHaveLength(7)
+    expect(result).toMatchObject({ financial_data_provider: '', adj_factor_provider: '' })
+  })
+  it('读取当前来源时保留第三方和停用选择', () => {
+    expect(matrixRoutes(rows, 'current')).toMatchObject({ daily_data_provider: 'custom', minute_data_provider: '' })
+    expect(buildProviderRouting('demo', ['trade_detail'], CAPS)).toEqual({ trade_detail_data_provider: 'demo' })
   })
 })

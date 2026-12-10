@@ -97,7 +97,7 @@ def _offline_env(tmp_path, monkeypatch):
     from app.config import settings as app_settings
     from app.jobs import daily_pipeline
     from app.services import instrument_sync, kline_sync
-    from app.tickflow.repository import DataStore, KlineRepository
+    from app.market_repository import DataStore, KlineRepository
 
     monkeypatch.setattr(app_settings, "data_dir", tmp_path)
     monkeypatch.setattr(instrument_sync, "sync_instruments", lambda data_dir: 0)
@@ -180,7 +180,7 @@ def test_etf_repair_fills_missing_days_before_latest_enriched(
 ):
     """ETF 指标缓存较新时, 指定历史修复起点仍须真正传给 ETF 日线同步。"""
     from app.services import index_sync, preferences
-    from app.tickflow.capabilities import Cap
+    from app.data_providers.runtime import Cap
 
     today = date(2026, 10, 30)
     missing = [date(2026, 10, 28), date(2026, 10, 29)]
@@ -193,12 +193,13 @@ def test_etf_repair_fills_missing_days_before_latest_enriched(
     monkeypatch.setattr(pipeline, "_resolve_universe", lambda *args: ["000001.SZ"])
     monkeypatch.setattr(pipeline, "run_pipeline", lambda **kwargs: 0)
     monkeypatch.setattr(data_integrity, "_trading_calendar", lambda: None)
+    monkeypatch.setattr("app.data_providers.custom.provider_has_dataset", lambda name, ds: ds == "daily")
     monkeypatch.setattr(preferences, "load", lambda: {
         "pipeline_pull_a_share": False,
         "pipeline_pull_index": False,
         "pipeline_pull_etf": True,
         "daily_data_provider": "fuyao",
-        "adj_factor_provider": "tickflow",
+        "adj_factor_provider": "baostock",
         "minute_sync_enabled": False,
         "pipeline_regime_enabled": False,
     })

@@ -18,9 +18,9 @@ docker run -d --name tsp -p 3018:3018 -e DATA_DIR=/app/data -v "${PWD}/data:/app
 - 需要配置时:从 `.env.example` 复制出 `.env`,命令里加 `--env-file .env`,保留 `-e DATA_DIR=/app/data` 与数据挂载,避免旧镜像把 `DATA_DIR=./data` 解析到未挂载的 `/data`。
 - 自定义绝对数据路径会原样保留,需要把宿主机目录挂载到相同目标。Compose 用户需要同时调整 `environment` 和 `volumes`,仅修改 `.env` 不会覆盖 Compose 中明确指定的路径。
 - 自定义数据源等服务跑在宿主机、容器内需通过 `host.docker.internal` 访问时,Linux 的 `docker run` 要在命令里加 `--add-host=host.docker.internal:host-gateway`(Docker Desktop 的 macOS/Windows 默认已可解析;方式 B 的 compose 已在 `extra_hosts` 配好),否则报 `Name or service not known`。
-- 镜像默认包含 Tivelo 回测引擎。老 CPU（无 AVX2）请用方式 B 通过 `BACKEND_EXTRAS=legacy-cpu` 自构建。
+- 镜像默认包含 Tivelo 回测引擎。老 CPU（无 AVX2）请用方式 B 通过 `BACKEND_EXTRAS="open-data legacy-cpu"` 自构建。
 - 跑自己改过的代码:fork 后到仓库 Actions 页启用 workflow(fork 默认禁用),构建出的 `ghcr.io/<你的用户名>/tick-stock-panel` 用法相同。
-- 想要 compose 全套挂载(`.env` / `tiers.yaml` / 数据卷):参考根目录 `docker-compose.yml`,把 `build:` 段换成 `image: ghcr.io/shy3130/tick-stock-panel:latest`。
+- 想要 compose 全套挂载(`.env` / 数据卷):参考根目录 `docker-compose.yml`,把 `build:` 段换成 `image: ghcr.io/shy3130/tick-stock-panel:latest`。
 
 更新到新版本:
 
@@ -70,7 +70,7 @@ docker compose up --build -d
 ```bash
 git clone https://github.com/shy3130/tick-stock-panel.git
 cd tick-stock-panel
-cp .env.example .env       # 按需填 TICKFLOW_API_KEY(留空 = None 模式)
+cp .env.example .env       # 按需填写 KLINE_API_BASE_URL
 ./dev.sh                   # Windows: .\dev.ps1
 ```
 
@@ -83,8 +83,8 @@ cp .env.example .env       # 按需填 TICKFLOW_API_KEY(留空 = None 模式)
 
 ```bash
 # 后端
-cd backend && uv sync --frozen
-# 老 CPU: uv sync --frozen --extra legacy-cpu
+cd backend && uv sync --frozen --extra open-data
+# 老 CPU: uv sync --frozen --extra open-data --extra legacy-cpu
 uv run uvicorn app.main:app --reload --port 3018
 
 # 前端
@@ -101,10 +101,10 @@ cd frontend && pnpm install && pnpm dev   # http://localhost:3011
 - **Docker**:在根目录 `.env` 设置后执行 `docker compose up --build`
 
 ```ini
-BACKEND_EXTRAS=legacy-cpu          # 兼容老 CPU
+BACKEND_EXTRAS="open-data legacy-cpu"          # 兼容老 CPU
 ```
 
-手动启动源码时，也可以在 `backend/` 目录直接执行 `uv sync --extra legacy-cpu`。不要设置 `POLARS_SKIP_CPU_CHECK`，它只会隐藏警告，实际执行不支持的指令时仍可能崩溃。
+手动启动源码时，也可以在 `backend/` 目录直接执行 `uv sync --extra open-data --extra legacy-cpu`。不要设置 `POLARS_SKIP_CPU_CHECK`，它只会隐藏警告，实际执行不支持的指令时仍可能崩溃。
 
 ### 回测依赖说明
 
@@ -114,7 +114,9 @@ BACKEND_EXTRAS=legacy-cpu          # 兼容老 CPU
 
 ## 更新代码(已部署用户必读)
 
-升级到 0.4.3 时，先按[版本说明](./release-v0.4.3.md#升级与回滚)确认当前运行版本、数据目录和备份。
+升级前停止写入，确认正在使用的 `DATA_DIR`，完整备份数据目录及外部配置。使用自定义启动脚本、系统服务或容器环境文件时，将旧的 `TICKFLOW_ENV_FILE` 改为 `TSP_ENV_FILE`，值使用原配置文件的绝对路径。从运维管理的 `.env`、环境变量和密钥配置中删除 `TICKFLOW_API_KEY` 与 `TICKFLOW_BASE_URL`。应用不会改写这些外部文件。
+
+升级后先核对实际数据目录、自选股和最近交易日期。在「设置 → 数据源」配置 GXQuotes 网关，再按[旧库迁移指南](gxquotes/usage-and-layout.md)预览变化、确认路由及价格基准。原有第三方来源和显式停用项按预览保留。核验通过前暂缓自动同步。若还需要旧发行版的回退步骤，见 [0.4.3 版本说明](./release-v0.4.3.md#升级与回滚)。
 
 拉取新版本只需一条命令(Dev / Compose 本地构建用户):
 

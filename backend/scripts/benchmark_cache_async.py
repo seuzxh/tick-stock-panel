@@ -25,7 +25,7 @@ def cache_benchmark(root: Path) -> dict:
     import polars as pl
 
     from app.backtest.engine import BacktestEngine
-    from app.tickflow.repository import DataStore, KlineRepository
+    from app.market_repository import DataStore, KlineRepository
 
     days = [date(2026, 1, 1) + timedelta(days=i) for i in range(168)]
     days = [d for d in days if d.weekday() < 5]
@@ -134,7 +134,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="tsp-hotpaths-") as temporary:
         root = Path(temporary)
         os.environ["DATA_DIR"] = str(root / "settings")
-        os.environ["TICKFLOW_ENV_FILE"] = str(root / "absent.env")
+        os.environ["TSP_ENV_FILE"] = str(root / "absent.env")
         print(json.dumps({
             "cache": cache_benchmark(root / "cache"),
             "async": asyncio.run(async_benchmark(root / "upload")),

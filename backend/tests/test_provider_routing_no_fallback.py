@@ -8,7 +8,8 @@ from fastapi.testclient import TestClient
 from app.api import settings as api
 from app.api.auth import require_management
 from app.data_providers import custom
-from app.data_providers.capabilities import CAPABILITY_REGISTRY, _current_routing
+from app.data_providers.capabilities import CAPABILITY_REGISTRY
+from app.data_providers.capabilities import current_routing as _current_routing
 from app.services import preferences
 
 FIELDS = [c['field'] for c in CAPABILITY_REGISTRY]
@@ -44,10 +45,14 @@ def test_invalid_selection_survives_reads_and_restart(client, value):
     assert all(c['effective'] == expected and not c['usable'] for c in caps)
 
 
-def test_unset_and_explicit_tickflow_keep_legacy_default(client):
-    assert set(_current_routing().values()) == {'tickflow'}
+def test_fresh_defaults_and_pending_legacy_routes_are_distinct(client):
+    from app.data_providers.capabilities import DEFAULT_ROUTES
+
+    assert _current_routing() == DEFAULT_ROUTES
+    preferences.save({'provider_routes_version': 1})
+    assert set(_current_routing().values()) == {''}
     preferences.save(dict.fromkeys(FIELDS, 'tickflow'))
-    assert set(_current_routing().values()) == {'tickflow'}
+    assert set(_current_routing().values()) == {''}
 
 
 @pytest.mark.parametrize('field', FIELDS)

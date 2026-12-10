@@ -21,14 +21,13 @@ _LOCK_SCHEMA_VERSION = 1
 
 # 旧格式 (b"0") / 内容损坏时定位持有者的白名单线索: 只认本产品的进程形态,
 # 避免把"恰好打开过锁文件"的无关进程 (杀毒扫描/编辑器) 当成持有者。
-_APP_NAME_HINTS = ("python", "tsp", "tickflow")
+_APP_NAME_HINTS = ("python", "tsp", "tick-stock")
 _APP_CMDLINE_HINTS = (
     "uvicorn",
     "app.main",
     "app.desktop",
     "desktop.py",
     "tick-stock-panel",
-    "tickflow",
     "panel",
 )
 
@@ -151,7 +150,7 @@ def locate_lock_holder_pid(data_dir: Path | str) -> int | None:
     这里用 lsof (POSIX, 精确) / psutil (跨平台兜底) 反查, 让「旧格式」也能
     走既有的人工确认强制释放流程, 而不是让用户去任务管理器里逐个猜。
 
-    只返回本产品形态的进程 (python/uvicorn/desktop/tickflow), 并做二次确认:
+    只返回本产品形态的进程 (python/uvicorn/desktop/tick-stock), 并做二次确认:
     连续两次扫描都打开着同一文件才算数, 排除瞬时探测/扫描器的误判 (误杀
     健康进程是破坏性操作, 宁可定位失败也不误伤)。
     """

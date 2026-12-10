@@ -23,7 +23,7 @@ from tivelo_contracts.extension_archive import MAX_UPLOAD, read_archive
 ENGINES = ("tivelo-data", "tivelo-backtest")
 DISTRIBUTIONS = (*ENGINES, "tivelo-contracts", "tivelo-market-cn", "tivelo-extensions")
 REQUIREMENTS = (
-    "tivelo-data[cn-http,cn-fuyao,cn-tdxquant,cn-tickflow,extensions]",
+    "tivelo-data[cn-http,cn-fuyao,cn-tdxquant,extensions]",
     "tivelo-backtest[extensions]",
     "tivelo-market-cn",
 )

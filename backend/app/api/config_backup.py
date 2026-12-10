@@ -82,11 +82,14 @@ async def apply_backup(
 
 
 def _apply_backup(request: Request, data: bytes, allow_overwrite: bool, categories: str) -> dict:
+    from app.api.settings import _refresh_routing
+
     try:
         result = config_backup.apply_archive(
             data,
             allow_overwrite=allow_overwrite,
             categories=_category_param(categories),
+            on_routing_change=lambda: _refresh_routing(request.app.state),
         )
     except config_backup.ConfigBackupError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -106,4 +109,9 @@ def _reload_states(request: Request, hints: dict) -> None:
             rules = monitor_rules.load_all(request.app.state.repo.store.data_dir)
             monitor_engine.set_rules(rules)
     if hints.get("data_sources"):
-        custom_loader.load_all()
+        from app.api.settings import _refresh_routing
+        from app.services.provider_routing import routing_lock
+
+        with routing_lock:
+            custom_loader.load_all()
+            _refresh_routing(request.app.state)

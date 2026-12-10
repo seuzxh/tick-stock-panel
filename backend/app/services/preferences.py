@@ -43,6 +43,8 @@ def data_source_stamp() -> tuple:
 
     data = load()
     data.pop("last_fetch_ms", None)
+    data.pop("financial_sync_times", None)
+    data.pop("trading_calendar_provider", None)
     data.pop("chart_indicators", None)
     data.pop("stock_preview_daily_bars", None)
     data.pop("stock_info_bar_layout", None)
@@ -97,11 +99,20 @@ def save(updates: dict) -> dict:
     """
     with _SAVE_LOCK:
         current = load()
+        calendar_changed = (
+            "trading_calendar_provider" in updates
+            and current.get("trading_calendar_provider") != updates["trading_calendar_provider"]
+        )
         current.update(updates)
         atomic_write_text(
             _path(), json.dumps(current, indent=2, ensure_ascii=False),
+            durable="provider_migration_id" in updates,
         )
         _invalidate_cache()
+        if calendar_changed:
+            from app.services.trading_day import reset_cache
+
+            reset_cache()
     return current
 
 
@@ -232,7 +243,7 @@ def get_minute_sync_segment_days() -> int:
 
     每段拉完后立即落盘(流式),避免全量攒内存导致 OOM。
     段越小内存峰值越低但总耗时越长(限速 sleep 随段数线性增加);
-    物理上限 ~41 交易日(TickFlow 单次 10000 根 / 一天 241 根 ≈ 41 天),max=30 留出余量。
+    每段最多 30 个交易日，具体分片由已选插件控制。
     """
     return max(5, min(30, load().get("minute_sync_segment_days", 20)))
 
@@ -258,7 +269,7 @@ def get_minute_refresh_interval() -> int:
     )
 
 
-# ===== 数据源选择 (默认 TickFlow；第一阶段仅日K切换入口) =====
+# ===== 数据源选择（新工作台使用能力注册表，旧工作台保留原默认值） =====
 
 DATA_SOURCE_JOB_TIMEOUT_MIN_S = 60
 
@@ -372,7 +383,18 @@ def set_backtest_worker_rss_limit_gib(gib: int) -> int:
 
 def _configured_provider(pref_key: str) -> str:
     """保留失效源及旧非法值；仅从未设置的字段沿用默认源。"""
-    return str(load().get(pref_key, "tickflow") or "").lower()
+    from app.data_providers.capabilities import DEFAULT_ROUTES
+
+    from app.services.legacy_market import is_retired
+    from app.services.provider_routing import routing_version
+
+    data = load()
+    version = routing_version(data)
+    default = DEFAULT_ROUTES[pref_key]
+    if version == 1 or (version == 2 and pref_key in ("financial_data_provider", "adj_factor_provider")):
+        default = ""
+    value = str(data.get(pref_key, default) or "").strip().lower()
+    return "" if is_retired(value) else value
 
 
 def configured_daily_data_provider() -> str:
@@ -382,6 +404,15 @@ def configured_daily_data_provider() -> str:
 
 def get_daily_data_provider() -> str:
     return configured_daily_data_provider()
+
+
+def configured_instruments_data_provider() -> str:
+    """Return the explicit catalog route without cross-source fallback."""
+    return _configured_provider("instruments_data_provider")
+
+
+def get_instruments_data_provider() -> str:
+    return configured_instruments_data_provider()
 
 
 def get_adj_factor_provider() -> str:
@@ -407,6 +438,21 @@ def get_full_minute_data_provider() -> str:
 
 def get_depth5_data_provider() -> str:
     return _configured_provider("depth5_data_provider")
+
+
+def get_trading_calendar_provider() -> str:
+    """Only an absent setting inherits the previously configured Fuyao calendar."""
+    from app.data_providers import custom
+
+    saved = load()
+    if "trading_calendar_provider" not in saved:
+        return "fuyao" if custom.is_custom_provider("fuyao") else "baostock"
+    name = saved["trading_calendar_provider"]
+    return name if name in ("baostock", "fuyao") else ""
+
+
+def get_trade_detail_provider() -> str:
+    return _configured_provider("trade_detail_data_provider")
 
 
 def get_realtime_data_provider() -> str:

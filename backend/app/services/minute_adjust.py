@@ -9,7 +9,7 @@
   (今天不可能有未来事件), 盘中实时路径整体短路。
 
 基准标记 data/kline_minute/.raw_basis:
-- 存在 → 分区已是原始口径: 读取应用复权投影, TickFlow 拉取 adjust='none'。
+- 存在 → 分区已是原始口径: 读取应用复权投影。
 - 不存在 → 旧基准 (拉取时前复权, 混合口径): 读取原样返回, 拉取维持 adjust='forward'。
 - 迁移任务把全部分区换算为原始口径后创建标记; 失败不标记, 幂等可续跑。
 
@@ -37,14 +37,16 @@ from tivelo_data.legacy.minute_prices import (
     minute_dir as minute_dir,
 )
 
+from app.services.adj_factor_store import load_selected_factors
+
 logger = logging.getLogger(__name__)
 
 PRICE_COLS = ("open", "high", "low", "close")
 ADJUSTED_COLS = ("open", "high", "low", "close", "amount")
 
-# 因子表内存缓存: (data_dir, 表名, 是否忽略无效因子) -> (mtime, fs帧, total帧)。
+# 因子表内存缓存: (data_dir, 表名, 是否忽略无效因子, 工作台来源) -> (mtime, fs帧, total帧)。
 # 因子表仅数千行 (全市场一年 ~5000 事件), 读盘 ~10ms, 按 mtime 失效。
-_factor_cache: dict[tuple[str, str, bool], tuple[float, pl.DataFrame, pl.DataFrame]] = {}
+_factor_cache: dict[tuple[str, str, bool, str | None], tuple[tuple, pl.DataFrame, pl.DataFrame]] = {}
 _factor_cache_lock = threading.Lock()
 
 
@@ -56,7 +58,7 @@ def mark_minute_basis_raw(data_dir: Path | str) -> None:
 
 
 def minute_fetch_adjust(data_dir: Path | str) -> str:
-    """TickFlow 分钟拉取的 adjust 参数: 已迁移 → 'none' (原始), 否则 'forward' (旧行为)。"""
+    """分钟拉取的 adjust 参数: 已迁移 → 'none' (原始), 否则 'forward' (旧行为)。"""
     return "none" if minute_basis_is_raw(data_dir) else "forward"
 
 
@@ -65,24 +67,32 @@ def _factor_table_dir(data_dir: Path, asset_type: str) -> Path:
 
 
 def _load_factor_frames(
-    data_dir: Path, asset_type: str, *, positive_only: bool = False,
+    data_dir: Path, asset_type: str, *, positive_only: bool = False, provider: str | None = None,
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
     """读因子表并构建 (symbol, trade_date, cum) 与 (symbol, total) 两帧, 按 mtime 缓存。
 
     返回空帧表示该资产类型无因子数据 (调用方按恒等处理)。
     """
     table_dir = _factor_table_dir(data_dir, asset_type)
-    files = sorted(table_dir.glob("*.parquet")) if table_dir.exists() else []
+    # Offline replay uses its own archived files, independent of live routing.
+    if provider is None:
+        files = sorted(table_dir.glob("*.parquet"))
+    else:
+        path = table_dir / "all.parquet"
+        files = [path] if path.is_file() else []
     if not files:
         return (pl.DataFrame(), pl.DataFrame())
-    newest = max(f.stat().st_mtime for f in files)
-    key = (str(data_dir), table_dir.name, positive_only)
+    newest = tuple((st.st_ino, st.st_mtime_ns, st.st_size) for st in (f.stat() for f in files))
+    key = (str(data_dir), table_dir.name, positive_only, provider)
     with _factor_cache_lock:
         cached = _factor_cache.get(key)
         if cached is not None and cached[0] == newest:
             return cached[1], cached[2]
 
-    factors = pl.read_parquet([str(f) for f in files], glob=False)
+    factors = (
+        load_selected_factors(files[0], provider) if provider is not None
+        else pl.read_parquet([str(f) for f in files], glob=False)
+    )
     if factors.is_empty() or not {"symbol", "trade_date", "ex_factor"}.issubset(factors.columns):
         frames = (pl.DataFrame(), pl.DataFrame())
     else:
@@ -122,8 +132,15 @@ def compute_ratio_pairs(
     """
     if asset_type == "index" or df.is_empty() or "datetime" not in df.columns:
         return pl.DataFrame(schema={"symbol": pl.String, "_d": pl.Date, "_ratio": pl.Float64})
-    fs, total = _load_factor_frames(Path(data_dir), asset_type)
+    from app.services import preferences
+
     pairs = df.select(pl.col("symbol"), pl.col("datetime").dt.date().alias("_d")).unique()
+    # Provider selection controls the workbench projection. Offline replay of a
+    # verified archive must still read the archive's own corporate actions.
+    provider = preferences.get_adj_factor_provider()
+    if not provider:
+        return pairs.with_columns(pl.lit(1.0).alias("_ratio"))
+    fs, total = _load_factor_frames(Path(data_dir), asset_type, provider=provider)
     if fs.is_empty():
         return pairs.with_columns(pl.lit(1.0).alias("_ratio"))
     pairs = (
@@ -214,6 +231,9 @@ def migrate_minute_to_raw(
     data_dir: Path | str,
     write_lock: threading.Lock | None = None,
     progress_cb=None,
+    *,
+    daily_data_dir: Path | None = None,
+    strict_anchors: bool = False,
 ) -> dict:
     """把 kline_minute / kline_etf_minute 全部分区换算为原始口径, 成功后创建基准标记。
 
@@ -229,9 +249,11 @@ def migrate_minute_to_raw(
         stats["marked"] = True
         return stats
 
+    # GXQuotes stages copies of the minute tables, and reads the original daily tables.
+    daily_root = daily_data_dir or data_dir
     jobs: list[tuple[Path, Path]] = [
-        (data_dir / "kline_minute", data_dir / "kline_daily"),
-        (data_dir / "kline_etf_minute", data_dir / "kline_etf_daily"),
+        (data_dir / "kline_minute", daily_root / "kline_daily"),
+        (data_dir / "kline_etf_minute", daily_root / "kline_etf_daily"),
     ]
     for minute_root, daily_root in jobs:
         if not minute_root.exists():
@@ -248,9 +270,22 @@ def migrate_minute_to_raw(
                     continue
                 part = part_dir / "part.parquet"
                 df = pl.read_parquet(part, glob=False)
-                if df.is_empty() or "close" not in df.columns:
+                if df.is_empty():
+                    continue
+                if not strict_anchors and "close" not in df.columns:
                     continue
                 anchors = _partition_anchor_ratio(df, daily_close)
+                if strict_anchors:
+                    # Never infer an adjustment ratio from a partial intraday session.
+                    closes = df.group_by("symbol").agg(pl.col("datetime").max())
+                    if (
+                        anchors.height != closes.height
+                        or df["datetime"].null_count()
+                        or df["datetime"].dt.date().ne(trade_day).any()
+                        or closes["datetime"].dt.time().ne(wall_time(15)).any()
+                        or any(df[c].null_count() or not df[c].is_finite().all() for c in PRICE_COLS)
+                    ):
+                        raise ValueError("分钟收盘或日线锚点不完整")
                 conv = anchors.filter((pl.col("_k") - 1.0).abs() > 1e-9)
                 if not conv.is_empty():
                     fixed = (
@@ -261,6 +296,10 @@ def migrate_minute_to_raw(
                         .drop("_k")
                         .sort(["symbol", "datetime"])
                     )
+                    if strict_anchors:
+                        checked = _partition_anchor_ratio(fixed, daily_close)
+                        if checked.height != anchors.height or (checked["_k"] - 1.0).abs().max() > 1e-7:
+                            raise ValueError("分钟原价与日线收盘不一致")
                     tmp = part.with_suffix(".parquet.tmp")
                     fixed.write_parquet(tmp)
                     if write_lock is not None:

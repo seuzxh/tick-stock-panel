@@ -12,7 +12,7 @@ from app.data_providers.base import ProviderRequestError
 from app.plugins.fuyao import client as fc
 from app.plugins.fuyao import provider as fp
 from app.services import kline_sync
-from app.tickflow.repository import DataStore, KlineRepository
+from app.market_repository import DataStore, KlineRepository
 
 DAY = date(2026, 11, 6)
 START = fp._ms_of_date(DAY)

@@ -12,6 +12,7 @@ TODAY = date(2026, 10, 29)
 
 @pytest.fixture
 def sample(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.services.preferences.get_adj_factor_provider", lambda: "tickflow")
     monkeypatch.setattr(quote_service, "cn_today", lambda: TODAY)
     days = [TODAY - timedelta(days=i) for i in range(1, 145)]
     days = sorted(d for d in days if d.weekday() < 5)

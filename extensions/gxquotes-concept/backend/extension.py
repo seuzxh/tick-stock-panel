@@ -267,7 +267,7 @@ def build_router() -> APIRouter:
             "source": "gxquotes",
             "taxonomy": "zhongzhuo_concept",
             "gateway_configured": gateway_ready,
-            "fallback_policy": "never_tickflow",
+            "fallback_policy": "none",
             "capabilities": {
                 "catalog": {"usable": gateway_ready, "action": 10007, "note": "中焯概念目录与板块指数快照（market=44, subtype=1）"},
                 "members_current": {"usable": gateway_ready, "action": 10005, "note": "当前成分（剔除 market=44 自身行并去重，无历史版本）"},

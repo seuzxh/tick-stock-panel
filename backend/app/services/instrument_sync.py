@@ -1,10 +1,4 @@
-"""标的维表同步服务。
-
-盘前 9:10 调用 tf.exchanges.get_instruments("SH"/"SZ"/"BJ", type="stock")
-获取全量标的元数据，flatten ext 字段，写入 instruments.parquet。
-
-Starter+ 盘后可用 quotes.get(universes) 顺便补充 name。
-"""
+"""同步股票目录，使用已持久化的公司资料和股本版本补全缺失字段。"""
 from __future__ import annotations
 
 import logging
@@ -12,18 +6,53 @@ from pathlib import Path
 
 import polars as pl
 
-from app.market_time import cn_today
+from app.data_providers import registry
+from app.market_time import cn_now, cn_today
+from app.services.financial_versions import select_known
 from app.services.fs_utils import atomic_write_parquet
-from app.tickflow import client as tf_client
-from app.tickflow.client import get_client
+from app.share_capital import load_share_history
 
 logger = logging.getLogger(__name__)
 
 _EXCHANGES = ["SH", "SZ", "BJ"]
 
 
-def _flatten_instruments(items: list[dict], *, current_limits: bool = True) -> list[dict]:
-    """把 SDK 返回的 Instrument 列表 flatten 成扁平行。"""
+def _normalize_provider_instrument(item: dict, expected_asset_type: str) -> dict:
+    """校验通用 provider 标的身份并转换为宿主维表字段。"""
+    if not isinstance(item, dict):
+        raise ValueError("instrument row is not an object")
+    symbol = item.get("symbol")
+    code = item.get("code")
+    exchange = item.get("exchange")
+    name = item.get("name")
+    if item.get("asset_type") != expected_asset_type:
+        raise ValueError("instrument asset type mismatch")
+    if (
+        not isinstance(code, str)
+        or len(code) != 6
+        or not code.isdigit()
+        or exchange not in _EXCHANGES
+        or symbol != f"{code}.{exchange}"
+        or not isinstance(name, str)
+        or not name.strip()
+    ):
+        raise ValueError("instrument identity is invalid")
+    normalized = dict(item)
+    normalized.update(
+        {
+            "symbol": symbol,
+            "name": name.strip(),
+            "code": code,
+            "exchange": exchange,
+            "asset_type": expected_asset_type,
+            "type": expected_asset_type,
+        }
+    )
+    return normalized
+
+
+def _flatten_instruments(items: list[dict]) -> list[dict]:
+    """合并标准标的与扩展元数据。"""
     rows = []
     for item in items:
         row = {
@@ -33,42 +62,35 @@ def _flatten_instruments(items: list[dict], *, current_limits: bool = True) -> l
             "exchange": item.get("exchange"),
             "region": item.get("region"),
             "type": item.get("type"),
+            "asset_type": item.get("asset_type"),
         }
-        ext = item.get("ext") or {}
+        ext = {**item, **(item.get("ext") or {})}
         row["listing_date"] = ext.get("listing_date")
         row["total_shares"] = ext.get("total_shares")
         row["float_shares"] = ext.get("float_shares")
         row["tick_size"] = ext.get("tick_size")
-        row["limit_up"] = ext.get("limit_up") if current_limits else None
-        row["limit_down"] = ext.get("limit_down") if current_limits else None
+        row["limit_up"] = ext.get("limit_up")
+        row["limit_down"] = ext.get("limit_down")
         rows.append(row)
     return rows
 
 
-def _fetch_instruments_via_provider() -> list[dict] | None:
-    """若当前日K数据源不是 tickflow 且该 provider 提供 get_instruments, 用它拉标的维表。
-
-    返回 flatten 行列表; 未命中(仍应走 tickflow)时返回 None。
-    标的维表跟随日K数据源(二者天然耦合, 无独立偏好项)。
-    """
+def _fetch_instruments_via_provider() -> list[dict]:
     from app.services import preferences
 
-    provider_name = preferences.get_daily_data_provider()
-    if provider_name == "tickflow":
-        return None
-    from app.data_providers import custom as custom_sources
-
-    if not custom_sources.is_custom_provider(provider_name):
-        return None
-    provider = custom_sources.get_provider(provider_name)
-    if not hasattr(provider, "get_instruments"):
-        return None
+    provider_name = preferences.configured_instruments_data_provider()
     try:
-        items = provider.get_instruments("stock") or []
-    except Exception as e:  # noqa: BLE001
-        logger.warning("provider %s get_instruments 失败: %s", provider_name, e)
-        return None
-    rows = _flatten_instruments(items)
+        provider = registry.require_provider("instruments")
+        items = [
+            _normalize_provider_instrument(item, "stock")
+            for item in (provider.get_instruments("stock") or [])
+        ]
+        rows = _flatten_instruments(items)
+    except Exception as exc:  # noqa: BLE001 - preserve the catalog on plugin failure
+        logger.warning("provider %s get_instruments 失败: %s", provider_name, type(exc).__name__)
+        return []
+    for row in rows:
+        row["source"] = provider_name
     logger.info("instruments via %s: %d stocks", provider_name, len(rows))
     return rows
 
@@ -79,25 +101,11 @@ def sync_instruments(data_dir: Path) -> int:
     返回写入的行数。
     """
     all_rows = _fetch_instruments_via_provider()
-    if all_rows is None:
-        # 未命中非 tickflow provider → 走 tickflow 直连
-        tf = get_client()
-        # 免费接口的限价来自历史行情，不能盖上同步日期当作当日权威价。
-        current_limits = tf_client.current_mode() == "api_key"
-        all_rows = []
-        for ex in _EXCHANGES:
-            try:
-                items = tf.exchanges.get_instruments(ex, instrument_type="stock")
-                if items:
-                    all_rows.extend(_flatten_instruments(items, current_limits=current_limits))
-                    logger.info("instruments %s: %d stocks", ex, len(items))
-            except Exception as e:
-                logger.warning("get_instruments(%s) failed: %s", ex, e)
-
     if not all_rows:
         return 0
 
-    df = pl.DataFrame(all_rows)
+    df = pl.DataFrame(all_rows, infer_schema_length=None)
+    df = _fill_financial_fields(df, data_dir)
     df = _preserve_instrument_fields(df, data_dir)
     df = df.with_columns(pl.lit(cn_today()).alias("as_of"))
 
@@ -116,6 +124,35 @@ def sync_instruments(data_dir: Path) -> int:
 _SHARE_FIELDS = (
     "listing_date", "total_shares", "float_shares", "tick_size",
 )
+
+
+def _fill_financial_fields(df: pl.DataFrame, data_dir: Path) -> pl.DataFrame:
+    """Only match the exact exchange-qualified stock identity. Never fetch in the catalog job."""
+    kind = "asset_type" if "asset_type" in df.columns else "type"
+    if kind not in df.columns:
+        return df
+    profiles = data_dir / "financials" / "profiles" / "part.parquet"
+    sources = []
+    if profiles.is_file():
+        try:
+            sources.append(pl.read_parquet(profiles, columns=["symbol", "asset_type", "listing_date"], glob=False))
+        except (OSError, pl.exceptions.PolarsError):
+            logger.warning("公司资料读取失败，沿用已有上市日")
+    shares = select_known(load_share_history(data_dir), cn_now())
+    if not shares.is_empty():
+        sources.append(shares.sort("period_end").unique("symbol", keep="last"))
+    for data in sources:
+        if "asset_type" in data.columns:
+            data = data.filter(pl.col("asset_type") == "stock")
+        fields = [c for c in ("listing_date", "total_shares", "float_shares") if c in data.columns and c in df.columns]
+        if not fields:
+            continue
+        df = df.join(data.select("symbol", *fields), on="symbol", how="left", suffix="_financial")
+        df = df.with_columns(
+            pl.coalesce(pl.col(c), pl.when(pl.col(kind) == "stock").then(pl.col(f"{c}_financial"))).alias(c)
+            for c in fields
+        ).drop([f"{c}_financial" for c in fields])
+    return df
 
 
 def _preserve_instrument_fields(df: pl.DataFrame, data_dir: Path) -> pl.DataFrame:
@@ -147,6 +184,9 @@ def _preserve_instrument_fields(df: pl.DataFrame, data_dir: Path) -> pl.DataFram
     if "symbol" not in existing.columns:
         return df
 
+    for kind in ("asset_type", "type"):
+        if kind in existing.columns:
+            existing = existing.filter(pl.col(kind) == "stock")
     keep = ["symbol", *[c for c in available if c in existing.columns]]
     if len(keep) <= 1:
         return df

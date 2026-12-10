@@ -20,7 +20,7 @@ from fastapi import HTTPException
 
 from app.services import kline_sync
 from app.services.minute_refresh import MinuteRefreshService
-from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
+from app.data_providers.runtime import Cap, CapabilityLimits, CapabilitySet
 
 _BJ = date(2026, 10, 23)
 _SYM = "600519.SH"
@@ -61,12 +61,13 @@ def test_service_write_holds_repo_write_lock(tmp_path, monkeypatch):
     lock = _RecordingLock()
     repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path), _write_lock=lock)
     svc = MinuteRefreshService(repo)
-    monkeypatch.setattr(svc, "_resolve_custom", lambda: (None, "tickflow"))
+    provider = SimpleNamespace(get_intraday_latest=lambda: None)
+    monkeypatch.setattr(svc, "_resolve_custom", lambda: (provider, "fixture"))
     monkeypatch.setattr(svc, "_select_mode", lambda: "increment")
 
     df = _round_df()
     monkeypatch.setattr(
-        kline_sync, "fetch_intraday_universe_increment", lambda: (df, 1)
+        kline_sync, "fetch_intraday_custom_latest", lambda *_: (df, 1)
     )
 
     seen: dict[str, object] = {}
@@ -87,10 +88,11 @@ def test_service_records_minute_basis_state(tmp_path, monkeypatch):
     lock = _RecordingLock()
     repo = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path), _write_lock=lock)
     svc = MinuteRefreshService(repo)
-    monkeypatch.setattr(svc, "_resolve_custom", lambda: (None, "tickflow"))
+    provider = SimpleNamespace(get_intraday_latest=lambda: None)
+    monkeypatch.setattr(svc, "_resolve_custom", lambda: (provider, "fixture"))
     monkeypatch.setattr(svc, "_select_mode", lambda: "increment")
     monkeypatch.setattr(
-        kline_sync, "fetch_intraday_universe_increment", lambda: (_round_df(), 1)
+        kline_sync, "fetch_intraday_custom_latest", lambda *_: (_round_df(), 1)
     )
     monkeypatch.setattr(kline_sync, "_write_minute_partition", lambda f, d: f.height)
 
@@ -192,6 +194,8 @@ def test_gate_rejects_when_service_absent_or_unhealthy(monkeypatch):
 
 def test_pull_uses_resolve_limit_safety_rpm(monkeypatch):
     """④ 补拉 rpm 必须经 resolve_limit (60 → 48), 与盘后同步落同一共享桶。"""
+    monkeypatch.setattr("app.services.preferences.get_minute_data_provider", lambda: "fixture")
+    monkeypatch.setattr("app.services.kline_sync._resolve_minute_provider", lambda name: (object(), None))
     from app.api import kline as kline_api
 
     monkeypatch.setattr(kline_api, "cn_today", lambda: _BJ)

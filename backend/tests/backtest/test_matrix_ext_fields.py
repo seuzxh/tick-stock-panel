@@ -22,7 +22,7 @@ from app.config import settings
 from app.factors.ext_factors import (
     numeric_timeseries_ext_columns,
 )
-from app.tickflow.repository import DataStore, KlineRepository
+from app.market_repository import DataStore, KlineRepository
 
 SYMS = ["600001.SH", "600002.SH"]
 DATES = [date(2026, 1, 5), date(2026, 1, 6), date(2026, 1, 7), date(2026, 1, 8)]

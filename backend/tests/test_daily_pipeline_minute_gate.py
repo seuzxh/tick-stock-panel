@@ -1,7 +1,7 @@
-"""盘后管道分钟K阶段门控: 自定义 minute 源无需 TickFlow KLINE_MINUTE_BATCH 能力。
+"""盘后管道分钟K阶段门控: 已选 minute 源按自身能力决定是否运行。
 
 门控口径与 api/kline._minute_allowed 一致 — minute_data_provider 解析为自定义源
-(声明 minute 数据集) 即放行, TickFlow 档位无能力时才跳过。
+(声明 minute 数据集) 即放行, 源不可用时跳过。
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import pytest
 
 from app.jobs import daily_pipeline
 from app.services import data_integrity, preferences
-from app.tickflow.capabilities import CapabilitySet
+from app.data_providers.runtime import CapabilitySet
 
 
 def _run_pipeline(tmp_path: Path, monkeypatch, minute_provider: str) -> tuple[dict, list[dict]]:
@@ -23,7 +23,7 @@ def _run_pipeline(tmp_path: Path, monkeypatch, minute_provider: str) -> tuple[di
         "pipeline_pull_a_share": False, "pipeline_pull_etf": False,
         "pipeline_regime_enabled": False, "minute_sync_enabled": True,
         "minute_sync_days": 5, "minute_data_provider": minute_provider,
-        "adj_factor_provider": "tickflow",
+        "adj_factor_provider": "",
     })
     monkeypatch.setattr(daily_pipeline.instrument_sync, "sync_instruments", lambda *_: 0)
     monkeypatch.setattr(daily_pipeline, "_resolve_universe", lambda *_: [])
@@ -31,10 +31,10 @@ def _run_pipeline(tmp_path: Path, monkeypatch, minute_provider: str) -> tuple[di
     monkeypatch.setattr(daily_pipeline, "_refresh_views", lambda *_: None)
     monkeypatch.setattr(daily_pipeline, "_refresh_single_view", lambda *_: None)
     monkeypatch.setattr(data_integrity, "scan_recent_integrity", lambda *_, **__: [])
-    if minute_provider == "tickflow":
+    if minute_provider == "unavailable":
         monkeypatch.setattr(
             daily_pipeline.kline_sync, "_resolve_minute_provider",
-            lambda name: (None, True, None),
+            lambda name: (None, "未配置"),
         )
     else:
         # 真 resolver + monkeypatch 自定义源注册表: 该源声明 minute 数据集
@@ -49,7 +49,7 @@ def _run_pipeline(tmp_path: Path, monkeypatch, minute_provider: str) -> tuple[di
             custom_sources, "provider_has_dataset",
             lambda name, ds: name == minute_provider and ds == "minute",
         )
-        monkeypatch.setattr(custom_sources, "get_provider", lambda name: object())
+        monkeypatch.setattr(custom_sources, "get_provider", lambda name: SimpleNamespace(config=SimpleNamespace(datasets={"minute": {}})))
 
     calls: list[dict] = []
 
@@ -69,7 +69,7 @@ def _run_pipeline(tmp_path: Path, monkeypatch, minute_provider: str) -> tuple[di
 
 @pytest.mark.parametrize("provider,expect_called", [
     ("customsrc", True),  # 自定义源声明 minute 数据集 → 放行 (本次修复的行为)
-    ("tickflow", False),  # TickFlow 无 KLINE_MINUTE_BATCH → 跳过
+    ("unavailable", False),  # 未配置可用分钟源 → 跳过
 ])
 def test_minute_stage_gate_routes_by_provider(tmp_path, monkeypatch, provider, expect_called):
     result, calls = _run_pipeline(tmp_path, monkeypatch, provider)

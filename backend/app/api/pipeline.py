@@ -112,13 +112,12 @@ async def run_adj_factor_now(request: Request) -> dict:
     """独立同步除权因子(全历史 + 受影响个股 enriched 局部重算), 任务化+进度轮询。
 
     与盘后管道共用单飞与重任务槽 (两者写同一批 parquet); 门控与矩阵
-    usable 同口径: TickFlow 档位不足且未路由到其他可用源时 400。
+    usable 同口径: 所选来源不可用时 400。
     """
-    from app.services import preferences
-    from app.tickflow.capabilities import Cap
+    from app.services import kline_sync
 
     capset = request.app.state.capabilities
-    if not (capset.has(Cap.ADJ_FACTOR) or preferences.get_adj_factor_provider() != "tickflow"):
+    if not kline_sync.adj_factor_available(capset):
         raise HTTPException(
             status_code=400,
             detail="除权因子能力不可用: 请先在 设置 → 数据源 中配置可用数据源",

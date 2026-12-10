@@ -7,7 +7,6 @@ import { MissingCapChip } from '@/lib/capability-labels'
 
 // 除权因子独立同步面板 (数据画像卡齿轮弹窗, 模式与 MinuteSyncConfig 一致)。
 // hasCap: 路由矩阵判定除权因子能力可用 (生效源含插件/自定义源);
-// providerDisplay: 生效源展示名, 路由为 TickFlow 时为 null。
 export function AdjFactorSyncConfig({ hasCap, providerDisplay, onJobStart }: {
   hasCap: boolean
   providerDisplay: string | null
@@ -33,7 +32,7 @@ export function AdjFactorSyncConfig({ hasCap, providerDisplay, onJobStart }: {
       <div className="flex items-center justify-between">
         <span className="text-xs text-foreground font-medium">生效数据源</span>
         <div className="flex items-center gap-2">
-          <span className="text-[11px] text-secondary font-mono">{providerDisplay ?? 'TickFlow'}</span>
+          <span className="text-[11px] text-secondary font-mono">{providerDisplay ?? '未就绪'}</span>
           {!hasCap && <MissingCapChip capKey="adj_factor" />}
         </div>
       </div>
@@ -59,17 +58,10 @@ export function AdjFactorSyncConfig({ hasCap, providerDisplay, onJobStart }: {
         <div className="flex items-start gap-1.5 text-[10px] text-muted leading-relaxed">
           <Info className="h-3 w-3 shrink-0 mt-px" />
           <span>
-            拉取除权事件(等比因子 + 分红/送转/配股明细),窗口按需钳到本地日K起点 —
-            更早的事件对已存价格零影响;因子发生变化的个股自动重算前复权,
-            仅明细回填不触发重算。幂等,可重复执行。
+            按本地日 K 范围同步除权因子。因子变化后自动重算前复权价格。事件明细取决于所选来源。
           </span>
         </div>
-        {providerDisplay == null && (
-          <div className="text-[10px] text-muted leading-relaxed">
-            当前路由 TickFlow:只返回等比因子,无事件明细。需要明细时,在
-            设置 → 数据源 将「除权因子」切换到提供明细的数据源后重跑。
-          </div>
-        )}
+        {!hasCap && <p className="text-xs text-muted">因子来源不可用。请在数据源设置中检查来源和覆盖范围。</p>}
       </div>
     </div>
   )

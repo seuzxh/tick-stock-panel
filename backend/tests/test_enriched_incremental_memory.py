@@ -11,6 +11,7 @@ from app.services import preferences
 
 @pytest.fixture
 def sample(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.services.preferences.get_adj_factor_provider", lambda: "test")
     monkeypatch.setattr(preferences, "get_enriched_batch_size", lambda: 2)
     monkeypatch.setattr(pipeline, "_custom_signal_exprs", {})
     monkeypatch.setattr(pipeline, "_adaptive_sym_batch", lambda default, rows: 2)
@@ -20,7 +21,7 @@ def sample(tmp_path, monkeypatch):
         for i, symbol in enumerate(symbols):
             close = 10.0 + i + day * 0.1
             rows.append({
-                "symbol": symbol, "date": date(2026, 8, 1) + timedelta(days=day),
+                "symbol": symbol, "source": "test", "date": date(2026, 8, 1) + timedelta(days=day),
                 "open": close, "high": close + 0.1, "low": close - 0.1,
                 "close": close, "volume": 0.0 if i == 4 else 1000.0 + day,
                 "amount": 0.0 if i == 4 else 10000.0, "quote_ts": 0,
@@ -44,7 +45,8 @@ def sample(tmp_path, monkeypatch):
                         ("financials/shares/part.parquet", shares)):
         out = tmp_path / name
         out.parent.mkdir(parents=True, exist_ok=True)
-        frame.write_parquet(out)
+        metadata = {"tsp.factor_provider": "test"} if name.startswith("adj_factor/") else None
+        frame.write_parquet(out, metadata=metadata)
     return raw, instruments, factors, shares
 
 

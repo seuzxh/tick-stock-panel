@@ -4,9 +4,11 @@
 
 Provider 在接口边界完成单位、标的和复权口径转换。新增来源沿用现有路由及服务接口。
 
-GXQuotes 单股分钟外部插件见 [接入与验证](gxquotes-realtime-minute-data.md)。
-该包仅声明 `minute`，支持沪深个股 `1m` 原价数据；
-快照及全市场分钟暂不声明，历史覆盖不足明确报错。
+评估新来源前，先按 [行情接口清单与接入对照](market-data-interface-catalog.md) 确定接管能力、资产覆盖和字段口径；该清单还包含现有来源矩阵、非通用接口与验收表。
+
+GXQuotes 内置行情插件见 [接口与改造总览](gxquotes/README.md) 和
+[使用与迁移说明](gxquotes/usage-and-layout.md)。仓库不再提供独立的
+`gxquotes_minute` 包，分钟能力由同一个 `gxquotes` Provider 提供。
 
 > 无代码接入(纯 HTTP YAML 配置)请看 [custom-data-source.md](./custom-data-source.md),
 > 两种方式遵循同一套内部数据契约。
@@ -16,6 +18,26 @@ GXQuotes 单股分钟外部插件见 [接入与验证](gxquotes-realtime-minute-
 通过「设置 → 导入与备份」上传独立源码 ZIP，数据源页的安装入口也会跳转到这里。现有内置目录方式继续兼容。开发独立引擎的数据源时，先核对目标进程的 Provider 契约、覆盖与历史时点要求。[外部数据源插件安装](external-data-source-packages.md) · [扩展数据与 AI 接入](secondary-development.md#扩展数据与供应商接入) · [同源双端发行示例](../examples/dual-host-data-source/README.md)
 
 开发者可从 [源码 ZIP 模板](../examples/data-source-plugin/README.md)开始。交给 AI 时，要求它核对 `Provider.name`、清单能力和方法签名，覆盖正常、空结果、上游失败与单位转换。测试通过后再用设置页试拉对应能力。[AI 接入与验收](./ai-integration.md#开发并导入扩展)
+
+GXQuotes 内置插件实现独立标的目录、日 K、分钟 K、完整实时快照、批量当日分钟、五档盘口和当日 L1 聚合成交明细，沿用本页 Provider 契约。[源码与旧宿主打包](gxquotes/usage-and-layout.md) · [接口文档](gxquotes/README.md) · [验证记录与上线边界](gxquotes/validation.md)。启用旧分钟库前须完成原价基准迁移；该插件未提供除权因子或财务能力。
+
+## AKShare 财务、公司资料与龙虎榜专题
+
+内置 `akshare` 仅声明 `financial`。用 Python 3.11.5 或更高版本在仓库根目录运行 `uv sync --directory backend --extra open-data`，再到数据源设置选择财务来源。缺少依赖时该插件不可用，其他来源可继续使用。[AKShare 的数据用途限于学术研究](https://github.com/akfamily/akshare#声明)，部署和分发前请另行核对上游授权。
+
+`get_financials(table, symbols, *, latest_only)` 按沪深京 A 股完整代码逐只查询。每次请求在独立工作进程中执行，超时、取消或上游异常时报告证券与表名。指标和新浪三表通过 AKShare 的 HTTP 客户端访问对应公开接口，按每只证券的总记录数翻页。缺页、报告期重复或翻页期间总数变化会导致该请求失败。新浪三表按每个报告期的科目名称读取，适应跨期科目增删和顺序变化。巨潮按变动日查询，东方财富股本结构由 SDK 逐页读取。每只股票按报告期倒序排列，`latest_only=True` 取各自最新有效记录，按新到旧查询时找到有效记录即可结束翻页。
+
+| 子表 | 来源和单位 |
+| --- | --- |
+| `metrics` | 东方财富按报告期指标。ROE、利润率、负债率与同比由百分数转小数。每股指标为元，经营现金与营收之比沿用原小数。净利润同比使用归母口径 |
+| `income`、`balance_sheet`、`cash_flow` | 新浪累计利润表、期末资产负债表和累计现金流量表。金额为元，银行和一般企业的归母净利润分别识别，与净利润分列 |
+| `shares` | 巨潮总股本和人民币普通股从万股精确换成股。只有 B、H 股均明确为零且没有其他流通股数额时才可用已流通股份补缺。否则核对同一变动日的东方财富已上市流通 A 股，证据不足或股数冲突时留空 |
+
+无法解析的数值、缺列和未知公告日保留为空。没有有效报告期或所有业务字段均缺失的记录跳过，并记录证券和子表。空结果仍保留字段类型。`period_end` 为报告期或股本变动日，`announce_date` 为来源公告日，`revision_date` 保留来源更新精度，`observed_at` 记录本次采集的 UTC 时间。新浪更正值可能带有较晚的公告日，未经核实不前移到其他来源的原公告日。历史可用性还需同步层保存首次观察时间和各次修订。
+
+`get_profile(symbol)` 校验巨潮 A 股代码和所属市场，返回 `listing_date`、`company_name` 和 `main_business`。东方财富主营构成按记录保留在 `business_segments`，其中 `period_end` 只表示报告期，不能用作披露日期。接口明确返回空列表时保留公司资料，传输失败或响应缺少构成字段时报告查询失败。
+
+`get_dragon_tiger_day(trade_date: date)` 是内置 AKShare 的独立只读专题方法，返回 `all/org/brokerages` 三组字段白名单记录。通过 `run_isolated` 一次请求同日三榜，缺列、日期不一致或未发布时整组失败；金额为元，该适配器的比率仍为百分数，由龙虎榜服务显式除以 100 后缓存和返回。总榜非空且成功时，结构完整的其他榜允许零行。方法不属于 `financial`，也不声明新 dataset 或改变九项路由；服务通过已加载插件取得该方法，缺失时明确不可用。完整消费契约、来源隔离缓存和真实只读验收见[龙虎榜专题](gxquotes-market-recap.md)。
 
 ## 快速上手
 
@@ -38,7 +60,7 @@ display_name: "我的数据源"                 # 设置页显示名
 runtime: none                            # 运行时类型: node | python | none
 entry: app.plugins.my_source.provider:MyProvider   # provider 类的导入路径
 check: app.plugins.my_source.bridge:availability   # 可用性检测函数(可选)
-datasets: [realtime]                     # 支持: daily/adj_factor/minute/realtime/depth5/full_minute/financial
+datasets: [realtime]                     # 支持: instruments/daily/adj_factor/minute/realtime/depth5/full_minute/financial/trade_detail
 api_key_env: MY_SOURCE_API_KEY           # (可选)声明后设置页提供 Key 输入框
 hidden: false                            # (可选)true = 已加载但对设置页隐藏,不注册不展示
 description: |
@@ -61,13 +83,17 @@ register_url: "https://example.com/register" # (可选)详情中的「注册」�
 
 这两处详情及数据源安装预览的 `description`、详情中的 `usage_notes` 支持基础 Markdown：1–4 级标题、加粗、行内代码、无序/有序列表、引用、分隔线、表格和 HTTP/HTTPS 链接。YAML 多行正文可用 `|` 编写；名称、按钮与链接文案保持纯文本。当前不是完整 GFM，不支持图片、代码围栏或原始 HTML；原始 HTML 和不安全协议链接只显示为文字，不会执行。
 
-只声明真实提供的数据集;未声明的数据集 `provider_has_dataset` 返回 False,自动回退
-TickFlow。不要声明做不了的数据集(粒度含义见下文"能力声明的粒度")。
+只声明真实提供的数据集；未声明的数据集 `provider_has_dataset` 返回 False，能力矩阵
+会把该路由标记为不可用，调用方必须明确报错，不能自动换用其他源。不要声明做不了
+的数据集（粒度含义见下文“能力声明的粒度”）。
+
+`instruments` 是独立路由能力，不再隐式跟随日 K。代码插件声明后必须实现
+`get_instruments(asset_type)`；选中的目录源失败或返回空目录时保留现有维表，不能静默
+换用另一供应商。当前纯 HTTP YAML 配置尚不支持目录枚举，需使用 Python Provider。
 
 #### api_key_env(界面配置 API Key)
 
-声明 `api_key_env` 的插件可以在设置页的数据源卡片中直接填写 Key, 对齐
-TickFlow 的「先探后存」语义:
+声明 `api_key_env` 的插件可在数据源卡片填写 Key。宿主先探测，成功后再保存。
 
 1. entry 模块需提供模块级 `probe_api_key(key) -> (ok, reason)`,
    后端用候选 Key 实探一次, **无效不落盘**
@@ -119,7 +145,7 @@ def availability() -> tuple[bool, str]:
 | --- | --- | --- |
 | `change_pct` | **小数制**, `0.0366` = 3.66% | 接口给百分数(3.66)时必须在 provider 内显式 /100 |
 | `turnover_rate`(realtime 入口) | **小数制**, `0.05` = 5% | 下游 enriched 管道统一转百分数值存储 |
-| `volume` | **手**, `436231` = 43,623,100 股 | 日K 与实时快照均以手计(1手=100股), 股票/ETF/指数一致(与上游 TickFlow 口径一致, 可用 amount÷volume÷100≈当日均价自验); 接口给股时必须在 provider 内显式 /100(参考 fuyao) |
+| `volume` | **手**, `436231` = 43,623,100 股 | 日K 与实时快照均以手计(1手=100股), 股票/ETF/指数一致(可用 amount÷volume÷100≈当日均价自验); 接口给股时必须在 provider 内显式 /100(参考 fuyao) |
 | `amount` / `turnover` | 元 | |
 | 日K OHLC | **不复权原始价** | 复权由 adj_factor + enriched 管道处理, provider 不得自行复权 |
 
@@ -206,11 +232,16 @@ class MyProvider:
     def get_depth_batch(self, symbols: list[str]) -> dict[str, dict]:
         """(声明 depth5 时实现)五档盘口, 返回以 symbol 为键的标准盘口字典。"""
 
+    def get_trade_details(self, symbol: str, count: int = 100) -> list[dict]:
+        """(声明 trade_detail 时实现)单标的当前交易日 L1 聚合成交明细。
+        count 必须限制在 1..1500；不得把聚合记录标为 Level-2 逐笔。"""
+
     def get_financials(self, table, symbols, latest_only=False) -> pl.DataFrame:
         """财务数据(声明 financial 数据集时实现, table 见 financial_sync 调用)。"""
 
     def get_instruments(self, asset_type="stock") -> list[dict]:
-        """(可选)标的维表: 返回 tickflow Instrument 形状的行, 供 instrument_sync 复用 flatten"""
+        """(声明 instruments 时实现)标的维表。
+        每行至少含 symbol/name/code/exchange/asset_type；股票可附 ext 静态字段。"""
 
     # 仅在完整名册经过核验后声明对应资产类型；默认不声明。
     complete_instrument_types: tuple[str, ...] = ()
@@ -218,16 +249,16 @@ class MyProvider:
     def test_dataset(self, dataset: str, symbols=None) -> dict:
         """(强烈建议)设置页"试拉"按钮。
         返回 {provider, dataset, rows, columns, preview, error?}; 未支持的数据集
-        返回 error 字段说明会回退 TickFlow。"""
+        返回 error 字段并保持当前路由不可用，不跨源请求。"""
 ```
 
-指数与 ETF 清单仅允许 GXQuotes。
-显式选择其他日 K 源时，同步报不可用，不请求旧源。
+指数与 ETF 清单读取独立的 `instruments_data_provider`，不跟随日 K 来源。
+当前选中的目录源必须声明 `instruments`，否则同步报不可用且不请求其他源。
 `get_instruments("index"/"etf")` 返回完整、当前的名册快照。
 只有 `complete_instrument_types` 包含对应资产类型才允许请求和写入。
 声明前应核验市场覆盖、分页完整性、代码唯一性和更新语义。
 不能用排行榜、核心四指数或单只 ETF 行情样本代替完整名册。
-GXQuotes 在 QUANT-120 中尚未核验完整名册，当前不得声明这两类。
+统一 GXQuotes Provider 已实测并声明股票、ETF 和普通指数完整目录。
 
 行必须包含非空 `name` 和六位代码加 `.SH/.SZ/.BJ` 的 `symbol`。
 `type` 或 `asset_type` 缺省或为 `None` 时采用请求类型；
@@ -240,6 +271,7 @@ HTTP 同步入口返回 503，`detail` 含 `INSTRUMENT_CATALOG_UNAVAILABLE`。
 未实现此可选声明的旧插件仍能运行其他能力，但指数、ETF 清单同步不可用。
 
 `get_depth_batch` 返回结构如下。价格和数量数组均按一档到五档排列;数量单位为“手”,
+允许零碎股换算出的非整数手数（例如 2551 股为 25.51 手），不得取整或按股数透传；
 `timestamp` 为毫秒 Unix 时间戳。服务层按 capability 的 `batch` / `rpm` 统一分片限速,
 provider 不应自行切换或回退到其他数据源。
 
@@ -254,6 +286,28 @@ provider 不应自行切换或回退到其他数据源。
     },
 }
 ```
+
+`trade_detail` 是独立可路由能力，禁止跨源兜底。显式选中的插件不可用、
+未声明数据集或返回畸形结果时，服务返回不可用/上游错误，不得静默切换来源。
+`get_trade_details` 的每行必须包含以下字段：
+
+```python
+{
+    "symbol": "600519.SH",
+    "sequence": 42,                    # 上游批次内稳定序号
+    "timestamp": 1796007600000,        # 北京交易日/时刻换算的 Unix 毫秒
+    "price": 1465.50,                  # 元
+    "volume_shares": 100,              # 股
+    "cumulative_volume_shares": 10000, # 股
+    "trade_count": 1,
+    "sign": 0,                         # 上游原始整数；无文档依据时不推测买卖方向
+}
+```
+
+标准 REST 出口 `GET /api/intraday/trade-details` 返回
+`{provider, kind: "l1_aggregated", symbol, count, rows}`。该契约表示 L1 聚合明细，
+不等于逐笔成交、逐笔委托或委托队列；供应商若只给当前交易日，也必须在说明中明确，
+不得接受历史日期参数后仍返回当日数据。
 
 ### 历史分钟请求与流式接口
 
@@ -295,13 +349,12 @@ YAML 源的 `batch/rpm/timeout` 继续有效，由源自身执行；无须迁移
 记日志；完全无法识别的口径 → 拒收，不静默跨源。契约仍要求源头写对，守卫只是兜底。
 
 可选类属性 `minute_history_days = 5` 声明 1 分钟历史深度（交易日）；未声明视为
-深历史（TickFlow 基准）。浅源（如免费分时仅保留最近 5 个交易日的源）声明后，
+深历史。浅源（如免费分时仅保留最近 5 个交易日的源）声明后，
 个股分时档位自动收窄为可行选项并默认 5 日，深源默认 20 日。
 
 > **全量分钟 (full_minute) 数据集契约**:声明 `full_minute` 数据集并把
 > `full_minute_data_provider` 路由到你的源,即接入「全量分钟」能力(盘中全市场
-> 当日分钟K增量落盘,由内置服务 `minute_refresh` 调度,与 TickFlow Expert 同一
-> 能力键 `intraday.universe`)。需实现:
+> 当日分钟 K 增量落盘，由 `minute_refresh` 调度）。插件按下列契约实现。
 >
 > - `get_intraday_batch(symbols, count=300, asset_type="stock") -> pl.DataFrame`
 >   — **必须**(或已有 `get_minute` 自动回退,但强烈建议实现批量端点)。
@@ -339,10 +392,29 @@ YAML 源的 `batch/rpm/timeout` 继续有效，由源自身执行；无须迁移
 明确上界,不得先把全部结果放入列表再 `concat`。`on_chunk_done(cur, total)` 必须覆盖空批次,
 确保最终 `cur == total`。
 
+### 可选的已验收竞价快照方法
+
+源码 Provider 可实现 `get_auction_snapshots() -> (rows, metadata)`；由所选 realtime
+来源经 `CoreMarketAccess.get_auction_stocks` 调用。它不是新通用数据集，也不替代普通
+realtime 行情；未实现或未现场验收必须报错，不可回退 `get_realtime()`。
+
+- 行字段：`symbol`（明确后缀）、`prev_close` 与 `auction_price`（不复权元）、
+  `auction_volume`（手）、`auction_volume_unit="lots"`、`timestamp`（交易所报价 epoch 毫秒）。
+  不能由请求完成时间生成报价时间，不能从最终开盘价推定竞价价。
+- 元数据与行必须由同一轮调用返回：`semantics_verified`、`failed_batches`、`total_batches`。
+  `source` 由门面按所选 provider 填写，不能用另一个来源的结果冒充。
+- 当前项目竞价名单仅验收 GXQuotes；其他来源明确拒绝。GXQuotes 尚未实现此已验收方法，门面明确报错，
+  因 09:25 现场语义尚未确认，不通过配置开关设为已验收。
+- 采集器使用独立本地股票目录作覆盖分母，按所选日历取得此前五个完整交易日量基准。
+  返回 `ExtCollectorResult.completion_metadata` 后，宿主专用发布路径写 Parquet 与成功标记；
+  普通扩展采集器不传此可选字段，既有部分失败行为保持兼容。
+
+现场门槛见 [GXQuotes 竞价验收](validation/gxquotes-auction-scan-acceptance.md)。
+
 ### get_realtime 行字段
 
 自选和当前详情的行情需求由同一个 `QuoteService` 合并去重，页面不自行启动行情轮询。
-TickFlow 全市场快照未覆盖的自选/详情标的按码补拉（包括未开启全量 ETF 拉取时的少量 ETF）；
+已选源全市场快照未覆盖的自选/详情标的按码补拉（包括未开启全量 ETF 拉取时的少量 ETF）；
 指数通过既有 `get_realtime_indices` 补充。自定义源未提供某个标的时保留有效旧数据并显示日期/过期状态，
 不把历史日K当实时快照，不为补齐行情静默切换数据源。显式选择的实时源未加载或未声明 `realtime` 时同样不回退。
 
@@ -376,7 +448,7 @@ TickFlow 全市场快照未覆盖的自选/详情标的按码补拉（包括未�
 
 `provider_has_dataset(name, dataset)` 通过 `dataset in provider.config.datasets` 判断。
 这是 services 层路由的关键: 用户在设置页选了插件, 但某数据集未声明时, 该数据集
-自动回退 TickFlow。
+保持所选源并标记为不可用，不自动切换其他源。
 
 ```python
 class MyConfig:
@@ -418,7 +490,7 @@ uv run --extra dev python -m ruff check app/plugins/<your_plugin>/ tests/test_<y
   - `provider.py` — Provider 实现(实测/文档双字段名映射、百分数→小数制、volume 股→手、上海零点戳 +8h 时区、dump 按 release 版本缓存、软失败、Key 探测)
   - `tests/test_fuyao_provider.py`、`tests/test_fuyao_historical_batch.py` — Provider 与批量历史契约测试, 是新插件的测试范本
 - **`backend/app/plugins/tdxquant/`** — 通达信量化数据服务(runtime: python; `tdxaidata` 已是后端默认依赖, ctypes 包装的私有 TCP 协议, wheel 自带跨平台原生库)
-  - 提供 `realtime`(五市场全 A 股票池枚举 + 600 只/批快照, 批间失败隔离)、`depth5`(快照自带买卖五档数组, 手口径透传)、`daily`(count 模式单标的拉取, 原始价, volume 股→手, amount 万元→元, `iter_daily` 逐标的流式)、`adj_factor`(事件接口每10股口径 ÷10 转每股 + 本地K线一次配价, 交易所公式推导单事件比值, 涨跌停自检)、`minute`(1m count 模式单标的, 240 根/日, 深度约 40 交易日, datetime=Date+Time 拼北京墙钟 naive, 与日K同口径 股→手/万元→元)、`full_minute`(修复轮 `get_intraday_batch` 当日窗口 + 稳态增量 `get_intraday_latest` 每股最新 N 根; 无批量端点, 全市场一轮 10 分钟量级); 指数快照直接支持(上证指数走 TDX 999999.SH 别名, `get_realtime_indices` 映射); 快照无名称列由维表关联; 未声明 financial → 回退 TickFlow; 清单通过 `billing: points` 标记积分计费，并通过 `register_url` 提供注册入口
+  - 提供 `realtime`(五市场全 A 股票池枚举 + 600 只/批快照, 批间失败隔离)、`depth5`(快照自带买卖五档数组, 手口径透传)、`daily`(count 模式单标的拉取, 原始价, volume 股→手, amount 万元→元, `iter_daily` 逐标的流式)、`adj_factor`(事件接口每10股口径 ÷10 转每股 + 本地K线一次配价, 交易所公式推导单事件比值, 涨跌停自检)、`minute`(1m count 模式单标的, 240 根/日, 深度约 40 交易日, datetime=Date+Time 拼北京墙钟 naive, 与日K同口径 股→手/万元→元)、`full_minute`(修复轮 `get_intraday_batch` 当日窗口 + 稳态增量 `get_intraday_latest` 每股最新 N 根; 无批量端点, 全市场一轮 10 分钟量级); 指数快照直接支持(上证指数走 TDX 999999.SH 别名, `get_realtime_indices` 映射); 快照无名称列由维表关联; 不声明 financial，财务路由需由用户单独选择；清单通过 `billing: points` 标记积分计费，并通过 `register_url` 提供注册入口
   - `client.py` — 原生层封装(lib 私有物化 + token 注入双 ini + `TDX_AI_DATA_LIB` 指向、空闲首连 "Invalid server response" 重试包装、股票池 12h 缓存)
   - `provider.py` — Provider 实现(快照昨收=LastClose/高低=Max/Min 字段映射、涨跌幅 (Now-LastClose)/LastClose 小数制、RefreshTime 北京墙钟→epoch ms、软失败)
   - `probe.py` — 候选 Key 探测的独立子进程(原生 DLL 每进程单 Key): 分阶段进度留痕定位原生层死点; 服务端明确拒绝凭据或额度时不保存。因 TDX 会话按 IP 复用(错误 Key 在活跃会话下也能拉数), 通过探测仅代表格式与连通性检查通过, 不保证所有数据接口均有权限。

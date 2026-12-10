@@ -8,9 +8,10 @@ from datetime import date, datetime
 from pathlib import Path
 
 import polars as pl
+import pytest
 
+from app.market_repository import DataStore, KlineRepository
 from app.services import minute_adjust
-from app.tickflow.repository import DataStore, KlineRepository
 
 # 样本: AA 除权日 2026-07-01, ex_factor=1.25 (10送2.5量级);
 #       BB 无除权事件。分钟窗口 06-30 (除权前) / 07-01 (除权日)。
@@ -18,6 +19,11 @@ AA, BB = "600001.SH", "600002.SH"
 EX_DATE = date(2026, 7, 1)
 EX_FACTOR = 1.25
 RATIO_BEFORE = 1.0 / EX_FACTOR  # 前复权: 除权日前一日价格 * 1/1.25
+
+
+@pytest.fixture(autouse=True)
+def configured_factors(monkeypatch):
+    monkeypatch.setattr("app.services.preferences.get_adj_factor_provider", lambda: "test")
 
 
 def _minute_frame(symbol: str, day: date, price: float, rows: int = 3) -> pl.DataFrame:
@@ -40,7 +46,7 @@ def _write_factor_table(data_dir: Path, rows: list[tuple[str, date, float]]) -> 
     pl.DataFrame(
         {"symbol": [r[0] for r in rows], "trade_date": [r[1] for r in rows], "ex_factor": [r[2] for r in rows]},
         schema={"symbol": pl.String, "trade_date": pl.Date, "ex_factor": pl.Float64},
-    ).write_parquet(d / "all.parquet")
+    ).write_parquet(d / "all.parquet", metadata={"tsp.factor_provider": "test"})
 
 
 def _write_minute_partition(data_dir: Path, day: date, df: pl.DataFrame, etf: bool = False) -> None:
@@ -111,7 +117,7 @@ def test_apply_adjustment_etf_routing(tmp_path):
     pl.DataFrame({
         "symbol": [etf], "trade_date": [EX_DATE], "ex_factor": [EX_FACTOR],
     }, schema={"symbol": pl.String, "trade_date": pl.Date, "ex_factor": pl.Float64},
-    ).write_parquet(tmp_path / "adj_factor_etf" / "all.parquet")
+    ).write_parquet(tmp_path / "adj_factor_etf" / "all.parquet", metadata={"tsp.factor_provider": "test"})
 
     df = _minute_frame(etf, date(2026, 6, 30), 10.0)
     out = minute_adjust.apply_minute_adjustment(df, tmp_path, "etf")

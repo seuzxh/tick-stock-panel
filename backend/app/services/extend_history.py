@@ -12,7 +12,7 @@
   - kline_sync.sync_and_persist_daily_batch / sync_adj_factor
   - indicators.pipeline.run_pipeline
   - pipeline_jobs.JobStore
-  - tickflow.repository.KlineRepository
+  - app.market_repository.KlineRepository
 """
 from __future__ import annotations
 
@@ -23,8 +23,8 @@ from datetime import date, datetime, timedelta
 from app.parquet import parquet_glob
 from app.services import kline_sync
 from app.services.pipeline_jobs import job_store
-from app.tickflow.capabilities import Cap, CapabilitySet
-from app.tickflow.repository import KlineRepository
+from app.data_providers.runtime import CapabilitySet
+from app.market_repository import KlineRepository
 
 logger = logging.getLogger(__name__)
 
@@ -42,14 +42,14 @@ def _resolve_universe(capset: CapabilitySet, repo=None) -> list[str]:
     """解析标的池 — 与 daily_pipeline 同口径: instruments 维表 + 自选 (单一来源)。
 
     不再拉 CN_Equity_A 池 (含 SW1 聚合兜底); 维表由盘后管道同步维护。
-    repo 传入时过滤自选里的指数 symbol (指数日K走独立存储)。
+    repo 传入时过滤走独立存储的指数和 ETF。
     """
     from pathlib import Path
 
     import polars as pl
 
     from app.config import settings
-    from app.tickflow.pools import get_pool
+    from app.services.market_pools import get_pool
 
     base: set[str] = set(get_pool("watchlist"))
     inst_path = Path(settings.data_dir) / "instruments" / "instruments.parquet"
@@ -61,6 +61,7 @@ def _resolve_universe(capset: CapabilitySet, repo=None) -> list[str]:
             logger.warning("instruments 维表读取失败, 标的池仅剩自选: %s", e)
     if repo is not None:
         base -= set(repo.get_index_symbol_set())
+        base -= set(repo.get_etf_symbol_set())
     return sorted(base)
 
 
@@ -153,14 +154,13 @@ def run_extend_history(
 
     # 4. 拉除权因子 (新范围)
     written_adj = 0
+    gaps = []
     adj_start = datetime.combine(new_start, datetime.min.time())
     adj_end = datetime.combine(today, datetime.min.time())
     adj_start_str = new_start.strftime("%Y-%m-%d")
     adj_end_str = today.strftime("%Y-%m-%d")
 
-    from app.services import preferences as _prefs
-    adj_provider = _prefs.get_adj_factor_provider()
-    can_sync_adj = capset.has(Cap.ADJ_FACTOR) or adj_provider != "tickflow"
+    can_sync_adj = kline_sync.adj_factor_available(capset)
     if can_sync_adj:
         emit("extend_history", 48, f"获取除权因子 [{adj_start_str} ~ {adj_end_str}]…")
         logger.info("extend_history: adj_factor [%s ~ %s]", adj_start_str, adj_end_str)
@@ -169,8 +169,11 @@ def run_extend_history(
             emit("extend_history", 48 + int(10 * cur / tot),
                  f"除权因子批次 {cur}/{tot}", stage_pct=int(100 * cur / tot), skip_log=True)
 
+        factor_symbols, gaps = kline_sync.adj_factor_symbols(universe, "stock")
+        if gaps:
+            emit("extend_history", 48, f"除权因子未覆盖 {len(gaps)} 只股票，保留原价")
         written_adj, _affected = kline_sync.sync_adj_factor(
-            universe, repo, capset,
+            factor_symbols, repo, capset,
             start_time=adj_start, end_time=adj_end,
             on_chunk_done=_adj_chunk,
         )
@@ -215,6 +218,7 @@ def run_extend_history(
         "daily_rows": written_daily,
         "daily_days": daily_days,
         "adj_factor_rows": written_adj,
+        "adj_factor_gaps": {"stock": gaps} if gaps else {},
         "enriched_days": enriched_days,
         "universe_size": len(universe),
     }

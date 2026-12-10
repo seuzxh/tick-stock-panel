@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from types import SimpleNamespace
 
+from app.data_providers import custom
 from app.jobs import daily_pipeline
 from app.services import kline_sync
 
@@ -26,7 +27,7 @@ def _capset(has_adj=True):
 
 
 def _patch_common(monkeypatch, tmp_path, *, written=2, affected=("600519.SH",),
-                  with_enriched=True, provider="tickflow"):
+                  with_enriched=True, provider="test"):
     """公共桩: 标的池/失效/视图刷新/因子同步/enriched 重算全部可观测。"""
     monkeypatch.setattr(daily_pipeline, "_resolve_universe",
                         lambda capset, repo=None: ["600519.SH", "000001.SZ"])
@@ -53,6 +54,8 @@ def _patch_common(monkeypatch, tmp_path, *, written=2, affected=("600519.SH",),
 
     monkeypatch.setattr(daily_pipeline, "run_pipeline", fake_run_pipeline)
     monkeypatch.setattr(daily_pipeline._prefs, "get_adj_factor_provider", lambda: provider)
+    monkeypatch.setattr(custom, "provider_has_dataset", lambda name, ds: name == provider and ds == "adj_factor")
+    monkeypatch.setattr(custom, "get_provider", lambda _: SimpleNamespace())
 
     if with_enriched:
         (tmp_path / "kline_daily_enriched" / "date=2026-01-05").mkdir(parents=True)
@@ -118,12 +121,12 @@ def test_skips_recompute_when_enriched_not_built(monkeypatch, tmp_path):
 
 
 def test_no_capability_returns_skipped(monkeypatch, tmp_path):
-    """TickFlow 无除权能力且未路由到其他源 → 跳过, 不发起任何同步。"""
+    """未配置除权因子来源 → 跳过, 不发起任何同步。"""
     def boom(*a, **k):  # pragma: no cover - 触发即失败
         raise AssertionError("无能力时不得触网")
 
     monkeypatch.setattr(kline_sync, "sync_adj_factor", boom)
-    monkeypatch.setattr(daily_pipeline._prefs, "get_adj_factor_provider", lambda: "tickflow")
+    monkeypatch.setattr(daily_pipeline._prefs, "get_adj_factor_provider", lambda: "")
     monkeypatch.setattr(daily_pipeline, "_invalidate", lambda table=None: None)
     monkeypatch.setattr(daily_pipeline, "_resolve_universe",
                         lambda capset, repo=None: ["600519.SH"])

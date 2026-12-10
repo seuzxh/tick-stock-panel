@@ -1,0 +1,2822 @@
+{
+  "source_revision": "4ad94c756d8b3b16c89dd9ea92bb059bb39dcabd",
+  "sample_kind": "synthetic; not gxquotes responses or production data",
+  "versions": {
+    "polars": "1.44.1",
+    "duckdb": "1.5.3"
+  },
+  "read_contracts": {
+    "daily": {
+      "symbol": "String",
+      "date": "Date",
+      "open": "Float64",
+      "high": "Float64",
+      "low": "Float64",
+      "close": "Float64",
+      "volume": "Float64",
+      "amount": "Float64",
+      "quote_ts": "Int64"
+    },
+    "enriched": {
+      "symbol": "String",
+      "date": "Date",
+      "open": "Float64",
+      "high": "Float64",
+      "low": "Float64",
+      "close": "Float64",
+      "volume": "Float64",
+      "amount": "Float64",
+      "raw_close": "Float64",
+      "raw_high": "Float64",
+      "raw_low": "Float64",
+      "turnover_rate": "Float64",
+      "consecutive_limit_ups": "UInt32",
+      "consecutive_limit_downs": "UInt32",
+      "quote_ts": "Int64"
+    }
+  },
+  "inputs": {
+    "daily": [
+      {
+        "ts_code": "600000.SH",
+        "trade_date": "2026-11-26",
+        "open": 9.8,
+        "high": 10.2,
+        "low": 9.7,
+        "close": 10.0,
+        "vol": 100.0,
+        "amt": 100000.0
+      },
+      {
+        "ts_code": "600000.SH",
+        "trade_date": "2026-11-27",
+        "open": 5.0,
+        "high": 5.6,
+        "low": 4.9,
+        "close": 5.5,
+        "vol": 200.0,
+        "amt": 110000.0
+      }
+    ],
+    "factor": [
+      {
+        "symbol": "600000.SH",
+        "date": "2026-11-27",
+        "adj_factor": 2.0
+      }
+    ],
+    "minute": [
+      {
+        "symbol": "600000.SH",
+        "timestamp": 1795743000000,
+        "open": 9.8,
+        "high": 10.0,
+        "low": 9.8,
+        "close": 10.0,
+        "volume": 20,
+        "amount": null
+      }
+    ],
+    "instruments": [
+      {
+        "symbol": "600000.SH",
+        "name": "合成股票",
+        "code": "600000",
+        "exchange": "SH",
+        "region": "CN",
+        "type": "stock",
+        "ext": {
+          "listing_date": "2000-01-01",
+          "total_shares": 2000000,
+          "float_shares": 1000000,
+          "tick_size": 0.01,
+          "limit_up": 6.05,
+          "limit_down": 4.95
+        }
+      }
+    ],
+    "realtime": [
+      {
+        "symbol": "600000.SH",
+        "last_price": 5.5,
+        "prev_close": 5.0,
+        "open": 5.0,
+        "high": 5.6,
+        "low": 4.9,
+        "volume": 200.0,
+        "amount": 110000.0,
+        "timestamp": 1795743000000
+      }
+    ]
+  },
+  "realtime_daily": [
+    {
+      "symbol": "600000.SH",
+      "close": 5.5,
+      "open": 5.0,
+      "high": 5.6,
+      "low": 4.9,
+      "volume": 200.0,
+      "amount": 110000.0,
+      "quote_ts": 1795743000000,
+      "date": "2026-11-27"
+    }
+  ],
+  "normalized_daily": [
+    {
+      "symbol": "600000.SH",
+      "date": "2026-11-26",
+      "open": 9.8,
+      "high": 10.2,
+      "low": 9.7,
+      "close": 10.0,
+      "volume": 100.0,
+      "amount": 100000.0
+    },
+    {
+      "symbol": "600000.SH",
+      "date": "2026-11-27",
+      "open": 5.0,
+      "high": 5.6,
+      "low": 4.9,
+      "close": 5.5,
+      "volume": 200.0,
+      "amount": 110000.0
+    }
+  ],
+  "enriched_storage": [
+    {
+      "symbol": "600000.SH",
+      "date": "2026-11-26",
+      "open": 4.9,
+      "high": 5.1,
+      "low": 4.85,
+      "close": 5.0,
+      "volume": 100.0,
+      "amount": 100000.0,
+      "raw_close": 10.0,
+      "raw_high": 10.2,
+      "raw_low": 9.7,
+      "turnover_rate": 1.0,
+      "consecutive_limit_ups": 0,
+      "consecutive_limit_downs": 0
+    },
+    {
+      "symbol": "600000.SH",
+      "date": "2026-11-27",
+      "open": 5.0,
+      "high": 5.6,
+      "low": 4.9,
+      "close": 5.5,
+      "volume": 200.0,
+      "amount": 110000.0,
+      "raw_close": 5.5,
+      "raw_high": 5.6,
+      "raw_low": 4.9,
+      "turnover_rate": 2.0,
+      "consecutive_limit_ups": 0,
+      "consecutive_limit_downs": 0
+    }
+  ],
+  "files": {
+    "kline_daily/date=2026-11-26/part.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "date": "Date",
+        "open": "Float64",
+        "high": "Float64",
+        "low": "Float64",
+        "close": "Float64",
+        "volume": "Float64",
+        "amount": "Float64"
+      },
+      "arrow_schema": "symbol: large_string\ndate: date32[day]\nopen: double\nhigh: double\nlow: double\nclose: double\nvolume: double\namount: double",
+      "rows": [
+        {
+          "symbol": "600000.SH",
+          "date": "2026-11-26",
+          "open": 9.8,
+          "high": 10.2,
+          "low": 9.7,
+          "close": 10.0,
+          "volume": 100.0,
+          "amount": 100000.0
+        }
+      ]
+    },
+    "kline_daily_enriched/date=2026-11-26/part.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "date": "Date",
+        "open": "Float64",
+        "high": "Float64",
+        "low": "Float64",
+        "close": "Float64",
+        "volume": "Float64",
+        "amount": "Float64",
+        "raw_close": "Float64",
+        "raw_high": "Float64",
+        "raw_low": "Float64",
+        "turnover_rate": "Float64",
+        "consecutive_limit_ups": "UInt32",
+        "consecutive_limit_downs": "UInt32"
+      },
+      "arrow_schema": "symbol: large_string\ndate: date32[day]\nopen: double\nhigh: double\nlow: double\nclose: double\nvolume: double\namount: double\nraw_close: double\nraw_high: double\nraw_low: double\nturnover_rate: double\nconsecutive_limit_ups: uint32\nconsecutive_limit_downs: uint32",
+      "rows": [
+        {
+          "symbol": "600000.SH",
+          "date": "2026-11-26",
+          "open": 4.9,
+          "high": 5.1,
+          "low": 4.85,
+          "close": 5.0,
+          "volume": 100.0,
+          "amount": 100000.0,
+          "raw_close": 10.0,
+          "raw_high": 10.2,
+          "raw_low": 9.7,
+          "turnover_rate": 1.0,
+          "consecutive_limit_ups": 0,
+          "consecutive_limit_downs": 0
+        }
+      ]
+    },
+    "kline_daily/date=2026-11-27/part.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "date": "Date",
+        "open": "Float64",
+        "high": "Float64",
+        "low": "Float64",
+        "close": "Float64",
+        "volume": "Float64",
+        "amount": "Float64"
+      },
+      "arrow_schema": "symbol: large_string\ndate: date32[day]\nopen: double\nhigh: double\nlow: double\nclose: double\nvolume: double\namount: double",
+      "rows": [
+        {
+          "symbol": "600000.SH",
+          "date": "2026-11-27",
+          "open": 5.0,
+          "high": 5.6,
+          "low": 4.9,
+          "close": 5.5,
+          "volume": 200.0,
+          "amount": 110000.0
+        }
+      ]
+    },
+    "kline_daily_enriched/date=2026-11-27/part.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "date": "Date",
+        "open": "Float64",
+        "high": "Float64",
+        "low": "Float64",
+        "close": "Float64",
+        "volume": "Float64",
+        "amount": "Float64",
+        "raw_close": "Float64",
+        "raw_high": "Float64",
+        "raw_low": "Float64",
+        "turnover_rate": "Float64",
+        "consecutive_limit_ups": "UInt32",
+        "consecutive_limit_downs": "UInt32"
+      },
+      "arrow_schema": "symbol: large_string\ndate: date32[day]\nopen: double\nhigh: double\nlow: double\nclose: double\nvolume: double\namount: double\nraw_close: double\nraw_high: double\nraw_low: double\nturnover_rate: double\nconsecutive_limit_ups: uint32\nconsecutive_limit_downs: uint32",
+      "rows": [
+        {
+          "symbol": "600000.SH",
+          "date": "2026-11-27",
+          "open": 5.0,
+          "high": 5.6,
+          "low": 4.9,
+          "close": 5.5,
+          "volume": 200.0,
+          "amount": 110000.0,
+          "raw_close": 5.5,
+          "raw_high": 5.6,
+          "raw_low": 4.9,
+          "turnover_rate": 2.0,
+          "consecutive_limit_ups": 0,
+          "consecutive_limit_downs": 0
+        }
+      ]
+    },
+    "kline_index_daily/date=2026-11-26/part.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "date": "Date",
+        "open": "Float64",
+        "high": "Float64",
+        "low": "Float64",
+        "close": "Float64",
+        "volume": "Float64",
+        "amount": "Float64"
+      },
+      "arrow_schema": "symbol: large_string\ndate: date32[day]\nopen: double\nhigh: double\nlow: double\nclose: double\nvolume: double\namount: double",
+      "rows": [
+        {
+          "symbol": "000001.SH",
+          "date": "2026-11-26",
+          "open": 9.8,
+          "high": 10.2,
+          "low": 9.7,
+          "close": 10.0,
+          "volume": 100.0,
+          "amount": 100000.0
+        }
+      ]
+    },
+    "kline_index_enriched/date=2026-11-26/part.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "date": "Date",
+        "open": "Float64",
+        "high": "Float64",
+        "low": "Float64",
+        "close": "Float64",
+        "volume": "Float64",
+        "amount": "Float64",
+        "raw_close": "Float64",
+        "raw_high": "Float64",
+        "raw_low": "Float64",
+        "turnover_rate": "Float64",
+        "consecutive_limit_ups": "UInt32",
+        "consecutive_limit_downs": "UInt32"
+      },
+      "arrow_schema": "symbol: large_string\ndate: date32[day]\nopen: double\nhigh: double\nlow: double\nclose: double\nvolume: double\namount: double\nraw_close: double\nraw_high: double\nraw_low: double\nturnover_rate: double\nconsecutive_limit_ups: uint32\nconsecutive_limit_downs: uint32",
+      "rows": [
+        {
+          "symbol": "000001.SH",
+          "date": "2026-11-26",
+          "open": 4.9,
+          "high": 5.1,
+          "low": 4.85,
+          "close": 5.0,
+          "volume": 100.0,
+          "amount": 100000.0,
+          "raw_close": 10.0,
+          "raw_high": 10.2,
+          "raw_low": 9.7,
+          "turnover_rate": 1.0,
+          "consecutive_limit_ups": 0,
+          "consecutive_limit_downs": 0
+        }
+      ]
+    },
+    "kline_index_daily/date=2026-11-27/part.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "date": "Date",
+        "open": "Float64",
+        "high": "Float64",
+        "low": "Float64",
+        "close": "Float64",
+        "volume": "Float64",
+        "amount": "Float64"
+      },
+      "arrow_schema": "symbol: large_string\ndate: date32[day]\nopen: double\nhigh: double\nlow: double\nclose: double\nvolume: double\namount: double",
+      "rows": [
+        {
+          "symbol": "000001.SH",
+          "date": "2026-11-27",
+          "open": 5.0,
+          "high": 5.6,
+          "low": 4.9,
+          "close": 5.5,
+          "volume": 200.0,
+          "amount": 110000.0
+        }
+      ]
+    },
+    "kline_index_enriched/date=2026-11-27/part.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "date": "Date",
+        "open": "Float64",
+        "high": "Float64",
+        "low": "Float64",
+        "close": "Float64",
+        "volume": "Float64",
+        "amount": "Float64",
+        "raw_close": "Float64",
+        "raw_high": "Float64",
+        "raw_low": "Float64",
+        "turnover_rate": "Float64",
+        "consecutive_limit_ups": "UInt32",
+        "consecutive_limit_downs": "UInt32"
+      },
+      "arrow_schema": "symbol: large_string\ndate: date32[day]\nopen: double\nhigh: double\nlow: double\nclose: double\nvolume: double\namount: double\nraw_close: double\nraw_high: double\nraw_low: double\nturnover_rate: double\nconsecutive_limit_ups: uint32\nconsecutive_limit_downs: uint32",
+      "rows": [
+        {
+          "symbol": "000001.SH",
+          "date": "2026-11-27",
+          "open": 5.0,
+          "high": 5.6,
+          "low": 4.9,
+          "close": 5.5,
+          "volume": 200.0,
+          "amount": 110000.0,
+          "raw_close": 5.5,
+          "raw_high": 5.6,
+          "raw_low": 4.9,
+          "turnover_rate": 2.0,
+          "consecutive_limit_ups": 0,
+          "consecutive_limit_downs": 0
+        }
+      ]
+    },
+    "instruments_index/instruments_index.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "name": "String",
+        "code": "String",
+        "asset_type": "String"
+      },
+      "arrow_schema": "symbol: large_string\nname: large_string\ncode: large_string\nasset_type: large_string",
+      "rows": [
+        {
+          "symbol": "000001.SH",
+          "name": "合成index",
+          "code": "000001",
+          "asset_type": "index"
+        }
+      ]
+    },
+    "kline_etf_daily/date=2026-11-26/part.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "date": "Date",
+        "open": "Float64",
+        "high": "Float64",
+        "low": "Float64",
+        "close": "Float64",
+        "volume": "Float64",
+        "amount": "Float64"
+      },
+      "arrow_schema": "symbol: large_string\ndate: date32[day]\nopen: double\nhigh: double\nlow: double\nclose: double\nvolume: double\namount: double",
+      "rows": [
+        {
+          "symbol": "510300.SH",
+          "date": "2026-11-26",
+          "open": 9.8,
+          "high": 10.2,
+          "low": 9.7,
+          "close": 10.0,
+          "volume": 100.0,
+          "amount": 100000.0
+        }
+      ]
+    },
+    "kline_etf_enriched/date=2026-11-26/part.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "date": "Date",
+        "open": "Float64",
+        "high": "Float64",
+        "low": "Float64",
+        "close": "Float64",
+        "volume": "Float64",
+        "amount": "Float64",
+        "raw_close": "Float64",
+        "raw_high": "Float64",
+        "raw_low": "Float64",
+        "turnover_rate": "Float64",
+        "consecutive_limit_ups": "UInt32",
+        "consecutive_limit_downs": "UInt32"
+      },
+      "arrow_schema": "symbol: large_string\ndate: date32[day]\nopen: double\nhigh: double\nlow: double\nclose: double\nvolume: double\namount: double\nraw_close: double\nraw_high: double\nraw_low: double\nturnover_rate: double\nconsecutive_limit_ups: uint32\nconsecutive_limit_downs: uint32",
+      "rows": [
+        {
+          "symbol": "510300.SH",
+          "date": "2026-11-26",
+          "open": 4.9,
+          "high": 5.1,
+          "low": 4.85,
+          "close": 5.0,
+          "volume": 100.0,
+          "amount": 100000.0,
+          "raw_close": 10.0,
+          "raw_high": 10.2,
+          "raw_low": 9.7,
+          "turnover_rate": 1.0,
+          "consecutive_limit_ups": 0,
+          "consecutive_limit_downs": 0
+        }
+      ]
+    },
+    "kline_etf_daily/date=2026-11-27/part.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "date": "Date",
+        "open": "Float64",
+        "high": "Float64",
+        "low": "Float64",
+        "close": "Float64",
+        "volume": "Float64",
+        "amount": "Float64"
+      },
+      "arrow_schema": "symbol: large_string\ndate: date32[day]\nopen: double\nhigh: double\nlow: double\nclose: double\nvolume: double\namount: double",
+      "rows": [
+        {
+          "symbol": "510300.SH",
+          "date": "2026-11-27",
+          "open": 5.0,
+          "high": 5.6,
+          "low": 4.9,
+          "close": 5.5,
+          "volume": 200.0,
+          "amount": 110000.0
+        }
+      ]
+    },
+    "kline_etf_enriched/date=2026-11-27/part.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "date": "Date",
+        "open": "Float64",
+        "high": "Float64",
+        "low": "Float64",
+        "close": "Float64",
+        "volume": "Float64",
+        "amount": "Float64",
+        "raw_close": "Float64",
+        "raw_high": "Float64",
+        "raw_low": "Float64",
+        "turnover_rate": "Float64",
+        "consecutive_limit_ups": "UInt32",
+        "consecutive_limit_downs": "UInt32"
+      },
+      "arrow_schema": "symbol: large_string\ndate: date32[day]\nopen: double\nhigh: double\nlow: double\nclose: double\nvolume: double\namount: double\nraw_close: double\nraw_high: double\nraw_low: double\nturnover_rate: double\nconsecutive_limit_ups: uint32\nconsecutive_limit_downs: uint32",
+      "rows": [
+        {
+          "symbol": "510300.SH",
+          "date": "2026-11-27",
+          "open": 5.0,
+          "high": 5.6,
+          "low": 4.9,
+          "close": 5.5,
+          "volume": 200.0,
+          "amount": 110000.0,
+          "raw_close": 5.5,
+          "raw_high": 5.6,
+          "raw_low": 4.9,
+          "turnover_rate": 2.0,
+          "consecutive_limit_ups": 0,
+          "consecutive_limit_downs": 0
+        }
+      ]
+    },
+    "instruments_etf/instruments_etf.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "name": "String",
+        "code": "String",
+        "asset_type": "String"
+      },
+      "arrow_schema": "symbol: large_string\nname: large_string\ncode: large_string\nasset_type: large_string",
+      "rows": [
+        {
+          "symbol": "510300.SH",
+          "name": "合成etf",
+          "code": "510300",
+          "asset_type": "etf"
+        }
+      ]
+    },
+    "instruments/instruments.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "name": "String",
+        "code": "String",
+        "exchange": "String",
+        "region": "String",
+        "type": "String",
+        "listing_date": "String",
+        "total_shares": "Int64",
+        "float_shares": "Int64",
+        "tick_size": "Float64",
+        "limit_up": "Float64",
+        "limit_down": "Float64",
+        "as_of": "Date"
+      },
+      "arrow_schema": "symbol: large_string\nname: large_string\ncode: large_string\nexchange: large_string\nregion: large_string\ntype: large_string\nlisting_date: large_string\ntotal_shares: int64\nfloat_shares: int64\ntick_size: double\nlimit_up: double\nlimit_down: double\nas_of: date32[day]",
+      "rows": [
+        {
+          "symbol": "600000.SH",
+          "name": "合成股票",
+          "code": "600000",
+          "exchange": "SH",
+          "region": "CN",
+          "type": "stock",
+          "listing_date": "2000-01-01",
+          "total_shares": 2000000,
+          "float_shares": 1000000,
+          "tick_size": 0.01,
+          "limit_up": 6.05,
+          "limit_down": 4.95,
+          "as_of": "2026-11-27"
+        }
+      ]
+    },
+    "adj_factor/all.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "trade_date": "Date",
+        "ex_factor": "Float64",
+        "dividend": "Float64",
+        "bonus": "Float64",
+        "allot": "Float64",
+        "allot_price": "Float64",
+        "prev_close": "Float64"
+      },
+      "arrow_schema": "symbol: large_string\ntrade_date: date32[day]\nex_factor: double\ndividend: double\nbonus: double\nallot: double\nallot_price: double\nprev_close: double",
+      "rows": [
+        {
+          "symbol": "600000.SH",
+          "trade_date": "2026-11-27",
+          "ex_factor": 2.0,
+          "dividend": null,
+          "bonus": null,
+          "allot": null,
+          "allot_price": null,
+          "prev_close": null
+        }
+      ]
+    },
+    "adj_factor_etf/all.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "trade_date": "Date",
+        "ex_factor": "Float64",
+        "dividend": "Float64",
+        "bonus": "Float64",
+        "allot": "Float64",
+        "allot_price": "Float64",
+        "prev_close": "Float64"
+      },
+      "arrow_schema": "symbol: large_string\ntrade_date: date32[day]\nex_factor: double\ndividend: double\nbonus: double\nallot: double\nallot_price: double\nprev_close: double",
+      "rows": [
+        {
+          "symbol": "510300.SH",
+          "trade_date": "2026-11-27",
+          "ex_factor": 2.0,
+          "dividend": null,
+          "bonus": null,
+          "allot": null,
+          "allot_price": null,
+          "prev_close": null
+        }
+      ]
+    },
+    "kline_minute/date=2026-11-27/part.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "datetime": "Datetime(time_unit='us', time_zone=None)",
+        "open": "Float64",
+        "high": "Float64",
+        "low": "Float64",
+        "close": "Float64",
+        "volume": "Float64",
+        "amount": "Float64"
+      },
+      "arrow_schema": "symbol: large_string\ndatetime: timestamp[us]\nopen: double\nhigh: double\nlow: double\nclose: double\nvolume: double\namount: double",
+      "rows": [
+        {
+          "symbol": "600000.SH",
+          "datetime": "2026-11-27 09:30:00",
+          "open": 9.8,
+          "high": 10.0,
+          "low": 9.8,
+          "close": 10.0,
+          "volume": 20.0,
+          "amount": null
+        }
+      ]
+    },
+    "kline_etf_minute/date=2026-11-27/part.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "datetime": "Datetime(time_unit='us', time_zone=None)",
+        "open": "Float64",
+        "high": "Float64",
+        "low": "Float64",
+        "close": "Float64",
+        "volume": "Float64",
+        "amount": "Float64"
+      },
+      "arrow_schema": "symbol: large_string\ndatetime: timestamp[us]\nopen: double\nhigh: double\nlow: double\nclose: double\nvolume: double\namount: double",
+      "rows": [
+        {
+          "symbol": "510300.SH",
+          "datetime": "2026-11-27 09:30:00",
+          "open": 9.8,
+          "high": 10.0,
+          "low": 9.8,
+          "close": 10.0,
+          "volume": 20.0,
+          "amount": null
+        }
+      ]
+    },
+    "instruments_ext/part.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "example_tag": "String"
+      },
+      "arrow_schema": "symbol: large_string\nexample_tag: large_string",
+      "rows": [
+        {
+          "symbol": "600000.SH",
+          "example_tag": "legacy"
+        }
+      ]
+    },
+    "kline_ext/part.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "example_tag": "String"
+      },
+      "arrow_schema": "symbol: large_string\nexample_tag: large_string",
+      "rows": [
+        {
+          "symbol": "600000.SH",
+          "example_tag": "legacy"
+        }
+      ]
+    },
+    "financials/metrics/part.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "period_end": "Date",
+        "announce_date": "Date",
+        "roe": "Float64"
+      },
+      "arrow_schema": "symbol: large_string\nperiod_end: date32[day]\nannounce_date: date32[day]\nroe: double",
+      "rows": [
+        {
+          "symbol": "600000.SH",
+          "period_end": "2026-09-30",
+          "announce_date": "2026-10-30",
+          "roe": 100.0
+        }
+      ]
+    },
+    "financials/income/part.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "period_end": "Date",
+        "announce_date": "Date",
+        "revenue": "Float64"
+      },
+      "arrow_schema": "symbol: large_string\nperiod_end: date32[day]\nannounce_date: date32[day]\nrevenue: double",
+      "rows": [
+        {
+          "symbol": "600000.SH",
+          "period_end": "2026-09-30",
+          "announce_date": "2026-10-30",
+          "revenue": 100.0
+        }
+      ]
+    },
+    "financials/balance_sheet/part.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "period_end": "Date",
+        "announce_date": "Date",
+        "total_assets": "Float64"
+      },
+      "arrow_schema": "symbol: large_string\nperiod_end: date32[day]\nannounce_date: date32[day]\ntotal_assets: double",
+      "rows": [
+        {
+          "symbol": "600000.SH",
+          "period_end": "2026-09-30",
+          "announce_date": "2026-10-30",
+          "total_assets": 100.0
+        }
+      ]
+    },
+    "financials/cash_flow/part.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "period_end": "Date",
+        "announce_date": "Date",
+        "operating_cash_flow": "Float64"
+      },
+      "arrow_schema": "symbol: large_string\nperiod_end: date32[day]\nannounce_date: date32[day]\noperating_cash_flow: double",
+      "rows": [
+        {
+          "symbol": "600000.SH",
+          "period_end": "2026-09-30",
+          "announce_date": "2026-10-30",
+          "operating_cash_flow": 100.0
+        }
+      ]
+    },
+    "financials/shares/part.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "period_end": "Date",
+        "announce_date": "Date",
+        "float_shares": "Float64"
+      },
+      "arrow_schema": "symbol: large_string\nperiod_end: date32[day]\nannounce_date: date32[day]\nfloat_shares: double",
+      "rows": [
+        {
+          "symbol": "600000.SH",
+          "period_end": "2026-09-30",
+          "announce_date": "2026-10-30",
+          "float_shares": 100.0
+        }
+      ]
+    },
+    "depth5/date=2026-11-27/part.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "sealed_up": "Boolean",
+        "sealed_down": "Boolean",
+        "ask1_vol": "Int64",
+        "bid1_vol": "Int64",
+        "status": "String",
+        "fetched_at": "Float64"
+      },
+      "arrow_schema": "symbol: large_string\nsealed_up: bool\nsealed_down: bool\nask1_vol: int64\nbid1_vol: int64\nstatus: large_string\nfetched_at: double",
+      "rows": [
+        {
+          "symbol": "600000.SH",
+          "sealed_up": true,
+          "sealed_down": false,
+          "ask1_vol": 0,
+          "bid1_vol": 300,
+          "status": "limit_up",
+          "fetched_at": 1795743000.0
+        }
+      ]
+    },
+    "ext_data/sample_snapshot/part.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "score": "Float64"
+      },
+      "arrow_schema": "symbol: large_string\nscore: double",
+      "rows": [
+        {
+          "symbol": "600000.SH",
+          "score": 1.5
+        }
+      ]
+    },
+    "ext_data/sample_timeseries/timeseries/date=2026-11-27/part.parquet": {
+      "polars_schema": {
+        "symbol": "String",
+        "score": "Float64"
+      },
+      "arrow_schema": "symbol: large_string\nscore: double",
+      "rows": [
+        {
+          "symbol": "600000.SH",
+          "score": 1.5
+        }
+      ]
+    }
+  },
+  "views": {
+    "adj_factor": {
+      "columns": [
+        {
+          "name": "symbol",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "trade_date",
+          "type": "DATE",
+          "nullable": "YES"
+        },
+        {
+          "name": "ex_factor",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "dividend",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "bonus",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "allot",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "allot_price",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "prev_close",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        }
+      ],
+      "rows": [
+        [
+          "600000.SH",
+          "2026-11-27",
+          2.0,
+          null,
+          null,
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    "adj_factor_etf": {
+      "columns": [
+        {
+          "name": "symbol",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "trade_date",
+          "type": "DATE",
+          "nullable": "YES"
+        },
+        {
+          "name": "ex_factor",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "dividend",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "bonus",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "allot",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "allot_price",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "prev_close",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        }
+      ],
+      "rows": [
+        [
+          "510300.SH",
+          "2026-11-27",
+          2.0,
+          null,
+          null,
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    "depth5": {
+      "columns": [
+        {
+          "name": "symbol",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "sealed_up",
+          "type": "BOOLEAN",
+          "nullable": "YES"
+        },
+        {
+          "name": "sealed_down",
+          "type": "BOOLEAN",
+          "nullable": "YES"
+        },
+        {
+          "name": "ask1_vol",
+          "type": "BIGINT",
+          "nullable": "YES"
+        },
+        {
+          "name": "bid1_vol",
+          "type": "BIGINT",
+          "nullable": "YES"
+        },
+        {
+          "name": "status",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "fetched_at",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "date",
+          "type": "DATE",
+          "nullable": "YES"
+        }
+      ],
+      "rows": [
+        [
+          "600000.SH",
+          true,
+          false,
+          0,
+          300,
+          "limit_up",
+          1795743000.0,
+          "2026-11-27"
+        ]
+      ]
+    },
+    "ext_sample_snapshot": {
+      "columns": [
+        {
+          "name": "symbol",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "score",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        }
+      ],
+      "rows": [
+        [
+          "600000.SH",
+          1.5
+        ]
+      ]
+    },
+    "ext_sample_timeseries": {
+      "columns": [
+        {
+          "name": "symbol",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "score",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "date",
+          "type": "DATE",
+          "nullable": "YES"
+        }
+      ],
+      "rows": [
+        [
+          "600000.SH",
+          1.5,
+          "2026-11-27"
+        ]
+      ]
+    },
+    "financials_balance_sheet": {
+      "columns": [
+        {
+          "name": "symbol",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "period_end",
+          "type": "DATE",
+          "nullable": "YES"
+        },
+        {
+          "name": "announce_date",
+          "type": "DATE",
+          "nullable": "YES"
+        },
+        {
+          "name": "total_assets",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        }
+      ],
+      "rows": [
+        [
+          "600000.SH",
+          "2026-09-30",
+          "2026-10-30",
+          100.0
+        ]
+      ]
+    },
+    "financials_cash_flow": {
+      "columns": [
+        {
+          "name": "symbol",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "period_end",
+          "type": "DATE",
+          "nullable": "YES"
+        },
+        {
+          "name": "announce_date",
+          "type": "DATE",
+          "nullable": "YES"
+        },
+        {
+          "name": "operating_cash_flow",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        }
+      ],
+      "rows": [
+        [
+          "600000.SH",
+          "2026-09-30",
+          "2026-10-30",
+          100.0
+        ]
+      ]
+    },
+    "financials_income": {
+      "columns": [
+        {
+          "name": "symbol",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "period_end",
+          "type": "DATE",
+          "nullable": "YES"
+        },
+        {
+          "name": "announce_date",
+          "type": "DATE",
+          "nullable": "YES"
+        },
+        {
+          "name": "revenue",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        }
+      ],
+      "rows": [
+        [
+          "600000.SH",
+          "2026-09-30",
+          "2026-10-30",
+          100.0
+        ]
+      ]
+    },
+    "financials_metrics": {
+      "columns": [
+        {
+          "name": "symbol",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "period_end",
+          "type": "DATE",
+          "nullable": "YES"
+        },
+        {
+          "name": "announce_date",
+          "type": "DATE",
+          "nullable": "YES"
+        },
+        {
+          "name": "roe",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        }
+      ],
+      "rows": [
+        [
+          "600000.SH",
+          "2026-09-30",
+          "2026-10-30",
+          100.0
+        ]
+      ]
+    },
+    "financials_shares": {
+      "columns": [
+        {
+          "name": "symbol",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "period_end",
+          "type": "DATE",
+          "nullable": "YES"
+        },
+        {
+          "name": "announce_date",
+          "type": "DATE",
+          "nullable": "YES"
+        },
+        {
+          "name": "float_shares",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        }
+      ],
+      "rows": [
+        [
+          "600000.SH",
+          "2026-09-30",
+          "2026-10-30",
+          100.0
+        ]
+      ]
+    },
+    "instruments": {
+      "columns": [
+        {
+          "name": "symbol",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "name",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "code",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "exchange",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "region",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "type",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "listing_date",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "total_shares",
+          "type": "BIGINT",
+          "nullable": "YES"
+        },
+        {
+          "name": "float_shares",
+          "type": "BIGINT",
+          "nullable": "YES"
+        },
+        {
+          "name": "tick_size",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "limit_up",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "limit_down",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "as_of",
+          "type": "DATE",
+          "nullable": "YES"
+        }
+      ],
+      "rows": [
+        [
+          "600000.SH",
+          "合成股票",
+          "600000",
+          "SH",
+          "CN",
+          "stock",
+          "2000-01-01",
+          2000000,
+          1000000,
+          0.01,
+          6.05,
+          4.95,
+          "2026-11-27"
+        ]
+      ]
+    },
+    "instruments_all": {
+      "columns": [
+        {
+          "name": "symbol",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "name",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "code",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "exchange",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "asset_type",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "source",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        }
+      ],
+      "rows": [
+        [
+          "600000.SH",
+          "合成股票",
+          "600000",
+          "SH",
+          "stock",
+          "tickflow"
+        ],
+        [
+          "000001.SH",
+          "合成index",
+          "000001",
+          null,
+          "index",
+          "tickflow"
+        ],
+        [
+          "510300.SH",
+          "合成etf",
+          "510300",
+          null,
+          "etf",
+          "tickflow"
+        ]
+      ]
+    },
+    "instruments_etf": {
+      "columns": [
+        {
+          "name": "symbol",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "name",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "code",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "asset_type",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        }
+      ],
+      "rows": [
+        [
+          "510300.SH",
+          "合成etf",
+          "510300",
+          "etf"
+        ]
+      ]
+    },
+    "instruments_ext": {
+      "columns": [
+        {
+          "name": "symbol",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "example_tag",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        }
+      ],
+      "rows": [
+        [
+          "600000.SH",
+          "legacy"
+        ]
+      ]
+    },
+    "instruments_index": {
+      "columns": [
+        {
+          "name": "symbol",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "name",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "code",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "asset_type",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        }
+      ],
+      "rows": [
+        [
+          "000001.SH",
+          "合成index",
+          "000001",
+          "index"
+        ]
+      ]
+    },
+    "kline_daily": {
+      "columns": [
+        {
+          "name": "symbol",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "date",
+          "type": "DATE",
+          "nullable": "YES"
+        },
+        {
+          "name": "open",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "high",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "low",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "close",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "volume",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "amount",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        }
+      ],
+      "rows": [
+        [
+          "600000.SH",
+          "2026-11-26",
+          9.8,
+          10.2,
+          9.7,
+          10.0,
+          100.0,
+          100000.0
+        ],
+        [
+          "600000.SH",
+          "2026-11-27",
+          5.0,
+          5.6,
+          4.9,
+          5.5,
+          200.0,
+          110000.0
+        ]
+      ]
+    },
+    "kline_daily_all": {
+      "columns": [
+        {
+          "name": "symbol",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "date",
+          "type": "DATE",
+          "nullable": "YES"
+        },
+        {
+          "name": "open",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "high",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "low",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "close",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "volume",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "amount",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "asset_type",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "source",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        }
+      ],
+      "rows": [
+        [
+          "600000.SH",
+          "2026-11-26",
+          9.8,
+          10.2,
+          9.7,
+          10.0,
+          100.0,
+          100000.0,
+          "stock",
+          "tickflow"
+        ],
+        [
+          "600000.SH",
+          "2026-11-27",
+          5.0,
+          5.6,
+          4.9,
+          5.5,
+          200.0,
+          110000.0,
+          "stock",
+          "tickflow"
+        ],
+        [
+          "000001.SH",
+          "2026-11-26",
+          9.8,
+          10.2,
+          9.7,
+          10.0,
+          100.0,
+          100000.0,
+          "index",
+          "tickflow"
+        ]
+      ]
+    },
+    "kline_enriched": {
+      "columns": [
+        {
+          "name": "symbol",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "date",
+          "type": "DATE",
+          "nullable": "YES"
+        },
+        {
+          "name": "open",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "high",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "low",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "close",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "volume",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "amount",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "raw_close",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "raw_high",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "raw_low",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "turnover_rate",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "consecutive_limit_ups",
+          "type": "UINTEGER",
+          "nullable": "YES"
+        },
+        {
+          "name": "consecutive_limit_downs",
+          "type": "UINTEGER",
+          "nullable": "YES"
+        }
+      ],
+      "rows": [
+        [
+          "600000.SH",
+          "2026-11-26",
+          4.9,
+          5.1,
+          4.85,
+          5.0,
+          100.0,
+          100000.0,
+          10.0,
+          10.2,
+          9.7,
+          1.0,
+          0,
+          0
+        ],
+        [
+          "600000.SH",
+          "2026-11-27",
+          5.0,
+          5.6,
+          4.9,
+          5.5,
+          200.0,
+          110000.0,
+          5.5,
+          5.6,
+          4.9,
+          2.0,
+          0,
+          0
+        ]
+      ]
+    },
+    "kline_enriched_all": {
+      "columns": [
+        {
+          "name": "symbol",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "date",
+          "type": "DATE",
+          "nullable": "YES"
+        },
+        {
+          "name": "open",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "high",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "low",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "close",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "volume",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "amount",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "raw_close",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "raw_high",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "raw_low",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "turnover_rate",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "consecutive_limit_ups",
+          "type": "UINTEGER",
+          "nullable": "YES"
+        },
+        {
+          "name": "consecutive_limit_downs",
+          "type": "UINTEGER",
+          "nullable": "YES"
+        },
+        {
+          "name": "asset_type",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "source",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        }
+      ],
+      "rows": [
+        [
+          "600000.SH",
+          "2026-11-26",
+          4.9,
+          5.1,
+          4.85,
+          5.0,
+          100.0,
+          100000.0,
+          10.0,
+          10.2,
+          9.7,
+          1.0,
+          0,
+          0,
+          "stock",
+          "tickflow"
+        ],
+        [
+          "600000.SH",
+          "2026-11-27",
+          5.0,
+          5.6,
+          4.9,
+          5.5,
+          200.0,
+          110000.0,
+          5.5,
+          5.6,
+          4.9,
+          2.0,
+          0,
+          0,
+          "stock",
+          "tickflow"
+        ],
+        [
+          "000001.SH",
+          "2026-11-26",
+          4.9,
+          5.1,
+          4.85,
+          5.0,
+          100.0,
+          100000.0,
+          10.0,
+          10.2,
+          9.7,
+          1.0,
+          0,
+          0,
+          "index",
+          "tickflow"
+        ]
+      ]
+    },
+    "kline_etf_daily": {
+      "columns": [
+        {
+          "name": "symbol",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "date",
+          "type": "DATE",
+          "nullable": "YES"
+        },
+        {
+          "name": "open",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "high",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "low",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "close",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "volume",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "amount",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        }
+      ],
+      "rows": [
+        [
+          "510300.SH",
+          "2026-11-26",
+          9.8,
+          10.2,
+          9.7,
+          10.0,
+          100.0,
+          100000.0
+        ],
+        [
+          "510300.SH",
+          "2026-11-27",
+          5.0,
+          5.6,
+          4.9,
+          5.5,
+          200.0,
+          110000.0
+        ]
+      ]
+    },
+    "kline_etf_enriched": {
+      "columns": [
+        {
+          "name": "symbol",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "date",
+          "type": "DATE",
+          "nullable": "YES"
+        },
+        {
+          "name": "open",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "high",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "low",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "close",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "volume",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "amount",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "raw_close",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "raw_high",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "raw_low",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "turnover_rate",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "consecutive_limit_ups",
+          "type": "UINTEGER",
+          "nullable": "YES"
+        },
+        {
+          "name": "consecutive_limit_downs",
+          "type": "UINTEGER",
+          "nullable": "YES"
+        }
+      ],
+      "rows": [
+        [
+          "510300.SH",
+          "2026-11-26",
+          4.9,
+          5.1,
+          4.85,
+          5.0,
+          100.0,
+          100000.0,
+          10.0,
+          10.2,
+          9.7,
+          1.0,
+          0,
+          0
+        ],
+        [
+          "510300.SH",
+          "2026-11-27",
+          5.0,
+          5.6,
+          4.9,
+          5.5,
+          200.0,
+          110000.0,
+          5.5,
+          5.6,
+          4.9,
+          2.0,
+          0,
+          0
+        ]
+      ]
+    },
+    "kline_etf_minute": {
+      "columns": [
+        {
+          "name": "symbol",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "datetime",
+          "type": "TIMESTAMP",
+          "nullable": "YES"
+        },
+        {
+          "name": "open",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "high",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "low",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "close",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "volume",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "amount",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "date",
+          "type": "DATE",
+          "nullable": "YES"
+        }
+      ],
+      "rows": [
+        [
+          "510300.SH",
+          "2026-11-27 09:30:00",
+          9.8,
+          10.0,
+          9.8,
+          10.0,
+          20.0,
+          null,
+          "2026-11-27"
+        ]
+      ]
+    },
+    "kline_ext": {
+      "columns": [
+        {
+          "name": "symbol",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "example_tag",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        }
+      ],
+      "rows": [
+        [
+          "600000.SH",
+          "legacy"
+        ]
+      ]
+    },
+    "kline_index_daily": {
+      "columns": [
+        {
+          "name": "symbol",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "date",
+          "type": "DATE",
+          "nullable": "YES"
+        },
+        {
+          "name": "open",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "high",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "low",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "close",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "volume",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "amount",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        }
+      ],
+      "rows": [
+        [
+          "000001.SH",
+          "2026-11-26",
+          9.8,
+          10.2,
+          9.7,
+          10.0,
+          100.0,
+          100000.0
+        ],
+        [
+          "000001.SH",
+          "2026-11-27",
+          5.0,
+          5.6,
+          4.9,
+          5.5,
+          200.0,
+          110000.0
+        ]
+      ]
+    },
+    "kline_index_enriched": {
+      "columns": [
+        {
+          "name": "symbol",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "date",
+          "type": "DATE",
+          "nullable": "YES"
+        },
+        {
+          "name": "open",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "high",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "low",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "close",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "volume",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "amount",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "raw_close",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "raw_high",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "raw_low",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "turnover_rate",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "consecutive_limit_ups",
+          "type": "UINTEGER",
+          "nullable": "YES"
+        },
+        {
+          "name": "consecutive_limit_downs",
+          "type": "UINTEGER",
+          "nullable": "YES"
+        }
+      ],
+      "rows": [
+        [
+          "000001.SH",
+          "2026-11-26",
+          4.9,
+          5.1,
+          4.85,
+          5.0,
+          100.0,
+          100000.0,
+          10.0,
+          10.2,
+          9.7,
+          1.0,
+          0,
+          0
+        ],
+        [
+          "000001.SH",
+          "2026-11-27",
+          5.0,
+          5.6,
+          4.9,
+          5.5,
+          200.0,
+          110000.0,
+          5.5,
+          5.6,
+          4.9,
+          2.0,
+          0,
+          0
+        ]
+      ]
+    },
+    "kline_minute": {
+      "columns": [
+        {
+          "name": "symbol",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "datetime",
+          "type": "TIMESTAMP",
+          "nullable": "YES"
+        },
+        {
+          "name": "open",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "high",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "low",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "close",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "volume",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "amount",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "date",
+          "type": "DATE",
+          "nullable": "YES"
+        }
+      ],
+      "rows": [
+        [
+          "600000.SH",
+          "2026-11-27 09:30:00",
+          9.8,
+          10.0,
+          9.8,
+          10.0,
+          20.0,
+          null,
+          "2026-11-27"
+        ]
+      ]
+    },
+    "kline_minute_all": {
+      "columns": [
+        {
+          "name": "symbol",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "datetime",
+          "type": "TIMESTAMP",
+          "nullable": "YES"
+        },
+        {
+          "name": "open",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "high",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "low",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "close",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "volume",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "amount",
+          "type": "DOUBLE",
+          "nullable": "YES"
+        },
+        {
+          "name": "asset_type",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        },
+        {
+          "name": "source",
+          "type": "VARCHAR",
+          "nullable": "YES"
+        }
+      ],
+      "rows": [
+        [
+          "600000.SH",
+          "2026-11-27 09:30:00",
+          9.8,
+          10.0,
+          9.8,
+          10.0,
+          20.0,
+          null,
+          "stock",
+          "tickflow"
+        ],
+        [
+          "510300.SH",
+          "2026-11-27 09:30:00",
+          9.8,
+          10.0,
+          9.8,
+          10.0,
+          20.0,
+          null,
+          "etf",
+          "tickflow"
+        ]
+      ]
+    }
+  },
+  "research_index": {
+    "objects": [
+      {
+        "type": "index",
+        "name": "publication_dataset",
+        "sql": "CREATE INDEX publication_dataset ON publication_events(dataset_id,sequence)"
+      },
+      {
+        "type": "table",
+        "name": "metadata",
+        "sql": "CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+      },
+      {
+        "type": "table",
+        "name": "publication_events",
+        "sql": "CREATE TABLE publication_events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT UNIQUE NOT NULL, dataset_id TEXT NOT NULL, version_id TEXT UNIQUE NOT NULL REFERENCES versions(version_id), recorded_at TEXT NOT NULL)"
+      },
+      {
+        "type": "table",
+        "name": "reader_refs",
+        "sql": "CREATE TABLE reader_refs (owner TEXT NOT NULL, snapshot_id TEXT NOT NULL, PRIMARY KEY(snapshot_id, owner), FOREIGN KEY(owner, snapshot_id) REFERENCES refs(owner, snapshot_id) ON DELETE CASCADE)"
+      },
+      {
+        "type": "table",
+        "name": "refs",
+        "sql": "CREATE TABLE refs (owner TEXT NOT NULL, snapshot_id TEXT NOT NULL REFERENCES snapshots(snapshot_id), PRIMARY KEY(owner, snapshot_id))"
+      },
+      {
+        "type": "table",
+        "name": "snapshot_versions",
+        "sql": "CREATE TABLE snapshot_versions (snapshot_id TEXT NOT NULL REFERENCES snapshots(snapshot_id), version_id TEXT NOT NULL REFERENCES versions(version_id), PRIMARY KEY(snapshot_id, version_id))"
+      },
+      {
+        "type": "table",
+        "name": "snapshots",
+        "sql": "CREATE TABLE snapshots (snapshot_id TEXT PRIMARY KEY, manifest TEXT NOT NULL)"
+      },
+      {
+        "type": "table",
+        "name": "sqlite_sequence",
+        "sql": "CREATE TABLE sqlite_sequence(name,seq)"
+      },
+      {
+        "type": "table",
+        "name": "versions",
+        "sql": "CREATE TABLE versions (version_id TEXT PRIMARY KEY, dataset_id TEXT NOT NULL, manifest TEXT NOT NULL)"
+      },
+      {
+        "type": "trigger",
+        "name": "record_dataset_publication",
+        "sql": "CREATE TRIGGER record_dataset_publication AFTER INSERT ON versions BEGIN INSERT INTO publication_events(event_id,dataset_id,version_id,recorded_at) VALUES(lower(hex(randomblob(16))),NEW.dataset_id,NEW.version_id,strftime('%Y-%m-%dT%H:%M:%fZ','now')); END"
+      }
+    ],
+    "tables": {
+      "metadata": {
+        "columns": [
+          [
+            0,
+            "key",
+            "TEXT",
+            0,
+            null,
+            1
+          ],
+          [
+            1,
+            "value",
+            "TEXT",
+            1,
+            null,
+            0
+          ]
+        ],
+        "foreign_keys": []
+      },
+      "publication_events": {
+        "columns": [
+          [
+            0,
+            "sequence",
+            "INTEGER",
+            0,
+            null,
+            1
+          ],
+          [
+            1,
+            "event_id",
+            "TEXT",
+            1,
+            null,
+            0
+          ],
+          [
+            2,
+            "dataset_id",
+            "TEXT",
+            1,
+            null,
+            0
+          ],
+          [
+            3,
+            "version_id",
+            "TEXT",
+            1,
+            null,
+            0
+          ],
+          [
+            4,
+            "recorded_at",
+            "TEXT",
+            1,
+            null,
+            0
+          ]
+        ],
+        "foreign_keys": [
+          [
+            0,
+            0,
+            "versions",
+            "version_id",
+            "version_id",
+            "NO ACTION",
+            "NO ACTION",
+            "NONE"
+          ]
+        ]
+      },
+      "reader_refs": {
+        "columns": [
+          [
+            0,
+            "owner",
+            "TEXT",
+            1,
+            null,
+            2
+          ],
+          [
+            1,
+            "snapshot_id",
+            "TEXT",
+            1,
+            null,
+            1
+          ]
+        ],
+        "foreign_keys": [
+          [
+            0,
+            0,
+            "refs",
+            "owner",
+            "owner",
+            "NO ACTION",
+            "CASCADE",
+            "NONE"
+          ],
+          [
+            0,
+            1,
+            "refs",
+            "snapshot_id",
+            "snapshot_id",
+            "NO ACTION",
+            "CASCADE",
+            "NONE"
+          ]
+        ]
+      },
+      "refs": {
+        "columns": [
+          [
+            0,
+            "owner",
+            "TEXT",
+            1,
+            null,
+            1
+          ],
+          [
+            1,
+            "snapshot_id",
+            "TEXT",
+            1,
+            null,
+            2
+          ]
+        ],
+        "foreign_keys": [
+          [
+            0,
+            0,
+            "snapshots",
+            "snapshot_id",
+            "snapshot_id",
+            "NO ACTION",
+            "NO ACTION",
+            "NONE"
+          ]
+        ]
+      },
+      "snapshot_versions": {
+        "columns": [
+          [
+            0,
+            "snapshot_id",
+            "TEXT",
+            1,
+            null,
+            1
+          ],
+          [
+            1,
+            "version_id",
+            "TEXT",
+            1,
+            null,
+            2
+          ]
+        ],
+        "foreign_keys": [
+          [
+            0,
+            0,
+            "versions",
+            "version_id",
+            "version_id",
+            "NO ACTION",
+            "NO ACTION",
+            "NONE"
+          ],
+          [
+            1,
+            0,
+            "snapshots",
+            "snapshot_id",
+            "snapshot_id",
+            "NO ACTION",
+            "NO ACTION",
+            "NONE"
+          ]
+        ]
+      },
+      "snapshots": {
+        "columns": [
+          [
+            0,
+            "snapshot_id",
+            "TEXT",
+            0,
+            null,
+            1
+          ],
+          [
+            1,
+            "manifest",
+            "TEXT",
+            1,
+            null,
+            0
+          ]
+        ],
+        "foreign_keys": []
+      },
+      "sqlite_sequence": {
+        "columns": [
+          [
+            0,
+            "name",
+            "",
+            0,
+            null,
+            0
+          ],
+          [
+            1,
+            "seq",
+            "",
+            0,
+            null,
+            0
+          ]
+        ],
+        "foreign_keys": []
+      },
+      "versions": {
+        "columns": [
+          [
+            0,
+            "version_id",
+            "TEXT",
+            0,
+            null,
+            1
+          ],
+          [
+            1,
+            "dataset_id",
+            "TEXT",
+            1,
+            null,
+            0
+          ],
+          [
+            2,
+            "manifest",
+            "TEXT",
+            1,
+            null,
+            0
+          ]
+        ],
+        "foreign_keys": []
+      }
+    },
+    "metadata_example": {
+      "format": "tivelo-data-store-v1",
+      "writer": "0.1.0a1",
+      "publication_stream": "<generated 32-hex stream identity>"
+    },
+    "foreign_keys": true,
+    "synchronous": "FULL"
+  },
+  "checks": {
+    "base_views": 21,
+    "unified_views": 4,
+    "dynamic_extension_views": 2,
+    "enriched_storage_candidates": 15,
+    "same_schema_replacement_visible": true,
+    "new_partition_count_before_refresh": 3,
+    "new_partition_count_after_refresh": 3,
+    "union_by_name_missing_quote_ts_null": true,
+    "empty_startup_view_count": 0,
+    "failed_refresh_keeps_old_definition": true,
+    "minute_update_last_wins": true,
+    "minute_missing_only_preserves_existing": true,
+    "daily_first_write_duplicate_rows": 2,
+    "realtime_stale_timestamp_filtered": true,
+    "qfq_10_to_5_raw_close_10": true,
+    "turnover_200_lots_1m_shares_percent": 2.0,
+    "financial_latest_nonnull_merge": [
+      {
+        "symbol": "600000.SH",
+        "period_end": "2026-11-26",
+        "announce_date": "2026-11-27",
+        "roe": 3.0,
+        "extra": 2.0
+      }
+    ]
+  }
+}

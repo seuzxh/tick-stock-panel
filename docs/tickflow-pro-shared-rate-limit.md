@@ -1,5 +1,7 @@
 # TickFlow Pro 限频安全预算（进程内 + 跨产品错峰）
 
+> 迁移前的历史记录。本文依赖的行情 SDK、探测命令和权限配置已移除。当前部署请使用[行情路由与自检](gxquotes-routing.md)，核验结果见[验证记录](gxquotes/validation.md)。
+
 ## 决策（经 ChatGPT/Codex 评析修订）
 - `backend/app/tickflow/rate_limits.py` 提供**单 Python 进程内**的 rpm 槽位限速与 `SAFETY_RPM_FACTOR=0.8`。
 - **不要**把「各进程各扣 80%」当成账户级共享限频：Gold Shadow 容器与 A 股面板进程状态独立，理论聚合可达 160%。

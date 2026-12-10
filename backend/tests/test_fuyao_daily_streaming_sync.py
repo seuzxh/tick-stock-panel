@@ -8,7 +8,7 @@ import polars as pl
 import pytest
 
 from app.services import kline_sync
-from app.tickflow.repository import DataStore, KlineRepository
+from app.market_repository import DataStore, KlineRepository
 
 
 def _daily(symbol: str, day: date) -> pl.DataFrame:
@@ -48,6 +48,43 @@ def _route_fuyao(monkeypatch, provider):
         lambda name, dataset: name == "fuyao" and dataset == "daily",
     )
     monkeypatch.setattr(custom, "get_provider", lambda name: provider)
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("change", ["route", "gateway", "replace"])
+def test_daily_sync_discards_inflight_source_changes(monkeypatch, repo, stream, change):
+    from types import SimpleNamespace
+
+    from app import secrets_store
+    from app.config import settings
+    from app.data_providers.base import ProviderRequestError
+    from app.data_providers.custom.managed import ManagedProvider
+
+    monkeypatch.setattr(settings, "data_dir", repo.store.data_dir)
+    frame = _daily("000001.SZ", date(2020, 1, 2))
+
+    def change_source():
+        if change == "route":
+            monkeypatch.setattr(kline_sync.preferences, "get_daily_data_provider", lambda: "other")
+        elif change == "gateway":
+            secrets_store.save({"gxquotes_gateway_url": "https://changed.invalid"})
+        else:
+            handle.replace(SimpleNamespace(close=lambda: None))
+
+    def fetch(*args, **kwargs):
+        change_source()
+        return frame
+
+    def chunks(*args, **kwargs):
+        yield frame
+        change_source()  # The full response is staged before the route changes.
+
+    handle = ManagedProvider(SimpleNamespace(iter_daily=chunks if stream else None, get_daily=fetch, close=lambda: None))
+    _route_fuyao(monkeypatch, handle)
+    with pytest.raises(ProviderRequestError, match="变化"):
+        kline_sync.sync_and_persist_daily_batch(["000001.SZ"], repo, object())
+    assert not list((repo.store.data_dir / "kline_daily").glob("date=*"))
+    assert not (repo.store.data_dir / ".daily_sync_staging").exists()
 
 
 def test_sync_writes_one_staged_file_per_month_and_one_published_file_per_day(monkeypatch, repo):

@@ -134,7 +134,7 @@ def index_quotes(
     request: Request,
     symbols: str | None = Query(None, description="逗号分隔的指数 symbol 列表"),
 ):
-    """返回实时指数行情缓存，不触发 TickFlow 请求。"""
+    """返回实时指数行情缓存，不触发 网络请求。"""
     symbol_list = [s.strip() for s in symbols.split(",") if s.strip()] if symbols else None
     qs = _get_quote_service(request)
     if not qs:
@@ -146,6 +146,20 @@ def index_quotes(
         rows = _fallback_index_quotes_from_daily(request, symbol_list)
         return {"rows": rows, "count": len(rows), "source": "index_daily"}
     return {"rows": rows, "count": len(rows), "source": "realtime"}
+
+
+@router.get("/trade-details")
+def trade_details(
+    symbol: str = Query(pattern=r"^\d{6}\.(SH|SZ|BJ)$"),
+    count: int = Query(100, ge=1, le=1500),
+):
+    """Return current-session Level-1 aggregated details from the selected source."""
+    from app.services import trade_detail_service
+
+    try:
+        return trade_detail_service.get_trade_details(symbol, count=count)
+    except trade_detail_service.TradeDetailUnavailableError as exc:
+        raise HTTPException(503, str(exc)) from exc
 
 
 @router.get("/stream")

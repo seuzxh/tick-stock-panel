@@ -156,7 +156,7 @@ jobs:
         #   让安装包同时兼容 AVX2 新 CPU 和无 AVX2 的老 CPU (NAS/老服务器/国产 CPU)。
         #   rtcompat 会在运行时自动探测 CPU 能力 —— 有 AVX2 用 AVX2, 没有则回退,
         #   对新 CPU 性能几乎无损 (Polars 1.x 官方推荐方案)。
-        run: uv sync --frozen --no-editable --no-dev --extra desktop --extra legacy-cpu --python 3.12
+        run: uv sync --frozen --no-editable --no-dev --extra desktop --extra open-data --extra legacy-cpu --python 3.12
 
       - name: 安装 PyInstaller
         # 必须装进 backend 的 uv 环境 (pywebview/polars 等依赖都在那里),
@@ -191,7 +191,7 @@ jobs:
         # 产物输出到 backend/dist/ (PyInstaller 默认路径), 与 packaging/tsp.iss
         # 的 Source 路径 (..\backend\dist\TSP\*) 保持一致。
         # SPECPATH 由 spec 文件位置决定 (packaging/tsp.spec → 项目根),
-        # 与 cwd 无关, 故 frontend/dist、tiers.yaml 等相对路径仍正确。
+        # 与 cwd 无关, 故 frontend/dist、行情插件清单 等相对路径仍正确。
         working-directory: backend
         env:
           TIVELO_DESKTOP_WHEELHOUSE: ${{ runner.temp }}/tivelo-public-wheels
@@ -345,7 +345,7 @@ jobs:
             report=$(cygpath -w "$report")
             env_file=$(cygpath -w "$env_file")
           fi
-          DATA_DIR="$data_dir" TICKFLOW_ENV_FILE="$env_file" NUMBA_NUM_THREADS=4 \
+          DATA_DIR="$data_dir" TSP_ENV_FILE="$env_file" NUMBA_NUM_THREADS=4 \
             uv run --no-project --python 3.12 python - "$executable" "$report" <<'PY'
           import hashlib, json, os, re, shutil, subprocess, sys
           from pathlib import Path
@@ -417,6 +417,7 @@ jobs:
                   install(installer, destination)
               assert installed_version(destination) == desktop_version
 
+          subprocess.run([executable, "--check-market-sources"], check=True, timeout=120)
           subprocess.run([executable, "--engine", "--report", report, "status"], check=True, timeout=120)
           status = json.loads(report.read_text(encoding="utf-8"))
           assert status["compatibility_lock"]["workbench"] == desktop_version
@@ -436,7 +437,7 @@ jobs:
           PY
 
           if [[ "$TARGET_PLATFORM" == "linux" ]]; then
-            DATA_DIR="$verification/window-data" TICKFLOW_ENV_FILE="$env_file" \
+            DATA_DIR="$verification/window-data" TSP_ENV_FILE="$env_file" \
               xvfb-run -a bash -e -c '
                 "$1" &
                 desktop_pid=$!

@@ -17,7 +17,7 @@ import json
 import logging
 import re
 import zipfile
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -299,6 +299,16 @@ def _export_payload(path: Path, category: str, *, include_secrets: bool) -> byte
     if len(raw) > MAX_FILE_BYTES:
         logger.warning("config backup skip oversized %s (%d bytes)", path.name, len(raw))
         return None
+    if category == "preferences":
+        from app.data_providers.capabilities import DEFAULT_ROUTES
+        from app.services.legacy_market import is_retired
+        data = json.loads(raw)
+        _filter_retired(data)
+        data.pop("provider_migration_id", None)
+        for field in DEFAULT_ROUTES:
+            if is_retired(data.get(field)):
+                data.pop(field)
+        raw = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
     if not include_secrets:
         if category == "preferences":
             data = json.loads(raw)
@@ -324,6 +334,22 @@ def _normalize_selection(categories: Iterable[str] | None) -> frozenset[str] | N
     return frozenset(k for k in categories if k in _CATEGORY_LABELS)
 
 
+def _filter_retired(document: dict) -> None:
+    from app.plugins.gxquotes import gateway
+    from app.services.legacy_market import RETIRED_SECRETS
+
+    for key in list(document):
+        if key.strip().casefold() in RETIRED_SECRETS:
+            document.pop(key)
+    url = document.pop(gateway.SECRET, None)
+    if isinstance(url, str):
+        try:
+            gateway.validate_url(url.strip())
+        except (ValueError, gateway.GatewayError, gateway.httpx.InvalidURL):
+            return
+        document[gateway.SECRET] = url.strip()
+
+
 def _backup_secrets(data_dir: Path) -> dict[str, Any]:
     """备份生效的凭据, 包含环境变量后备值, 不回写源设备或复制整个 .env。"""
     from app import secrets_store
@@ -331,9 +357,7 @@ def _backup_secrets(data_dir: Path) -> dict[str, Any]:
     from app.services.ext_data import ext_api_key_field, get_ext_api_key
 
     payload = secrets_store.load()
-    tickflow_key = secrets_store.get_tickflow_key()
-    if tickflow_key:
-        payload["tickflow_api_key"] = tickflow_key
+    _filter_retired(payload)
     ai_key = secrets_store.get_ai_key()
     if ai_key:
         payload["ai_api_key"] = ai_key
@@ -487,10 +511,13 @@ def inspect_archive(data: bytes) -> dict[str, Any]:
     """解析备份并给出预览: 各类别条目数、与本地冲突数。不写任何文件。"""
     parsed = _parse_archive(data)
     cats: dict[str, dict[str, Any]] = {}
+    market_routes = {}
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         for entry in parsed.entries:
             if entry.category == "preferences":
-                _validate_preferences(_read_entry(archive, entry.name))
+                from app.data_providers.capabilities import DEFAULT_ROUTES
+                prefs = _validate_preferences(_read_entry(archive, entry.name))
+                market_routes = {k: prefs[k] for k in DEFAULT_ROUTES if k in prefs}
     for entry in parsed.entries:
         c = cats.setdefault(
             entry.category,
@@ -501,6 +528,7 @@ def inspect_archive(data: bytes) -> dict[str, Any]:
         if entry.category not in ("preferences", "secrets") and entry.target.exists():
             c["conflicts"] += 1
     return {
+        "market_routes": market_routes,
         "created_at": parsed.manifest.get("created_at", ""),
         "app_version": str(parsed.manifest.get("app_version", "")),
         # 以包内是否真的有 secrets 条目为准 (manifest 声明只作参考)。
@@ -539,7 +567,24 @@ def _validate_json_object(payload: bytes, *, what: str) -> dict:
 
 
 def _validate_preferences(payload: bytes) -> dict:
+    from app.data_providers.capabilities import DEFAULT_ROUTES
+    from app.services.provider_routing import needs_minute_migration
+
     document = _validate_json_object(payload, what="偏好设置 ")
+    # A configuration ZIP does not contain the corresponding price partitions.
+    from app.services.legacy_market import plan_routes
+    try:
+        resolved = plan_routes(document, legacy=True, factors_verified=bool(DEFAULT_ROUTES["adj_factor_provider"]))
+    except ValueError as exc:
+        raise ConfigBackupError("备份行情来源版本或配置无效") from exc
+    document.pop("provider_routes_version", None)
+    document.pop("provider_migration_id", None)
+    _filter_retired(document)
+    # A configuration restore is a partial merge. Never synthesize missing choices.
+    document.update({field: value for field, value in resolved.items() if field in document})
+    if (any(str(document.get(k, "")).lower() == "gxquotes" for k in DEFAULT_ROUTES)
+            and needs_minute_migration(_data_dir())):
+        raise ConfigBackupError("恢复 GXQuotes 路由前，请在数据源设置中完成旧分钟库迁移")
     if "stock_preview_daily_bars" in document:
         from app.services.preferences import valid_stock_preview_daily_bars
 
@@ -619,7 +664,7 @@ def _validate_payload(entry: _Entry, payload: bytes) -> None:
 
 def _write_bytes_atomic(target: Path, payload: bytes) -> None:
     """二进制原子写: tmp + replace, 与 fs_utils.atomic_write_text 同语义。"""
-    from app.tickflow.repository import replace_with_retry
+    from app.market_repository import replace_with_retry
 
     tmp = target.with_name(target.name + ".tmp")
     tmp.write_bytes(payload)
@@ -638,7 +683,42 @@ def _write_payload(target: Path, payload: bytes) -> None:
         _write_bytes_atomic(target, payload)
 
 
-def apply_archive(data: bytes, *, allow_overwrite: bool = False, categories: Iterable[str] | None = None) -> dict[str, Any]:
+def _restore_settings(
+    prefs: dict | None, secrets: dict | None, on_routing_change: Callable[[], None] | None,
+) -> None:
+    from app import secrets_store
+    from app.data_providers.capabilities import DEFAULT_ROUTES
+    from app.plugins.gxquotes import gateway
+    from app.services import preferences, provider_routing
+
+    root = _data_dir()
+    with provider_routing.routing_lock:
+        with preferences.mutation():
+            if prefs is not None and provider_routing.migration_pending():
+                for field in DEFAULT_ROUTES:
+                    prefs.pop(field, None)
+            routes = DEFAULT_ROUTES.keys() & (prefs or {}).keys()
+            if prefs and provider_routing.factor_switch_requires_migration(root, prefs):
+                raise ConfigBackupError("本机已有复权历史，请先在数据源设置中切换复权因子来源，再恢复备份")
+            if prefs is not None:
+                if routes:
+                    prefs["last_fetch_ms"] = 0
+                preferences.save(prefs)
+                if routes & {"minute_data_provider", "full_minute_data_provider"}:
+                    provider_routing.prepare_empty_minutes(root)
+        if secrets is not None:
+            secrets_store.save(secrets)
+        gateway_restored = secrets is not None and gateway.SECRET in secrets
+        if gateway_restored:
+            provider_routing.refresh_gxquotes_gateway()
+        if (routes or gateway_restored) and on_routing_change:
+            on_routing_change()
+
+
+def apply_archive(
+    data: bytes, *, allow_overwrite: bool = False, categories: Iterable[str] | None = None,
+    on_routing_change: Callable[[], None] | None = None,
+) -> dict[str, Any]:
     """把备份写入本机。categories 只导入勾选的类别 (None=全部); 文件类默认冲突
     跳过; 偏好/密钥 merge。逐条容错, 单条失败不影响其余条目, 结果按类别汇总。
     返回 reload_hints 供 API 层刷新引擎。"""
@@ -684,6 +764,7 @@ def apply_archive(data: bytes, *, allow_overwrite: bool = False, categories: Ite
                 continue
             if entry.category == "secrets":
                 secrets_payload = _validate_json_object(payload, what="密钥文件 ")
+                _filter_retired(secrets_payload)
                 continue
             if entry.target.exists() and not allow_overwrite:
                 _result(entry.category)["skipped_conflict"] += 1
@@ -704,6 +785,14 @@ def apply_archive(data: bytes, *, allow_overwrite: bool = False, categories: Ite
                     )
             else:
                 plain_entries.append((entry, payload))
+
+    # 在任何文件落盘前校验复权来源，校验和偏好写入共用行情发布锁。
+    if prefs_payload is not None or secrets_payload is not None:
+        _restore_settings(prefs_payload, secrets_payload, on_routing_change)
+        if prefs_payload is not None:
+            _result("preferences")["imported"] += 1
+        if secrets_payload is not None:
+            _result("secrets")["imported"] += 1
 
     # 第二遍: 内容校验 + 写盘 (策略 → 仓位策略 → 其余文件)。
     for directory, batch in _groupby_dir(strategy_codes):
@@ -767,19 +856,6 @@ def apply_archive(data: bytes, *, allow_overwrite: bool = False, categories: Ite
         from app.services import auth as auth_store
 
         auth_store.invalidate_runtime_caches()
-
-    # 偏好/密钥最后落: merge 语义 (备份键覆盖本地同名键, 本地新增键保留),
-    # 走各 store 的 save (自带锁、0600 与缓存失效)。
-    if prefs_payload is not None:
-        from app.services import preferences
-
-        preferences.save(prefs_payload)
-        _result("preferences")["imported"] += 1
-    if secrets_payload is not None:
-        from app import secrets_store
-
-        secrets_store.save(secrets_payload)
-        _result("secrets")["imported"] += 1
 
     ui_prefs = prefs_payload.get("ui_prefs") if prefs_payload else None
     has_legacy_pool = isinstance(ui_prefs, dict) and "strategy_pool" in ui_prefs

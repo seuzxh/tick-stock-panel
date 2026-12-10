@@ -235,7 +235,7 @@ function mountConceptPage(container, ctx) {
       state.status = st
       if (!st.gateway_configured) {
         state.catalog = []
-        state.pageError = '未配置 GXQuotes 网关地址（KLINE_API_BASE_URL 或 gxquotes_base_url），中焯概念当前不可用且不回退 TickFlow。'
+        state.pageError = '未配置 GXQuotes 网关地址（KLINE_API_BASE_URL 或 gxquotes_base_url），中焯概念。'
         state.loadingCatalog = false
         render()
         return
@@ -349,7 +349,7 @@ function mountConceptPage(container, ctx) {
     banner.textContent = [
       '能力边界：概念分时（Action=10001）未经网关实测核验，明确不可用；概念历史时点成分无上游数据，明确不可用。',
       extInfo?.last_run ? `本地 ext_gn_gx 最近同步：${extInfo.last_rows ?? 0} 只标的（${extInfo.last_status ?? '未知'}）。` : '本地 ext_gn_gx 尚未执行同步。',
-      thsWarning || '同花顺概念预设 ext_gn_ths 自动拉取已停用，无静默回退 TickFlow。',
+      thsWarning || '同花顺概念预设 ext_gn_ths 自动拉取已停用。',
     ].join(' ')
     root.appendChild(banner)
 

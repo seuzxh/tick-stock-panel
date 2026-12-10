@@ -1,0 +1,142 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "实时行情：写入、通知与读取",
+    "locale": "zh-CN",
+    "output": "docs/market-data-research/diagrams/realtime.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/shy3130/tick-stock-panel",
+      "revision": "4ad94c756d8b3b16c89dd9ea92bb059bb39dcabd"
+    }
+  },
+  "participants": [
+    {
+      "id": "source",
+      "label": "行情源",
+      "type": "external",
+      "sources": [
+        {
+          "path": "backend/app/services/quote_service.py",
+          "line": 855,
+          "end_line": 941
+        }
+      ]
+    },
+    {
+      "id": "service",
+      "label": "行情服务",
+      "type": "backend",
+      "sources": [
+        {
+          "path": "backend/app/services/quote_service.py",
+          "line": 1063,
+          "end_line": 1200
+        }
+      ]
+    },
+    {
+      "id": "repo",
+      "label": "仓库与计算",
+      "type": "database",
+      "sources": [
+        {
+          "path": "backend/app/services/quote_service.py",
+          "line": 2112,
+          "end_line": 2250
+        }
+      ]
+    },
+    {
+      "id": "ui",
+      "label": "API 与页面",
+      "type": "frontend",
+      "sources": [
+        {
+          "path": "frontend/src/lib/useQuoteStream.ts",
+          "line": 158,
+          "end_line": 220
+        }
+      ]
+    }
+  ],
+  "messages": [
+    {
+      "id": "m0",
+      "from": "service",
+      "to": "source",
+      "label": "轮询当前能力",
+      "variant": "default",
+      "y": 170
+    },
+    {
+      "id": "m1",
+      "from": "source",
+      "to": "service",
+      "label": "标准记录或失败",
+      "variant": "return",
+      "y": 212
+    },
+    {
+      "id": "m2",
+      "from": "service",
+      "to": "repo",
+      "label": "有效本日记录：写原始日线",
+      "variant": "default",
+      "y": 254
+    },
+    {
+      "id": "m3",
+      "from": "service",
+      "to": "repo",
+      "label": "计算并发布 enriched",
+      "variant": "default",
+      "y": 296
+    },
+    {
+      "id": "m4",
+      "from": "repo",
+      "to": "service",
+      "label": "更新后的内存帧",
+      "variant": "return",
+      "y": 338
+    },
+    {
+      "id": "m5",
+      "from": "service",
+      "to": "ui",
+      "label": "quotes_updated 版本通知",
+      "variant": "default",
+      "y": 380
+    },
+    {
+      "id": "m6",
+      "from": "ui",
+      "to": "repo",
+      "label": "REST 读取最新行（逻辑调用）",
+      "variant": "default",
+      "y": 422
+    },
+    {
+      "id": "m7",
+      "from": "repo",
+      "to": "ui",
+      "label": "当日行与行情时间",
+      "variant": "return",
+      "y": 464
+    }
+  ],
+  "cards": [
+    {
+      "dot": "amber",
+      "title": "阅读边界",
+      "items": [
+        "图中 API 与页面合并表示消费链；REST 经 FastAPI 和 QuoteService 读取仓库。",
+        "final 时间戳未达边界：只通知展示更新，跳过日线/enriched 落盘。",
+        "空数据不发布；部分资产需显式 merge；raw 写失败可记录 warning 后继续，通知不证明全部写盘成功。",
+        "前端按 revision 去重；隐藏页不主动重取；焦点股票同日替换尾行。"
+      ]
+    }
+  ]
+}

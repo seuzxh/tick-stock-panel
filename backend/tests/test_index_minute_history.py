@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from app.api import indices
 from app.market_time import CN_TZ
-from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
+from app.data_providers.runtime import Cap, CapabilityLimits, CapabilitySet
 
 _fetch_minute_single = indices.kline_sync.fetch_minute_single
 
@@ -113,18 +113,18 @@ def test_cache_ttl_and_provider_switch(context, monkeypatch):
     assert fetch.call_count == 3
 
 
-def test_unavailable_custom_source_does_not_poison_tickflow_cache(context, monkeypatch):
+def test_unavailable_custom_source_does_not_poison_other_source_cache(context, monkeypatch):
     request, fetch = context
     day = date(2026, 9, 11)
     fetch.side_effect = [pl.DataFrame(), pl.DataFrame({
         "datetime": [datetime(2026, 9, 11, 9, 35)], "close": [3000.0],
     })]
     monkeypatch.setattr(indices.preferences, "load", lambda: {"minute_data_provider": "missing_src"})
-    monkeypatch.setattr(indices.preferences, "get_minute_data_provider", lambda: "tickflow")
+    monkeypatch.setattr(indices.preferences, "get_minute_data_provider", lambda: indices.preferences.load()["minute_data_provider"])
 
     first = indices.get_index_minute(request, symbol="000001.SH", trade_date=day)
     assert first["source"] == "none"
-    monkeypatch.setattr(indices.preferences, "load", lambda: {"minute_data_provider": "tickflow"})
+    monkeypatch.setattr(indices.preferences, "load", lambda: {"minute_data_provider": "gxquotes"})
     second = indices.get_index_minute(request, symbol="000001.SH", trade_date=day)
 
     assert second["source"] == "live"
@@ -193,24 +193,15 @@ def test_history_preserves_native_permissions_and_requested_window(context, monk
         {Cap.KLINE_MINUTE_BY_SYMBOL: CapabilityLimits()} if native_allowed else {},
     )
     monkeypatch.setattr(indices.kline_sync, "fetch_minute_single", _fetch_minute_single)
-    custom = MagicMock(return_value=(None, True))
+    custom = MagicMock(return_value=pl.DataFrame())
     monkeypatch.setattr(indices.kline_sync, "_try_custom_minute", custom)
-    client = MagicMock()
-    client.klines.batch.return_value = []
-    get_client = MagicMock(return_value=client)
-    monkeypatch.setattr(indices.kline_sync, "get_client", get_client)
     day = date(2026, 9, 11)
     first = indices.get_index_minute(request, symbol="000001.SH", trade_date=day)
     assert first["rows"] == []
     assert indices.get_index_minute(request, symbol="000001.SH", trade_date=day) == first
     custom.assert_called_once()
     assert custom.call_args.kwargs["asset_type"] == "index"
-    if not native_allowed:
-        get_client.assert_not_called()
-        return
-    client.klines.batch.assert_called_once()
-    args, kwargs = client.klines.batch.call_args
-    assert args == (["000001.SH"],)
-    assert kwargs["period"] == "1m"
-    assert kwargs["start_time"] == int(datetime(2026, 9, 11, 9, 25, tzinfo=CN_TZ).timestamp() * 1000)
-    assert kwargs["end_time"] == int(datetime(2026, 9, 11, 15, 5, tzinfo=CN_TZ).timestamp() * 1000)
+    assert custom.call_args.args == (["000001.SH"],)
+    assert custom.call_args.kwargs["freq"] == "1m"
+    assert custom.call_args.kwargs["start_time"] == datetime(2026, 9, 11, 9, 25, tzinfo=CN_TZ)
+    assert custom.call_args.kwargs["end_time"] == datetime(2026, 9, 11, 15, 5, tzinfo=CN_TZ)

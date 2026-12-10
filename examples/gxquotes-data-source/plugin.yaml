@@ -1,0 +1,21 @@
+name: gxquotes
+version: 0.5.0
+plugin_api_version: 1
+display_name: GXQuotes 中焯行情
+runtime: python
+entry: provider:Provider
+check: provider:availability
+requires_app: '>=0.4.3,<0.5'
+requires_python: '>=3.11'
+platforms: [any]
+requires: ['httpx>=0.27', 'polars>=1.44,<1.45']
+datasets: [instruments, daily, minute, realtime, full_minute, depth5, trade_detail]
+homepage: https://github.com/seuzxh/GXQuotes
+description: |
+  HTTP 行情适配器，使用 GXQuotes 已验证的中焯协议。提供股票、ETF、普通指数目录及行情；板块目录、成分与个股反向关联仅作为可选 Provider 方法，需外部调用与快照发布器。
+  在后端环境配置 KLINE_API_BASE_URL；安装不会自动切换数据路由。
+  不提供除权因子或财务数据；L1 聚合明细不是 Level-2 逐笔，历史分钟实际覆盖不足会明确报错。
+usage_notes:
+  - 秒级设置不是全市场延迟保证；实测容量与验证范围见插件 README。
+  - 全量分钟使用固定列表批量接口；建议按分钟刷新，避免与实时快照争用请求预算。
+  - 成交明细仅声明当前交易日，单次最多 1500 条；sign 保留上游原始值。

@@ -8,7 +8,8 @@ import { api, type AlertEvent, type DataStatus } from '@/lib/api'
 import { getFrontendExtensionRoutes } from '@/extensions/registry'
 import { QK } from '@/lib/queryKeys'
 import { DimensionMembersDialog, type DimensionMembersTarget } from '@/components/DimensionMembersDialog'
-import { useDataStatus, useCapabilities, useSettings, usePreferences } from '@/lib/useSharedQueries'
+import { routeCap, routeProblem } from '@/lib/capability-labels'
+import { useDataStatus, useCapabilityMatrix, useCapabilities, useSettings, usePreferences } from '@/lib/useSharedQueries'
 import { StockPreviewDialog } from '@/components/StockPreviewDialog'
 import type { NavItem } from '@/lib/listNav'
 import { SettingsModal } from '@/components/data/SettingsModal'
@@ -84,20 +85,20 @@ export function Dashboard() {
   })
   const data = overview.data
   const caps = useCapabilities()
+  const matrix = useCapabilityMatrix()
+  const daily = routeCap(matrix.data, 'daily')
+  const dailyReady = daily?.usable && !matrix.data?.migration?.pending
   const settings = useSettings()
   const hasDepth = !!caps.data?.capabilities?.['depth5.batch']
   const sealedReady = !!data?.limit?.sealed_ready
   const isSealedDegrade = !hasDepth || !sealedReady
-  // 空态引导文案按当前数据源分流: TickFlow 源提"免费服务器", 其他源提"当前数据源",
-  // 弱化与默认 TickFlow 的隐式绑定 (None 档/免费 Key 等 TickFlow 概念仅在其被选中时出现)
   const prefs = usePreferences()
   const dataSourceList = useQuery({
     queryKey: QK.dataSources,
     queryFn: api.dataSources,
     staleTime: 60_000,
   })
-  const activeProvider = prefs.data?.daily_data_provider || 'tickflow'
-  const isTickflowProvider = activeProvider === 'tickflow'
+  const activeProvider = prefs.data?.daily_data_provider || ''
   const providerLabel = [
     ...(dataSourceList.data?.builtin ?? []),
     ...(dataSourceList.data?.plugins ?? []),
@@ -135,12 +136,12 @@ export function Dashboard() {
   // 「开始获取」前若无除权因子能力, 先弹前置确认 (adjGate.guard)
   const adjGate = useAdjFactorSyncGate()
   useEffect(() => {
-    if (!hasNoData) return
+    if (!hasNoData || !dailyReady) return
     if (settings.data?.onboarding_completed === false) return  // 还在引导流程中,不重复弹
     if (sessionStorage.getItem('tf_welcome_shown')) return
     sessionStorage.setItem('tf_welcome_shown', '1')
     setShowWelcomeModal(true)
-  }, [hasNoData, settings.data?.onboarding_completed])
+  }, [hasNoData, dailyReady, settings.data?.onboarding_completed])
 
   // 同步完成后刷新看板数据
   useEffect(() => {
@@ -222,8 +223,13 @@ export function Dashboard() {
 
   return (
     <div className="min-h-full bg-base p-1.5">
-      {/* 无本地数据常驻引导卡片 —— 一键触发盘后管道获取数据(无 Key 也可) */}
-      {hasNoData && (
+      {hasNoData && !dailyReady && !isFetching && (
+        <div className="mb-3 rounded-card bg-surface p-4 text-sm">
+          {matrix.data?.migration?.pending ? '请先完成行情来源迁移' : '日 K 数据源' + routeProblem(daily)}
+          <Link className="ml-2 text-accent" to="/settings?tab=data-sources">前往数据源配置</Link>
+        </div>
+      )}
+      {hasNoData && (dailyReady || isFetching) && (
         <FetchDataCard
           isFetching={isFetching}
           isStarting={startFetch.isPending}
@@ -231,15 +237,13 @@ export function Dashboard() {
           stage={fetchStatus.data?.stage}
           fetchPct={fetchStatus.data?.progress}
           onStart={() => startFetch.mutate()}
-          isTickflowProvider={isTickflowProvider}
           providerLabel={providerLabel}
         />
       )}
       {/* 首次使用自动弹窗(同会话仅一次) */}
       <AnimatePresence>
-        {showWelcomeModal && (
+        {showWelcomeModal && dailyReady && (
           <WelcomeFetchModal
-            isTickflowProvider={isTickflowProvider}
             providerLabel={providerLabel}
             onClose={() => setShowWelcomeModal(false)}
             onStart={() => {
@@ -361,7 +365,7 @@ export function Dashboard() {
 // ===== 无数据常驻引导卡片: 一键触发盘后管道获取行情数据(无 Key 也可) =====
 function FetchDataCard({
   isFetching, isStarting, fetchFailed, stage, fetchPct, onStart,
-  isTickflowProvider, providerLabel,
+  providerLabel,
 }: {
   isFetching: boolean
   isStarting: boolean
@@ -369,7 +373,6 @@ function FetchDataCard({
   stage?: string
   fetchPct?: number
   onStart: () => void
-  isTickflowProvider: boolean
   providerLabel: string
 }) {
   const stageText = stage ? (STAGE_LABELS[stage] ?? stage) : '正在同步行情数据…'
@@ -382,9 +385,7 @@ function FetchDataCard({
         <div className="min-w-0 flex-1">
           <div className="text-sm font-medium text-foreground">当前暂无数据</div>
           <p className="mt-1 text-xs text-secondary leading-relaxed">
-            首次使用需获取行情数据后才能查看看板。{isTickflowProvider
-              ? '可通过 TickFlow 免费服务器拉取近 1 年全 A 股日K'
-              : `将从当前数据源「${providerLabel}」拉取近 1 年全 A 股日K`}(约 5500 只),预计 1-3 分钟,期间可继续浏览其他页面。
+            首次使用需获取行情数据后才能查看看板。将从「{providerLabel}」拉取日 K 数据，期间可继续浏览其他页面。
           </p>
           <p className="mt-1 text-[11px] text-warning/80 leading-relaxed">
             ⓘ 获取数据后即可进行策略定制、回测验证、策略扫描等本地分析功能。
@@ -449,9 +450,8 @@ function FetchDataCard({
 
 // ===== 首次使用自动弹窗: 询问用户后触发盘后管道 =====
 function WelcomeFetchModal({
-  onClose, onStart, isTickflowProvider, providerLabel,
+  onClose, onStart, providerLabel,
 }: {
-  isTickflowProvider: boolean
   providerLabel: string
   onClose: () => void
   onStart: () => void
@@ -469,9 +469,7 @@ function WelcomeFetchModal({
         </motion.div>
         <h3 className="mt-4 text-[16px] leading-6 font-semibold text-foreground">首次使用,需先获取行情数据</h3>
         <p className="mt-2 text-xs text-secondary leading-relaxed">
-          {isTickflowProvider
-            ? '可通过 TickFlow 免费服务器拉取近 1 年全 A 股日K'
-            : `将从当前数据源「${providerLabel}」拉取近 1 年全 A 股日K`}(约 5500 只),预计 1-3 分钟。
+          将从「{providerLabel}」拉取日 K 数据。
           同步期间可继续浏览其他页面,完成后看板自动刷新。
         </p>
         <div className="mx-auto mt-4 max-w-md rounded-btn bg-elevated/60 px-4 py-3 text-left">

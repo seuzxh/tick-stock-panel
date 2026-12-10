@@ -13,8 +13,8 @@ import pytest
 from app.api import kline as kline_api
 from app.market_time import CN_TZ
 from app.services import kline_sync
-from app.tickflow.capabilities import Cap, CapabilitySet
-from app.tickflow.repository import DataStore, KlineRepository
+from app.data_providers.runtime import Cap, CapabilitySet
+from app.market_repository import DataStore, KlineRepository
 
 DAY = date(2026, 11, 5)
 ETF = "159558.SZ"
@@ -43,7 +43,7 @@ def market(tmp_path, monkeypatch):
     monkeypatch.setattr(kline_api, "cn_now", lambda: datetime(2026, 11, 5, 9, 32))
     monkeypatch.setattr(kline_api.trading_day, "is_trading_day", lambda: True)
     monkeypatch.setattr(kline_sync, "_selected_minute_provider_name", lambda: "test")
-    monkeypatch.setattr(kline_sync, "_resolve_minute_provider", lambda _: (object(), False, None))
+    monkeypatch.setattr(kline_sync, "_resolve_minute_provider", lambda _: (object(), None))
     monkeypatch.setattr(kline_sync.preferences, "get_minute_sync_segment_days", lambda: 20)
     calls = []
 

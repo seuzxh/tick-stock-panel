@@ -31,7 +31,7 @@ WALL_MINUTE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}(?::00
 
 
 class CNHTTPMinuteProvider(CNBarObservation):
-    def __init__(self, source, config, *, resolve_token=None, now=None):
+    def __init__(self, source, config, *, resolve_token=None, request_guard=None, now=None):
         if config.name != source.expected_provider:
             raise TiveloError(ErrorCode.DATA_CONFLICT, "Source differs from the requested provider")
         dataset = config.datasets.get("minute")
@@ -47,6 +47,7 @@ class CNHTTPMinuteProvider(CNBarObservation):
         self.fields = {target: name for name, target in dataset.field_map.items()}
         self.scales = {name: MINUTE_NUMERIC_SCALES[expr.strip()] for name, expr in dataset.transforms.items()}
         self.resolve_token = resolve_token
+        self.request_guard = request_guard
         self.client = None
         declaration = {
             "dataset": asdict(dataset),
@@ -93,7 +94,7 @@ class CNHTTPMinuteProvider(CNBarObservation):
         super().check_ready(context)
         if self.next_page is not None:
             resolve = self.resolve_token or (lambda key: context.resolve_credentials(key).get("token"))
-            self.client = CheckedHTTPClient(self.config, resolve)
+            self.client = CheckedHTTPClient(self.config, resolve, request_guard=self.request_guard)
 
     def _number(self, row, name):
         value = legacy_decimal(row.get(self.fields[name]))

@@ -13,7 +13,7 @@ def market(monkeypatch, tmp_path):
     monkeypatch.setattr(watchlist, "list_symbols", lambda: [
         {"symbol": "000985.SH"}, {"symbol": "159558.SZ"}, {"symbol": "600519.SH"},
     ])
-    monkeypatch.setattr(preferences, "get_realtime_data_provider", lambda: "tickflow")
+    monkeypatch.setattr(preferences, "get_realtime_data_provider", lambda: "gxquotes")
     monkeypatch.setattr(preferences, "get_realtime_pull_stock", lambda: True)
     monkeypatch.setattr(preferences, "get_realtime_pull_etf", lambda: False)
     repo = SimpleNamespace(
@@ -30,14 +30,21 @@ def market(monkeypatch, tmp_path):
         get_by_universes=Mock(return_value=[{"symbol": "600519.SH", "last_price": 10}]),
         get=Mock(side_effect=lambda *, symbols: [{"symbol": s, "last_price": 20} for s in symbols]),
     )
-    monkeypatch.setattr("app.tickflow.client.get_paid_realtime_client", lambda: SimpleNamespace(quotes=quotes))
+    def symbols(items, **kwargs):
+        return quotes.get(symbols=items)
+
+    provider = SimpleNamespace(get_realtime=quotes.get_by_universes, get_realtime_symbols=symbols,
+                               get_realtime_indices=symbols)
+    monkeypatch.setattr("app.data_providers.custom.get_provider", lambda _: provider)
+    monkeypatch.setattr("app.data_providers.custom.provider_has_dataset", lambda *a: True)
     return service, quotes, captured
 
 
 def test_watchlist_indices_and_etfs_join_shared_poll_without_repulling_stock(market):
     service, quotes, captured = market
+    quotes.get.reset_mock()
     service._fetch_full_market_quotes()
-    explicit = set(quotes.get.call_args.kwargs["symbols"])
+    explicit = set([s for c in quotes.get.call_args_list for s in c.kwargs["symbols"]])
     assert {"000985.SH", "159558.SZ"} <= explicit
     assert "600519.SH" not in explicit
     assert "510300.SH" not in explicit
@@ -49,13 +56,15 @@ def test_windows_share_union_and_closing_one_does_not_release_another(market):
     service.subscribe_quotes("window-a", ["000300.SH", "510300.SH"])
     service.subscribe_quotes("window-b", ["000300.SH"])
     service.unsubscribe_quotes("window-a")
+    quotes.get.reset_mock()
     service._fetch_full_market_quotes()
-    symbols = quotes.get.call_args.kwargs["symbols"]
+    symbols = [s for c in quotes.get.call_args_list for s in c.kwargs["symbols"]]
     assert symbols.count("000300.SH") == 1
     assert "510300.SH" not in symbols
     service.unsubscribe_quotes("window-b")
+    quotes.get.reset_mock()
     service._fetch_full_market_quotes()
-    assert "000300.SH" not in quotes.get.call_args.kwargs["symbols"]
+    assert "000300.SH" not in [s for c in quotes.get.call_args_list for s in c.kwargs["symbols"]]
 
 
 def test_detail_demand_can_change_asset_and_expires(market, monkeypatch):
@@ -66,31 +75,35 @@ def test_detail_demand_can_change_asset_and_expires(market, monkeypatch):
     service, quotes, _ = market
     service.subscribe_quotes("detail", ["000300.SH"])
     service.subscribe_quotes("detail", ["510300.SH"])
+    quotes.get.reset_mock()
     service._fetch_full_market_quotes()
-    assert "510300.SH" in quotes.get.call_args.kwargs["symbols"]
-    assert "000300.SH" not in quotes.get.call_args.kwargs["symbols"]
+    assert "510300.SH" in [s for c in quotes.get.call_args_list for s in c.kwargs["symbols"]]
+    assert "000300.SH" not in [s for c in quotes.get.call_args_list for s in c.kwargs["symbols"]]
     tick[0] += 91
+    quotes.get.reset_mock()
     service._fetch_full_market_quotes()
-    assert "510300.SH" not in quotes.get.call_args.kwargs["symbols"]
+    assert "510300.SH" not in [s for c in quotes.get.call_args_list for s in c.kwargs["symbols"]]
 
 
 def test_stock_demand_works_without_bulk_universe(market, monkeypatch):
     monkeypatch.setattr(preferences, "get_realtime_pull_stock", lambda: False)
     service, quotes, captured = market
+    quotes.get.reset_mock()
     service._fetch_full_market_quotes()
     quotes.get_by_universes.assert_not_called()
-    assert "600519.SH" in quotes.get.call_args.kwargs["symbols"]
+    assert "600519.SH" in [s for c in quotes.get.call_args_list for s in c.kwargs["symbols"]]
     assert captured[0][1]["partial_assets"] == {"stock", "etf"}
 
 
 def test_custom_index_supplement_includes_watchlist_and_detail(market, monkeypatch):
-    service, _, captured = market
+    service, quotes, captured = market
     provider = SimpleNamespace(get_realtime=lambda: [{"symbol": "600519.SH", "last_price": 10}],
                                get_realtime_indices=Mock(return_value=[]))
     monkeypatch.setattr(preferences, "get_realtime_data_provider", lambda: "custom")
     monkeypatch.setattr("app.data_providers.custom.provider_has_dataset", lambda *a: True)
     monkeypatch.setattr("app.data_providers.custom.get_provider", lambda *a: provider)
     service.subscribe_quotes("detail", ["000300.SH"])
+    quotes.get.reset_mock()
     service._fetch_full_market_quotes()
     assert {"000985.SH", "000300.SH"} <= set(provider.get_realtime_indices.call_args.args[0])
     assert captured
@@ -105,6 +118,7 @@ def test_custom_targeted_quotes_follow_asset_route_without_duplicate_stock_fetch
     monkeypatch.setattr(preferences, "get_realtime_data_provider", lambda: "custom")
     monkeypatch.setattr("app.data_providers.custom.provider_has_dataset", lambda *a: True)
     monkeypatch.setattr("app.data_providers.custom.get_provider", lambda *a: provider)
+    quotes.get.reset_mock()
     service._fetch_full_market_quotes()
     provider.get_realtime_symbols.assert_called_once_with(["159558.SZ"], asset_type="etf")
     assert captured[0][1]["partial_assets"] == {"etf"}
@@ -143,14 +157,16 @@ def test_subscription_api_only_registers_and_validates_no_inline_fetch(market):
     client = TestClient(app)
     assert client.put("/api/intraday/subscriptions/detail", json={"symbols": ["000300.sh"]}).json()["lease_seconds"] == 90
     quotes.get.assert_not_called()
+    quotes.get.reset_mock()
     service._fetch_full_market_quotes()
-    assert "000300.SH" in quotes.get.call_args.kwargs["symbols"]
+    assert "000300.SH" in [s for c in quotes.get.call_args_list for s in c.kwargs["symbols"]]
     assert client.put("/api/intraday/subscriptions/detail", json={"symbols": ["invalid"]}).status_code == 400
     assert client.put("/api/intraday/subscriptions/detail", json={"symbols": ["000300.SH"] * 65}).status_code == 422
     assert client.delete("/api/intraday/subscriptions/detail").status_code == 200
     assert client.delete("/api/intraday/subscriptions/detail").status_code == 200
+    quotes.get.reset_mock()
     service._fetch_full_market_quotes()
-    assert "000300.SH" not in quotes.get.call_args.kwargs["symbols"]
+    assert "000300.SH" not in [s for c in quotes.get.call_args_list for s in c.kwargs["symbols"]]
 
 
 @pytest.mark.parametrize("failed", [False, True])
@@ -158,6 +174,7 @@ def test_empty_or_failed_supplement_keeps_market_snapshot_working(market, failed
     service, quotes, captured = market
     quotes.get.return_value = []
     quotes.get.side_effect = RuntimeError("supplement unavailable") if failed else None
+    quotes.get.reset_mock()
     service._fetch_full_market_quotes()
     assert captured[0][0][0]["symbol"] == "600519.SH"
 
@@ -171,6 +188,7 @@ def test_bad_extra_symbol_does_not_block_core_index_refresh(market):
         return [{"symbol": s, "last_price": 20} for s in symbols]
 
     quotes.get.side_effect = fetch
+    quotes.get.reset_mock()
     service._fetch_full_market_quotes()
     assert set(CORE_INDEX_SYMBOLS) <= {r["symbol"] for r in captured[0][0]}
 
@@ -179,6 +197,7 @@ def test_unavailable_custom_realtime_source_never_falls_back(market, monkeypatch
     service, quotes, captured = market
     monkeypatch.setattr(preferences, "load", lambda: {"realtime_data_provider": "removed-source"})
     monkeypatch.setattr("app.data_providers.custom.provider_has_dataset", lambda *a: False)
+    quotes.get.reset_mock()
     service._fetch_full_market_quotes()
     quotes.get.assert_not_called()
     quotes.get_by_universes.assert_not_called()
@@ -224,9 +243,9 @@ def test_paused_worker_cannot_be_forced_to_write_by_refresh(market, monkeypatch)
 
 def test_last_fetch_persistence_does_not_change_source_version(monkeypatch, tmp_path):
     monkeypatch.setattr("app.config.settings.data_dir", tmp_path)
-    monkeypatch.setattr(preferences, "load", lambda: {"daily_data_provider": "tickflow", "last_fetch_ms": 100})
+    monkeypatch.setattr(preferences, "load", lambda: {"daily_data_provider": "gxquotes", "last_fetch_ms": 100})
     first = preferences.data_source_stamp()
-    monkeypatch.setattr(preferences, "load", lambda: {"daily_data_provider": "tickflow", "last_fetch_ms": 200})
+    monkeypatch.setattr(preferences, "load", lambda: {"daily_data_provider": "gxquotes", "last_fetch_ms": 200})
     assert preferences.data_source_stamp() == first
     monkeypatch.setattr(preferences, "load", lambda: {"daily_data_provider": "fuyao", "last_fetch_ms": 200})
     assert preferences.data_source_stamp() != first
@@ -243,15 +262,17 @@ def test_source_change_while_fetching_does_not_publish_old_quotes(market, monkey
         return original(**kwargs)
 
     quotes.get.side_effect = changed
+    quotes.get.reset_mock()
     service._fetch_full_market_quotes()
     assert not captured
 
 
 def test_many_visible_symbols_respect_capability_batch_limit(market, monkeypatch):
-    from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
+    from app.data_providers.runtime import Cap, CapabilityLimits, CapabilitySet
 
     service, quotes, _ = market
     service.set_app_state(SimpleNamespace(capabilities=CapabilitySet({Cap.QUOTE_BATCH: CapabilityLimits(batch=2)})))
+    quotes.get.reset_mock()
     service._fetch_full_market_quotes()
     batches = [call.kwargs['symbols'] for call in quotes.get.call_args_list]
     assert len(batches) > 1
@@ -263,11 +284,33 @@ def test_many_visible_symbols_respect_capability_batch_limit(market, monkeypatch
 
 def test_temporarily_unreadable_watchlist_keeps_market_and_detail_demand(market, monkeypatch):
     service, quotes, _ = market
+    quotes.get.reset_mock()
     service._fetch_full_market_quotes()
     path = service._repo.store.data_dir / 'user_data' / 'watchlist.parquet'
     path.parent.mkdir(parents=True)
     path.write_bytes(b'unreadable concurrent replacement')
     monkeypatch.setattr(watchlist, 'list_symbols', Mock(side_effect=OSError('temporarily unavailable')))
     service.subscribe_quotes('detail', ['000300.SH'])
+    quotes.get.reset_mock()
     service._fetch_full_market_quotes()
-    assert {'000985.SH', '000300.SH', '159558.SZ'} <= set(quotes.get.call_args.kwargs['symbols'])
+    assert {'000985.SH', '000300.SH', '159558.SZ'} <= set([s for c in quotes.get.call_args_list for s in c.kwargs['symbols']])
+
+
+def test_etf_only_does_not_fetch_all_stocks(market, monkeypatch):
+    service, quotes, captured = market
+    monkeypatch.setattr(preferences, "get_realtime_pull_stock", lambda: False)
+    monkeypatch.setattr(preferences, "get_realtime_pull_etf", lambda: True)
+    monkeypatch.setattr(service, "_wanted_quotes", lambda: {"stock": set(), "etf": set(), "index": set()})
+    service._fetch_full_market_quotes()
+    quotes.get_by_universes.assert_not_called()
+    symbols = {r["symbol"] for r in captured[0][0]}
+    assert {"159558.SZ", "510300.SH"} <= symbols and "600519.SH" not in symbols
+
+
+def test_failed_snapshot_batches_use_merge_even_without_demand(market, monkeypatch):
+    service, _, captured = market
+    provider = SimpleNamespace(get_realtime=lambda: [{"symbol": "600519.SH", "last_price": 10}],
+                               last_realtime_meta={"failed_batches": 1})
+    monkeypatch.setattr("app.data_providers.custom.get_provider", lambda *a: provider)
+    service._fetch_full_market_quotes()
+    assert "stock" in captured[0][1]["partial_assets"]

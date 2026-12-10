@@ -2,7 +2,7 @@ import json
 import os
 import threading
 from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
+import polars as pl
 import pytest
 import yaml
 from fastapi import FastAPI
@@ -20,6 +21,7 @@ from tivelo_contracts.errors import ErrorCode, TiveloError
 from tivelo_data import DataEngine
 from tivelo_data.providers import FixedSourceResolver, SyncContext, local_context
 
+from app import secrets_store
 from app.api.engine_jobs import router
 from app.config import settings
 from app.data_providers.custom import loader
@@ -38,7 +40,7 @@ from app.services.engine_jobs.preparation_models import (
     DailySymbol,
     RoutedDailyInput,
 )
-from app.services.engine_jobs.routed_daily import open_daily_source
+from app.services.engine_jobs.routed_daily import open_daily_source, open_factor_source
 from app.services.engine_jobs.storage import JobStore
 
 FIELDS = {
@@ -175,6 +177,10 @@ def feed(tmp_path, monkeypatch):
     thread.start()
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(secrets_store, "_cache", None)
+    monkeypatch.setattr(secrets_store, "_cache_sig", None)
+    monkeypatch.delenv("KLINE_API_BASE_URL", raising=False)
+    monkeypatch.setattr(settings, "kline_api_base_url", "")
     monkeypatch.setattr(loader, "_PROVIDERS", {})
     monkeypatch.setattr(loader, "_PLUGIN_STATUS", {})
     monkeypatch.setattr(loader, "_LOAD_ERRORS", [])
@@ -245,6 +251,25 @@ def data_plan(store, spec):
     return provider, engine, engine.plan_sync(spec.request)
 
 
+def gx_capture(feed, monkeypatch):
+    from test_gxquotes_provider import bar, response
+
+    monkeypatch.setenv("KLINE_API_BASE_URL", feed.cfg["url"].removesuffix("/bars"))
+    loader.load_bundled_manifest("gxquotes")
+    preferences.save({"daily_data_provider": "gxquotes"})
+    feed.gx_rows = [
+        dict(bar(20250701000000), OpenPrice=10_010_000, PeriodVolume=1250, PeriodTurnover=131_250_000)
+    ]
+
+    def reply(path, query, headers):
+        if query["Action"] == ["10006"]:
+            return 200, dict(StockCode=["600000"], MarketSN=[1], StockName=["sample"], max=1, start=0)
+        return 200, response(feed.gx_rows, key="DayKLine", code="600000")
+
+    feed.reply = reply
+    return routed().model_copy(update={"expected_provider": "gxquotes"})
+
+
 def factor_input(bars):
     from app.services.engine_jobs.preparation_models import RoutedFactorInput
 
@@ -252,7 +277,7 @@ def factor_input(bars):
     request.update(dataset_id="factors", record_type="adjustment_factor")
     return RoutedFactorInput(
         kind="tsp_factors",
-        expected_provider="tickflow",
+        expected_provider="dividends",
         symbols=bars.symbols,
         representation="cumulative_forward",
         baseline_date="2025-07-01",
@@ -260,16 +285,196 @@ def factor_input(bars):
     )
 
 
+def test_confirmed_empty_is_distinct_from_missing():
+    from app.services.engine_jobs.bao_factors import factor_rows
+
+    assert factor_rows(pl.DataFrame(), set()) == []
+    assert factor_rows(pl.DataFrame(), {"600000.SH"}) == [("600000.SH", None, None)]
+    frame = pl.DataFrame({"symbol": ["600000.SH"], "trade_date": [date(2025, 7, 1)], "ex_factor": [1.25]})
+    assert factor_rows(frame, set()) == [("600000.SH", date(2025, 7, 1), Decimal("1.25"))]
+
+
+def bao_capture(bars):
+    from importlib.util import find_spec
+
+    if find_spec("baostock") is None:
+        pytest.skip("BaoStock runtime lock requires the open-data extra")
+    loader.load_bundled_manifest("baostock")
+    preferences.save({"adj_factor_provider": "baostock"})
+    return factor_input(bars).model_copy(update={"expected_provider": "baostock"})
+
+
+@pytest.mark.parametrize("mode", ["implicit", "empty", "changed", "unavailable", "unregistered", "external"])
+def test_bao_factor_selection_must_be_explicit_and_available(feed, mode, monkeypatch):
+    from app.plugins.baostock import provider
+
+    spec = factor_input(routed()).model_copy(update={"expected_provider": "baostock"})
+    monkeypatch.setattr(provider, "find_spec", lambda _: None if mode == "unavailable" else object())
+    loader.load_bundled_manifest("baostock")
+    if mode != "implicit":
+        preferences.save({"adj_factor_provider": {"empty": "", "changed": "other"}.get(mode, "baostock")})
+    if mode == "unregistered":
+        loader._PROVIDERS.pop("baostock").close()
+    elif mode == "external":
+        loader._PLUGIN_STATUS["baostock"]["origin"] = "external"
+    with pytest.raises(TiveloError) as err:
+        open_factor_source(feed.store, spec)
+    expected = {"changed": ErrorCode.DATA_CONFLICT, "external": ErrorCode.UNSUPPORTED_CAPABILITY}
+    assert err.value.code == expected.get(mode, ErrorCode.SOURCE_UNAVAILABLE)
+
+
+def test_bao_capture_locks_semantics_and_confirms_each_empty_history(feed, monkeypatch):
+    from app.plugins.baostock import session
+    from app.services.engine_jobs.preparation import freeze
+
+    calls = []
+
+    def query(method, *, code, start_date, end_date, cancel):
+        calls.append((code, end_date, cancel))
+        if code == "sz.000001":
+            return []
+        return [
+            dict(code=code, dividOperateDate="2025-06-30", backAdjustFactor="3"),
+            dict(code=code, dividOperateDate="2025-07-01", backAdjustFactor="4"),
+        ]
+
+    monkeypatch.setattr(session, "query", query)
+    spec = bao_capture(routed(symbols=("600000.SH", "000001.SZ")))
+    locked = freeze(feed.store, ResearchNode(node_id="prices", capture=CaptureRequest(datasets=(spec,))))
+    assert set(locked.requirements) == {"tivelo-data", "tivelo-market-cn", "baostock"}
+    assert any(p.name == "baostock" and p.version for p in locked.packages)
+    assert not calls
+    plan = locked.sources[0].plan
+    assert plan.capability.knowledge_basis == "latest_reconstruction"
+    events = spec.model_copy(update={"representation": "event_ratio", "baseline_date": None})
+    provider = open_factor_source(feed.store, events)
+    assert provider.configuration_digest != plan.source_configuration_digest
+    context = local_context()
+    provider.check_ready(context)
+    page = provider.fetch(events.request, None, context)
+    assert [(r.instrument_id, r.value) for r in page.records] == [("security-0", Decimal("1.333333333333"))]
+    assert page.coverage.completed_units == 2
+    assert [(code, end) for code, end, _ in calls] == [("sh.600000", "2025-07-02"), ("sz.000001", "2025-07-02")]
+    assert all(cancel.is_set() for _, _, cancel in calls)
+
+
+@pytest.mark.parametrize("case, code", [
+    ("cancel", ErrorCode.CANCELLED),
+    ("failure", ErrorCode.SOURCE_UNAVAILABLE),
+    ("changed", ErrorCode.DATA_CONFLICT),
+    ("migration", ErrorCode.SOURCE_UNAVAILABLE),
+])
+def test_bao_discards_interrupted_capture_and_closes_handle(feed, monkeypatch, case, code):
+    from app.data_providers.base import ProviderRequestError
+    from app.plugins.baostock import session
+
+    handles = []
+    cancelled = threading.Event()
+
+    def query(method, *, cancel, **kwargs):
+        handles.append(cancel)
+        if case == "cancel":
+            cancelled.set()
+        elif case == "failure":
+            raise ProviderRequestError("private")
+        elif case == "migration":
+            preferences.save({"provider_routes_version": 2})
+        else:
+            preferences.save({"adj_factor_provider": "other"})
+        return []
+
+    monkeypatch.setattr(session, "query", query)
+    spec = bao_capture(routed())
+    provider = open_factor_source(feed.store, spec)
+    engine = DataEngine(feed.store.path("data"), FixedSourceResolver(provider, provider.configuration_digest))
+    context = SyncContext(local_context().resolve_credentials, cancelled.is_set, lambda *_: None)
+    with pytest.raises(TiveloError) as error:
+        engine.sync(engine.plan_sync(spec.request), context)
+    assert error.value.code == code
+    assert "private" not in str(error.value)
+    assert len(handles) == 1 and handles[0].is_set()
+
+
+@pytest.mark.parametrize("status, expected", [
+    ("blocked", ErrorCode.CANCELLED),
+    ("10001001", ErrorCode.AUTHENTICATION_FAILED),
+    ("10001006", ErrorCode.AUTHENTICATION_FAILED),
+    ("10001005", ErrorCode.RATE_LIMITED),
+    ("10005001", ErrorCode.SOURCE_UNAVAILABLE),
+])
+def test_bao_isolated_sdk_interruption_and_result_codes(feed, monkeypatch, tmp_path, status, expected):
+    import psutil
+
+    spec = bao_capture(routed())
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setenv("BAO_TEST_RESULT", status)
+    (tmp_path / "baostock.py").write_text(
+        """
+import os
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+status = os.environ["BAO_TEST_RESULT"]
+
+def login():
+    return SimpleNamespace(error_code=status if status == "10001005" else "0")
+
+def query_adjust_factor(**params):
+    if status == "blocked":
+        pid = Path(__file__).with_suffix(".pid")
+        pid.with_suffix(".tmp").write_text(str(os.getpid()))
+        pid.with_suffix(".tmp").replace(pid)
+        time.sleep(3)
+        Path(__file__).with_suffix(".finished").touch()
+    return SimpleNamespace(error_code=status, error_msg="private")
+
+def logout():
+    pass
+""", encoding="utf-8")
+    marker = tmp_path / "baostock.pid"
+    context = SyncContext(local_context().resolve_credentials, marker.exists, lambda *_: None)
+    provider = open_factor_source(feed.store, spec)
+    engine = DataEngine(feed.store.path("data"), FixedSourceResolver(provider, provider.configuration_digest))
+    with pytest.raises(TiveloError) as error:
+        engine.sync(engine.plan_sync(spec.request), context)
+    assert error.value.code == expected
+    assert "private" not in str(error.value)
+    if status == "blocked":
+        assert not (tmp_path / "baostock.finished").exists()
+        assert not psutil.pid_exists(int(marker.read_text()))
+
+
+@pytest.mark.parametrize("case", ["untyped_empty", "null_day", "zero", "outside", "wrong_symbol"])
+def test_bao_invalid_responses_never_confirm_empty(feed, monkeypatch, case):
+    from app.plugins.baostock.provider import Provider
+
+    frame = pl.DataFrame({
+        "symbol": ["000001.SZ" if case == "wrong_symbol" else "600000.SH"],
+        "trade_date": [{"null_day": None, "outside": date(2025, 7, 3)}.get(case, date(2025, 7, 2))],
+        "ex_factor": [0.0 if case == "zero" else 1.25],
+    }, schema_overrides={"trade_date": pl.Date})
+    if case == "untyped_empty":
+        frame = pl.DataFrame()
+    monkeypatch.setattr(Provider, "get_adj_factors", lambda *args, **kwargs: frame)
+    spec = bao_capture(routed())
+    provider = open_factor_source(feed.store, spec)
+    engine = DataEngine(feed.store.path("data"), FixedSourceResolver(provider, provider.configuration_digest))
+    with pytest.raises(TiveloError) as err:
+        engine.sync(engine.plan_sync(spec.request))
+    assert err.value.code == (
+        ErrorCode.DATA_CONFLICT if case in ("outside", "wrong_symbol") else ErrorCode.CONTRACT_INVALID
+    )
+
+
 def test_routed_factor_permission_and_source_change(feed):
     from app.services.engine_jobs.preparation import source_provider
-    from app.tickflow import policy
-    from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
 
     spec = factor_input(routed())
-    policy._persist(CapabilitySet({Cap.KLINE_DAILY_BATCH: CapabilityLimits(batch=10)}), "Free")
+    old = spec.model_copy(update={"expected_provider": "tickflow"})
     with pytest.raises(TiveloError) as denied:
-        source_provider(feed.store, spec)
-    assert denied.value.code == ErrorCode.UNSUPPORTED_CAPABILITY
+        source_provider(feed.store, old)
+    assert denied.value.code == ErrorCode.SOURCE_UNAVAILABLE
     preferences.save({"adj_factor_provider": "missing_plugin"})
     assert preferences.get_adj_factor_provider() == "missing_plugin"
     with pytest.raises(TiveloError) as changed:
@@ -312,7 +517,24 @@ def test_prior_data_release_keeps_bundled_daily_if_factor_adapter_is_missing(
         daily.close()
 
 
-@pytest.mark.parametrize("factor_source", ["tickflow", "dividends", "fuyao", "tdxquant"])
+def _offline_bao_worker(task, events, cancel):
+    from unittest.mock import patch
+
+    from app.backtest.worker import _worker_entry
+    from app.plugins.baostock import session
+
+    def query(method, *, code, start_date, end_date, cancel):
+        assert code == "sh.600000" and end_date == "2025-07-03"
+        return [
+            dict(code=code, dividOperateDate=f"2025-07-0{day}", backAdjustFactor=value)
+            for day, value in [(1, "1"), (2, "2"), (3, "2.5")]
+        ]
+
+    with patch.object(session, "query", query):
+        _worker_entry(task, events, cancel)
+
+
+@pytest.mark.parametrize("factor_source", ["dividends", "fuyao", "tdxquant", "baostock"])
 def test_different_daily_and_factor_sources_reach_both_free_views_through_workers(
     feed, monkeypatch, factor_source
 ):
@@ -321,17 +543,28 @@ def test_different_daily_and_factor_sources_reach_both_free_views_through_worker
     from tivelo_contracts.data import HistoryQuery
     from tivelo_contracts.execution import PriceViewSpec
 
-    from app import secrets_store
     from app.services import heavy_job_limiter
-    from app.tickflow import policy
-    from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
 
     monkeypatch.setattr(heavy_job_limiter, "_memory_admission_ok", lambda: True)
     bars = routed(end="2025-07-03T16:00:00Z")
     factors = factor_input(bars).model_copy(update={"expected_provider": factor_source})
     endpoint = feed.cfg["url"].removesuffix("/bars")
     paths_expected = ["/bars"]
-    if factor_source in ("fuyao", "tdxquant"):
+    if factor_source == "baostock":
+        from test_gxquotes_provider import bar
+
+        from app.backtest import worker
+
+        gx_capture(feed, monkeypatch)
+        bars = bars.model_copy(update={"expected_provider": "gxquotes"})
+        feed.gx_rows = [
+            dict(bar(20250700000000 + day * 1000000, price), OpenPrice=price, HighPrice=price, LowPrice=price)
+            for day, price in [(1, 10_000_000), (2, 5_500_000), (3, 4_800_000)]
+        ]
+        factors = bao_capture(bars)
+        monkeypatch.setattr(worker, "_worker_entry", _offline_bao_worker)
+        paths_expected = []
+    elif factor_source in ("fuyao", "tdxquant"):
         from app.data_providers.custom.loader import load_bundled_manifest
         from app.services.engine_jobs.preparation import source_provider
 
@@ -367,15 +600,6 @@ def test_different_daily_and_factor_sources_reach_both_free_views_through_worker
             log, data = install_tdx_transport(feed.store.data_dir, monkeypatch, {})
             data.write_text(json.dumps(tdx_replies()))
         load_bundled_manifest(factor_source)
-    elif factor_source == "tickflow":
-        # An explicitly granted capability also works below the standard tier label.
-        policy._persist(
-            CapabilitySet({Cap.ADJ_FACTOR: CapabilityLimits(rpm=30, batch=50)}), "Free + adj_factor"
-        )
-        secrets_store.save(
-            {"tickflow_base_url": endpoint, "tickflow_api_key": "fixture-factor-key"}
-        )
-        paths_expected.append("/v1/klines/ex-factors")
     else:
         from app.api.settings import CustomSourceIn
 
@@ -437,16 +661,6 @@ def test_different_daily_and_factor_sources_reach_both_free_views_through_worker
                         "item": raw_bars(),
                     },
                 }
-        if path == "/v1/klines/ex-factors":
-            assert headers.get("x-api-key") == "fixture-factor-key"
-            return 200, {
-                "data": {
-                    "600000.SH": [
-                        {"timestamp": 1751385600000, "ex_factor": 2},
-                        {"timestamp": 1751472000000, "ex_factor": 1.25},
-                    ]
-                }
-            }
         if path == "/events":
             assert not headers.get("x-api-key")
             return 200, {
@@ -469,7 +683,8 @@ def test_different_daily_and_factor_sources_reach_both_free_views_through_worker
             }
         }
 
-    feed.reply = reply
+    if factor_source != "baostock":
+        feed.reply = reply
     job = JobRequest(
         idempotency_key="two-routed-sources",
         nodes=(ResearchNode(node_id="prices", capture=CaptureRequest(datasets=(factors, bars))),),
@@ -535,7 +750,7 @@ def test_different_daily_and_factor_sources_reach_both_free_views_through_worker
                 assert not reader.factors(q.model_copy(update={"as_of": scope.end}))
                 assert [p.value for p in points] == [1, 2, Decimal("2.5")]
                 assert {p.source_id for p in points} == {factor_source}
-                assert {bar.source_id for bar in prices} == {"desk"}
+                assert {bar.source_id for bar in prices} == {bars.expected_provider}
                 for mode, index, closes in (
                     ("qfq", -1, ["4", "4.4", "4.8"]),
                     ("hfq", 0, ["10", "11", "12"]),
@@ -562,11 +777,12 @@ def test_different_daily_and_factor_sources_reach_both_free_views_through_worker
         assert manager.shutdown()
 
 
-def test_missing_plugin_cannot_be_replaced_by_tickflow_in_a_frozen_capture(feed):
+def test_missing_plugin_and_retired_input_never_open_in_a_frozen_capture(feed):
     preferences.save({"daily_data_provider": "temporarily_missing_plugin"})
     assert preferences.get_daily_data_provider() == "temporarily_missing_plugin"
     for expected, code in (
-        ("tickflow", ErrorCode.DATA_CONFLICT),
+        ("tickflow", ErrorCode.SOURCE_UNAVAILABLE),
+        ("other", ErrorCode.DATA_CONFLICT),
         ("temporarily_missing_plugin", ErrorCode.SOURCE_UNAVAILABLE),
     ):
         with pytest.raises(TiveloError) as error:
@@ -584,28 +800,26 @@ def test_daily_requires_explicit_source_before_default_adapter(feed, monkeypatch
     preferences._path().write_text(json.dumps({"daily_data_provider": selection}))
     preferences._invalidate_cache()
     calls = []
-    monkeypatch.setattr(routed_daily, "_tickflow_source", lambda source: calls.append(source))
+    monkeypatch.setattr(routed_daily.custom_sources, "get_provider", lambda source: calls.append(source))
     with pytest.raises(TiveloError) as error:
-        open_daily_source(feed.store, routed().model_copy(update={"expected_provider": "tickflow"}))
+        open_daily_source(feed.store, routed().model_copy(update={"expected_provider": "gxquotes"}))
     assert error.value.code == ErrorCode.SOURCE_UNAVAILABLE
     assert not calls and not feed.calls
 
 
 @pytest.mark.parametrize("mode", ["missing_selection", "external", "missing_plugin", "changed"])
 def test_daily_gate_api_explains_failure_without_fetch_or_cache(feed, monkeypatch, mode):
-    from app.services.engine_jobs import routed_daily
 
     def forbidden(*args, **kwargs):
         pytest.fail("Rejected daily input must not open another source or local cache")
 
-    monkeypatch.setattr(routed_daily, "_tickflow_source", forbidden)
     monkeypatch.setattr("tivelo_data.repository_daily.RepositoryDailyProvider", forbidden)
     spec = routed()
     expected_code = "SOURCE_UNAVAILABLE"
     if mode == "missing_selection":
         preferences._path().write_text("{}")
         preferences._invalidate_cache()
-        spec = spec.model_copy(update={"expected_provider": "tickflow"})
+        spec = spec.model_copy(update={"expected_provider": "gxquotes"})
         message = "请先在数据源设置中明确选择日 K 来源"
     elif mode == "external":
         # Python providers use the managed handle's builtin flag, including external packages.
@@ -620,7 +834,7 @@ def test_daily_gate_api_explains_failure_without_fetch_or_cache(feed, monkeypatc
         spec = spec.model_copy(update={"expected_provider": "missing_plugin"})
         message = "所选日 K 来源不可用"
     else:
-        preferences.save({"daily_data_provider": "tickflow"})
+        preferences.save({"daily_data_provider": "other"})
         expected_code = "DATA_CONFLICT"
         message = "日 K 来源已变更"
     request = JobRequest(
@@ -672,8 +886,9 @@ def test_standalone_and_workbench_lock_the_same_source_declaration(feed, tmp_pat
     assert not root.exists() and not feed.calls
 
 
-def test_routed_daily_preserves_market_units_visibility_and_gaps(feed):
-    spec = routed()
+@pytest.mark.parametrize("source", ["desk", pytest.param("gxquotes", id="gx_capture")])
+def test_routed_daily_preserves_market_units_visibility_and_gaps(feed, monkeypatch, source):
+    spec = gx_capture(feed, monkeypatch) if source == "gxquotes" else routed()
     _, engine, plan = data_plan(feed.store, spec)
     before = datetime.now(UTC)
     candidate = engine.sync(plan)
@@ -688,9 +903,15 @@ def test_routed_daily_preserves_market_units_visibility_and_gaps(feed):
     assert coverage.issues[0].reason == "missing"
     assert "2025-07-02" in coverage.issues[0].detail
     assert version.contents.knowledge_basis == "latest_reconstruction"
-    assert len(feed.calls) == 1 and feed.calls[0]["symbols"] == ["600000.SH"]
-    assert feed.calls[0]["start_time"] == ["2025-07-01T00:00:00"]
-    assert feed.calls[0]["end_time"] == ["2025-07-02T23:59:59.999999"]
+    if source == "gxquotes":
+        assert [call["Action"] for call in feed.calls] == [["10006"], ["10002"]]
+        assert feed.calls[1]["begindate"] == ["20250701"]
+        assert feed.calls[1]["enddate"] == ["20250702"]
+        assert feed.calls[1]["cqtype"] == ["0"]
+    else:
+        assert len(feed.calls) == 1 and feed.calls[0]["symbols"] == ["600000.SH"]
+        assert feed.calls[0]["start_time"] == ["2025-07-01T00:00:00"]
+        assert feed.calls[0]["end_time"] == ["2025-07-02T23:59:59.999999"]
     snapshot = engine.create_snapshot((version.version_id,))
     with engine.open_reader(snapshot.snapshot_id) as reader:
         query = BarQuery(
@@ -710,6 +931,7 @@ def test_routed_daily_preserves_market_units_visibility_and_gaps(feed):
         "CNY",
     )
     assert bar.available_at == bar.ingested_at and before <= bar.ingested_at <= after
+    assert (bar.source_id, bar.price_basis, bar.quantity_unit) == (source, "raw", "share")
     assert (bar.bar_start.hour, bar.bar_start.minute, bar.bar_end.hour, bar.bar_end.minute) == (
         1,
         30,
@@ -739,6 +961,115 @@ def test_routed_daily_empty_and_invalid_observations(feed, rows):
         assert coverage.status == "empty" and coverage.issues[0].reason == "missing"
 
 
+def test_gx_capture_locks_gateway_and_dependencies(feed, monkeypatch):
+    from app.services.engine_jobs.preparation import freeze
+
+    spec = gx_capture(feed, monkeypatch)
+    locked = freeze(feed.store, ResearchNode(node_id="daily", capture=CaptureRequest(datasets=(spec,))))
+    assert set(locked.requirements) == {"tivelo-data", "tivelo-market-cn", "httpx"}
+    assert "127.0.0.1" not in locked.model_dump_json()
+    original = locked.sources[0].plan
+    provider, engine, plan = data_plan(feed.store, spec)
+    assert plan == original
+    monkeypatch.setenv("KLINE_API_BASE_URL", "https://sample.invalid")
+    with pytest.raises(TiveloError) as error:
+        engine.sync(original)
+    assert error.value.code == ErrorCode.DATA_CONFLICT
+    provider.close()
+    changed, engine, plan = data_plan(feed.store, spec)
+    assert plan.plan_id != original.plan_id and "sample.invalid" not in plan.model_dump_json()
+    with pytest.raises(TiveloError) as error:
+        engine.sync(original)
+    assert error.value.code == ErrorCode.DATA_CONFLICT
+    changed.close()
+    assert not feed.calls
+
+
+def test_gx_requires_selection_even_with_usable_default(feed, monkeypatch):
+    spec = gx_capture(feed, monkeypatch)
+    preferences.save({"daily_data_provider": ""})
+    with pytest.raises(TiveloError) as error:
+        open_daily_source(feed.store, spec)
+    assert error.value.code == ErrorCode.SOURCE_UNAVAILABLE and not feed.calls
+
+
+def test_gx_capture_rejects_retired_gateway_alias_before_connection(feed, monkeypatch):
+    import socket
+
+    spec = gx_capture(feed, monkeypatch)
+    _, engine, plan = data_plan(feed.store, spec)
+    monkeypatch.setattr(
+        socket, "getaddrinfo",
+        lambda host, port, **kw: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "api.tickflow.org", ("127.0.0.1", port))
+        ],
+    )
+    with pytest.raises(TiveloError) as error:
+        engine.sync(plan)
+    assert error.value.code == ErrorCode.SOURCE_UNAVAILABLE and not feed.calls
+
+
+@pytest.mark.parametrize(
+    "status,code",
+    [
+        (401, ErrorCode.AUTHENTICATION_FAILED),
+        (403, ErrorCode.AUTHENTICATION_FAILED),
+        (429, ErrorCode.RATE_LIMITED),
+    ],
+)
+def test_gx_capture_reports_http_refusal(feed, monkeypatch, status, code):
+    spec = gx_capture(feed, monkeypatch)
+    feed.reply = lambda *_: (status, {"message": "private"})
+    _, engine, plan = data_plan(feed.store, spec)
+    with pytest.raises(TiveloError) as error:
+        engine.sync(plan)
+    assert error.value.code == code and len(feed.calls) == 1
+    assert "private" not in str(error.value)
+
+
+@pytest.mark.parametrize("action", ["10006", "10002"])
+def test_gx_capture_guards_each_request_against_route_changes(feed, monkeypatch, action):
+    spec = gx_capture(feed, monkeypatch)
+    reply = feed.reply
+
+    def switch_while_replying(path, query, headers):
+        if query["Action"] == [action]:
+            preferences.save({"daily_data_provider": "desk"})
+        return reply(path, query, headers)
+
+    feed.reply = switch_while_replying
+    _, engine, plan = data_plan(feed.store, spec)
+    with pytest.raises(TiveloError) as error:
+        engine.sync(plan)
+    assert error.value.code == ErrorCode.DATA_CONFLICT
+    assert len(feed.calls) == (1 if action == "10006" else 2)
+
+
+@pytest.mark.parametrize("case", ["duplicate", "out_of_range", "zero_price", "empty", "wrong_symbol"])
+def test_gx_capture_rejects_bad_gateway_data_and_counts_empty(feed, monkeypatch, case):
+    spec = gx_capture(feed, monkeypatch)
+    if case == "duplicate":
+        feed.gx_rows *= 2
+    elif case == "out_of_range":
+        feed.gx_rows[0]["Time"] = 20250703000000
+    elif case == "zero_price":
+        feed.gx_rows[0]["LowPrice"] = 0
+    elif case == "empty":
+        feed.gx_rows.clear()
+    else:
+        feed.reply = lambda *_: (
+            200, dict(StockCode=["000001"], MarketSN=[0], StockName=["sample"], max=1, start=0)
+        )
+    _, engine, plan = data_plan(feed.store, spec)
+    if case == "empty":
+        coverage = engine.sync(plan).version.contents.coverage
+        assert (coverage.status, coverage.completed_units, coverage.requested_units) == ("empty", 0, 2)
+        assert coverage.issues[0].reason == "missing"
+    else:
+        with pytest.raises(TiveloError):
+            engine.sync(plan)
+
+
 def test_source_change_and_cancellation_before_network(feed):
     spec = routed()
     provider, _, original = data_plan(feed.store, spec)
@@ -764,7 +1095,7 @@ def test_source_change_and_cancellation_before_network(feed):
     with pytest.raises(TiveloError) as error:
         open_daily_source(feed.store, spec)
     assert error.value.code == ErrorCode.PRICE_BASIS_UNPROVEN
-    preferences.save({"daily_data_provider": "tickflow"})
+    preferences.save({"daily_data_provider": "other"})
     with pytest.raises(TiveloError) as error:
         open_daily_source(feed.store, spec)
     assert error.value.code == ErrorCode.DATA_CONFLICT
@@ -789,7 +1120,7 @@ def _loopback_fuyao_worker(task, events, cancel):
         _worker_entry(task, events, cancel)
 
 
-@pytest.mark.parametrize("source_name", ["desk", "tickflow", "fuyao", "tdxquant"])
+@pytest.mark.parametrize("source_name", ["desk", "fuyao", "tdxquant", "gxquotes"])
 def test_capture_through_api_spawn_and_export(feed, monkeypatch, source_name):
     import app.services.heavy_job_limiter as limiter
 
@@ -801,35 +1132,10 @@ def test_capture_through_api_spawn_and_export(feed, monkeypatch, source_name):
     app.state.engine_job_manager = manager
     spec = routed()
     expected_volume = Decimal("1250")
-    if source_name == "tickflow":
+    if source_name == "desk":
         from test_source_packages import CODE, bundle, install
-        from tivelo_data.tickflow_daily import TickFlowDailyConfig, TickFlowDailyProvider
 
         from app.data_providers.custom import packages
-        from app.services.engine_jobs.preparation import source_provider
-
-        preferences.save({"daily_data_provider": source_name})
-        endpoint = feed.cfg["url"].removesuffix("/bars")
-        monkeypatch.setattr(settings, "tickflow_api_key", "")
-        monkeypatch.setenv("TICKFLOW_API_KEY", "")
-        monkeypatch.setenv("TICKFLOW_FREE_BASE_URL", endpoint)
-        spec = spec.model_copy(update={"expected_provider": source_name})
-        standalone = TickFlowDailyProvider(spec, TickFlowDailyConfig(endpoint=endpoint))
-        hosted = source_provider(feed.store, spec)
-        assert standalone.configuration_digest == hosted.configuration_digest
-        assert standalone.describe() == hosted.describe()
-        feed.sdk_data = {
-            "600000.SH": {
-                "timestamp": [1751299200000],
-                "open": [10.01],
-                "high": [11],
-                "low": [10],
-                "close": [10.5],
-                "volume": [12],
-                "amount": [12600],
-            }
-        }
-        expected_volume = Decimal("1200")
         # A separate, already-installed v1 plugin has an upgrade pending a TSP restart.
         load_log = feed.store.data_dir / "provider-imports.txt"
         tracked = (
@@ -841,6 +1147,8 @@ def test_capture_through_api_spawn_and_export(feed, monkeypatch, source_name):
         previous_loads = load_log.read_text()
         installed = packages.read_state("demo_source")
         assert installed["active"] == "1.0.0" and installed["pending"] == "2.0.0"
+    elif source_name == "gxquotes":
+        spec = gx_capture(feed, monkeypatch)
     elif source_name in ("fuyao", "tdxquant"):
         from app.data_providers.custom.loader import load_bundled_manifest
         from app.services.engine_jobs.preparation import source_provider
@@ -958,7 +1266,7 @@ def test_capture_through_api_spawn_and_export(feed, monkeypatch, source_name):
                 == info["snapshot_id"]
             )
             assert api.get(job_url + "/reports/prices").status_code == 404
-            if source_name == "tickflow":
+            if source_name == "desk":
                 assert packages.read_state("demo_source") == installed
                 assert load_log.read_text() == previous_loads
             assert api.get(job_url + "/snapshots/impostor").status_code == 404
@@ -979,6 +1287,8 @@ def test_capture_through_api_spawn_and_export(feed, monkeypatch, source_name):
                     "none",
                     2,
                 ]
+            elif source_name == "gxquotes":
+                assert [call["Action"] for call in feed.calls] == [["10006"], ["10002"]]
             else:
                 assert len(feed.calls) == 1
     finally:
@@ -1070,13 +1380,15 @@ def test_intraday_window_cannot_be_published_as_a_complete_daily_session(feed, s
     assert error.value.code == ErrorCode.DATA_COVERAGE_INSUFFICIENT and not feed.calls
 
 
-@pytest.mark.parametrize("factors", [False, True])
-def test_client_cannot_upgrade_source_provenance_or_start_strict_run(feed, factors):
+@pytest.mark.parametrize("kind", ["desk", "gxquotes", "factors"])
+def test_client_cannot_upgrade_source_provenance_or_start_strict_run(feed, monkeypatch, kind):
     from app.services.engine_jobs.artifacts import freeze_request
     from app.services.engine_jobs.preparation_models import PreparationRequest
     from app.services.engine_jobs.storage import JobError
 
-    source = factor_input(routed()) if factors else routed()
+    source = gx_capture(feed, monkeypatch) if kind == "gxquotes" else routed()
+    if kind == "factors":
+        source = factor_input(source)
     with pytest.raises(ValidationError):
         type(source).model_validate(
             {**source.model_dump(), "knowledge_basis": "historical_versions"}
@@ -1143,22 +1455,36 @@ def test_new_observation_needed_only_for_unsealed_live_sync(feed):
         assert manager.shutdown()
 
 
-def test_retry_after_publication_failure_reuses_sealed_facts(feed):
+@pytest.mark.parametrize("kind", ["daily", "baostock"])
+def test_retry_after_publication_failure_reuses_sealed_facts(feed, monkeypatch, kind):
     from test_engine_jobs import drain, inline_worker
 
     from app.backtest.worker import BacktestWorkerError
     from app.services.engine_jobs.models import stages
 
     fail = True
+    supervised = []
 
     def runner(task, *args, **kwargs):
         nonlocal fail
+        if task["node_id"] == "prices.sync_00":
+            supervised.append(task["native_data"])
         if task["node_id"] == "prices.publish_00" and fail:
             fail = False
             raise BacktestWorkerError("test publication interruption", code="RESOURCE_LIMIT")
         return inline_worker(task, *args, **kwargs)
 
-    capture = CaptureRequest(datasets=(routed(),))
+    source = routed()
+    if kind == "baostock":
+        from app.plugins.baostock import session
+
+        def query(method, **kwargs):
+            feed.calls.append(method)
+            return []
+
+        monkeypatch.setattr(session, "query", query)
+        source = bao_capture(source)
+    capture = CaptureRequest(datasets=(source,))
     request = JobRequest(
         idempotency_key="reuse-capture", nodes=(ResearchNode(node_id="prices", capture=capture),)
     )
@@ -1167,8 +1493,9 @@ def test_retry_after_publication_failure_reuses_sealed_facts(feed):
         job_id = manager.submit(request)["job_id"]
         first = drain(manager, job_id)
         assert first["nodes"]["prices.sync_00"]["status"] == "succeeded"
+        assert supervised == [kind == "baostock"]
         assert first["status"] == "failed" and len(feed.calls) == 1
-        preferences.save({"daily_data_provider": "tickflow"})
+        preferences.save({"daily_data_provider": "tickflow", "adj_factor_provider": "other"})
         manager.retry(job_id)
         done = drain(manager, job_id)
         assert done["status"] == "succeeded" and len(feed.calls) == 1

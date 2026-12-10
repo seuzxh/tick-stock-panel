@@ -53,6 +53,7 @@ from app.api import (
     watchlist,
 )
 from app.api import auth as auth_api
+from app.api import gxquotes as gxquotes_api
 from app.api import settings as settings_api
 from app.api import upgrade_guard as upgrade_guard_api
 from app.api.routes import router as core_router
@@ -73,9 +74,8 @@ from app.services.mining_process_lock import MiningProcessLock, MiningProcessLoc
 from app.services.quote_service import QuoteService
 from app.services.shared_work import WorkBusyError
 from app.startup_diagnostics import startup_phase
-from app.tickflow import client as tf_client
-from app.tickflow.policy import detect_capabilities
-from app.tickflow.repository import DataStore, KlineRepository
+from app.data_providers.runtime import detect_capabilities
+from app.market_repository import DataStore, KlineRepository
 
 logging.basicConfig(
     level=settings.log_level,
@@ -97,8 +97,7 @@ if not getattr(sys, "frozen", False):
 @asynccontextmanager
 async def _application_lifespan(app: FastAPI):
     logger.info(
-        "Tick Stock Panel v%s starting (mode=%s)",
-        __version__, tf_client.current_mode(),
+        "Tick Stock Panel v%s starting", __version__,
     )
 
     # 同步路由线程池容量: Starlette 默认 40, 本地多标签页/自动刷新与长计算
@@ -124,7 +123,9 @@ async def _application_lifespan(app: FastAPI):
 
     # 数据层
     with startup_phase(logger, "data store initialization"):
-        store = DataStore()
+        store = DataStore(defer_database=True)
+    from app.services.provider_routing import initialize_routes
+    initialize_routes(store.data_dir)
     with startup_phase(logger, "repository initialization"):
         repo = KlineRepository(store)
     app.state.datastore = store
@@ -194,7 +195,7 @@ async def _application_lifespan(app: FastAPI):
     # instruments/index/ETF 仍同步 (毫秒级)。应用立即 ready, 指标算完后自动替换。
     repo.refresh_cache(background=True)
 
-    # 自定义数据源配置(可选): 失败只记录错误, 不影响 TickFlow 基准路径。
+    # 在读取运行时能力之前装载各数据源。
     try:
         from app.data_providers import custom as custom_sources
         custom_sources.load_all()
@@ -578,7 +579,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Tick Stock Panel",
     version=__version__,
-    description="A 股策略 + 回测面板 — TickFlow 适配",
+    description="A 股策略 + 回测面板",
     lifespan=lifespan,
 )
 
@@ -748,6 +749,7 @@ app.include_router(financials.router)
 app.include_router(stock_analysis.router)
 app.include_router(market_recap.router)
 app.include_router(settings_api.router)
+app.include_router(gxquotes_api.router)
 app.include_router(upgrade_guard_api.router)
 app.include_router(strategy.router)
 app.include_router(strategy_pool.router)
@@ -773,7 +775,7 @@ app.state.extension_load_errors = extension_load_errors
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
-from app.tickflow.capabilities import CapabilityDenied
+from app.data_providers.runtime import CapabilityDenied
 
 
 @app.get("/api/openapi.json", include_in_schema=False)

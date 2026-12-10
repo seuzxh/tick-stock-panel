@@ -22,6 +22,7 @@ from app.extensions.contracts import (
 from app.market_time import CN_TZ, cn_now, cn_today
 from app.market_time import cn_today as _real_cn_today
 from app.services.ext_data import (
+    MARKET_NEWS_COLLECTOR,
     SCHEDULE_TIME_RE,
     ExtConfig,
     ExtConfigStore,
@@ -53,7 +54,7 @@ def outbound_headers(user_headers: dict[str, str] | None = None) -> dict[str, st
     """扩展数据出站请求的默认标识头。
 
     默认携带 User-Agent: tsp/<版本> 与 X-TSP-Client: tick-stock-panel,
-    供服务端 (如 tickflow-hub) 识别本项目的请求。用户在拉取配置里显式
+    供服务端识别本项目的请求。用户在拉取配置里显式
     设置的同名头优先 (大小写不敏感), 不被标识头覆盖。
     """
     from app import __version__
@@ -507,6 +508,12 @@ async def run_collector(
     from app.extensions.market_access import CoreMarketAccess
 
     repo = getattr(state, "repo", None)
+    params = dict(pull.collector_params or {})
+    cancel = None
+    if pull.collector == MARKET_NEWS_COLLECTOR:
+        # wait_for 无法中断工作线程，通知采集器停止当前 SDK 进程和后续证券请求。
+        cancel = threading.Event()
+        params["_cancel"] = cancel
     ctx = ExtCollectorContext(
         api_version=BACKEND_EXTENSION_API_VERSION,
         data_dir=Path(data_dir),
@@ -514,14 +521,18 @@ async def run_collector(
         config_id=config.id,
         repository=repo,
         is_test=is_test,
-        params=dict(pull.collector_params or {}),
+        params=params,
         market=CoreMarketAccess(Path(data_dir), repo),
     )
     timeout = pull.timeout_seconds or 30
-    result = await asyncio.wait_for(
-        asyncio.to_thread(registered.implementation.collect, ctx),
-        timeout=timeout,
-    )
+    try:
+        result = await asyncio.wait_for(
+            asyncio.to_thread(registered.implementation.collect, ctx),
+            timeout=timeout,
+        )
+    finally:
+        if cancel is not None:
+            cancel.set()
     if not isinstance(result, ExtCollectorResult):
         raise TypeError(
             f"采集器 '{pull.collector}' 返回类型错误: 期望 ExtCollectorResult, 实际 {type(result).__name__}"
@@ -565,16 +576,29 @@ async def fetch_and_ingest(
         rows = list(result.rows)
         if not rows and not result.allow_empty:
             raise ValueError(result.message or "采集到的行数为 0")
-        n = await run_ext_data_io(
-            rows_to_parquet,
-            rows,
-            config,
-            data_dir,
-            snapshot_date=day,
-            keep_strategy_cache=keep_strategy_cache,
-            allow_empty=result.allow_empty,
-            replace_partition=result.replace_partition,
-        )
+        if pull.collector == "auction_scan.market_925":
+            from app.services.auction_scan_context import publish_scan
+
+            n = await run_ext_data_io(
+                publish_scan, result, config, Path(data_dir), day,
+                keep_strategy_cache=keep_strategy_cache,
+            )
+            return PullOutcome(n, day.isoformat(), status="success", message=result.message)
+        if pull.collector == MARKET_NEWS_COLLECTOR:
+            # 滚动窗口可能同时包含多天的事件。按发布时间落盘，跨日重拉仍命中原事件。
+            partitions: dict[date, list[dict]] = {}
+            for row in rows:
+                published = date.fromisoformat(row["published_at"][:10])
+                partitions.setdefault(published, []).append(row)
+        else:
+            partitions = {day: rows}
+        n = 0
+        for partition, batch in partitions.items():
+            n += await run_ext_data_io(
+                rows_to_parquet, batch, config, data_dir, snapshot_date=partition,
+                keep_strategy_cache=keep_strategy_cache, allow_empty=result.allow_empty,
+                replace_partition=result.replace_partition,
+            )
         if result.partial_errors:
             err_summary = "; ".join(result.partial_errors[:3])
             base_msg = result.message or f"{n} rows @ {day.isoformat()}"
@@ -698,9 +722,12 @@ async def _backfill_history(
     if config.mode != "timeseries":
         raise ValueError("仅 timeseries 模式支持历史回补 (snapshot 无历史概念)")
     pull = config.pull
-    if not pull or not pull.url:
+    news = pull is not None and pull.collector == MARKET_NEWS_COLLECTOR
+    if news and (pull.collector_params or {}).get("kind", config.id) != "announcements":
+        raise ValueError("滚动资讯只能采集当前可见记录，不支持历史回补")
+    if not pull or not (pull.url or news):
         raise ValueError("拉取未配置或 URL 为空")
-    if not pull.date_param:
+    if not news and not pull.date_param:
         raise ValueError("接口未配置日期参数 (date_param) —— 需接口支持 ?日期参数= 历史查询")
     if start > end:
         raise ValueError("开始日期不能晚于结束日期")
@@ -709,30 +736,71 @@ async def _backfill_history(
 
     from app.services.dragon_tiger import _local_trading_days
 
-    days = [d for d in await run_ext_data_io(_local_trading_days, data_dir) if start <= d <= end]
+    if news:
+        # 休市日也可能披露公告。已有分区可能只含上次部分成功的证券，重试按事件合并。
+        days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
+    else:
+        days = [d for d in await run_ext_data_io(_local_trading_days, data_dir) if start <= d <= end]
     if not days:
         raise ValueError("范围内无本地交易日 (需先同步日K以确定交易日历)")
 
     fetched = skipped = empty = 0
     rows_written = 0
     failed: list[dict] = []
+    from app.plugins.sdk_worker import SDKRequestError
+
     consecutive_429 = 0  # 连续限流天数 (重试成功即清零); 达到阈值中止本次回补
     for i, d in enumerate(days):
         part = _day_partition(data_dir, config.id, d)
-        if part.exists():
+        if not news and part.exists():
             skipped += 1
             continue
         try:
-            rows = await fetch_rows_for_date(config, d)
-            consecutive_429 = 0
-            if not rows:
-                empty += 1  # 该日无数据 (服务端未归档), 不是错误
+            if news:
+                # Retry the collector, never the URL-only request path. A
+                # partial first pass has already merged its successful events.
+                for attempt in range(2):
+                    try:
+                        outcome = await fetch_and_ingest(config, data_dir, d)
+                        limited = any("(429)" in msg for msg in outcome.partial_errors)
+                    except SDKRequestError as exc:
+                        if exc.status_code != 429:
+                            raise
+                        limited = True
+                        outcome = None
+                    if not limited:
+                        consecutive_429 = 0
+                        break
+                    if attempt == 0:
+                        consecutive_429 += 1
+                        if consecutive_429 >= _BACKFILL_MAX_CONSECUTIVE_429:
+                            break
+                        await asyncio.sleep(_BACKFILL_429_WAIT_S)
+                if consecutive_429 >= _BACKFILL_MAX_CONSECUTIVE_429:
+                    failed.extend({"date": dd.isoformat(), "reason": _RATE_LIMIT_ABORT_REASON} for dd in days[i:])
+                    break
+                if outcome is None:
+                    raise SDKRequestError(429)
+                if outcome.status == "skipped":
+                    skipped += 1
+                elif outcome[0]:
+                    fetched += 1
+                    rows_written += outcome[0]
+                else:
+                    empty += 1
+                if outcome.partial_errors:
+                    failed.append({"date": d.isoformat(), "reason": outcome.message[:200]})
             else:
-                rows_written += await run_ext_data_io(rows_to_parquet, rows, config, data_dir, snapshot_date=d)
-                fetched += 1
+                rows = await fetch_rows_for_date(config, d)
+                consecutive_429 = 0
+                if not rows:
+                    empty += 1  # 该日无数据 (服务端未归档), 不是错误
+                else:
+                    rows_written += await run_ext_data_io(rows_to_parquet, rows, config, data_dir, snapshot_date=d)
+                    fetched += 1
         except httpx.HTTPStatusError as e:
             if _status_code(e) == 404:
-                # 接口契约 (tickflow-hub /exports、/fuyao-rank): 该日无快照
+                # 接口契约 (/exports、/fuyao-rank): 该日无快照
                 # 返回 404 —— 视为该日无数据跳过, 不计入失败
                 empty += 1
             elif _status_code(e) != 429:

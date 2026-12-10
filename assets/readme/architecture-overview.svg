@@ -52,7 +52,7 @@
     <text class="small" x="427" y="121">脚本 · MCP</text>
     <rect class="surface" x="794" y="75" width="298" height="57" rx="8"/>
     <text class="label" x="810" y="100">外部行情来源</text>
-    <text class="small" x="810" y="121">TickFlow · fuyao · 自定义源</text>
+    <text class="small" x="810" y="121">GXQuotes · AKShare · BaoStock</text>
   </g>
   <g class="wire" marker-end="url(#arrow)">
     <path d="M218 132v26"/>

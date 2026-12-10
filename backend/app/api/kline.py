@@ -166,14 +166,11 @@ def _batch_frames_json(parts, dt_col: str, dt_fmt: str, extra=None) -> bytes:
 
 def _minute_allowed(capset) -> bool:
     """仅当前分钟数据源确实可用时开放分钟 K 接口。"""
-    from app.tickflow.capabilities import Cap
     provider = kline_sync._selected_minute_provider_name()
-    if provider == "tickflow":
-        return capset.has(Cap.KLINE_MINUTE_BATCH)
-    _, fallback, error = kline_sync._resolve_minute_provider(provider)
+    _, error = kline_sync._resolve_minute_provider(provider)
     if error is not None:
         logger.warning("minute provider resolution failed while checking access: %s", error)
-    return error is None and not fallback
+    return error is None
 
 
 @lru_cache(maxsize=8192)
@@ -483,6 +480,10 @@ def get_daily(
     start_date: Optional[str] = Query(None, description="起始日期 YYYY-MM-DD, 优先于 days"),
     end_date: Optional[str] = Query(None, description="截止日期 YYYY-MM-DD, 默认今天"),
     ext_columns: Optional[str] = Query(None, description="逗号分隔的 ext 列: config_id.field_name"),
+    allow_bootstrap: bool = Query(
+        True,
+        description="本地无数据时是否允许从行情源补齐并写入；验收/审计读取应设为 false",
+    ),
 ):
     """读取本地 enriched 表中某只股票的日 K。
 
@@ -510,8 +511,21 @@ def get_daily(
     df = repo.get_daily_asset(asset_type, symbol, start, end)
 
     if df.is_empty():
+        if not allow_bootstrap:
+            return _gzip_payload(
+                request,
+                {
+                    "symbol": symbol,
+                    "asset_type": asset_type,
+                    "name": stock_name,
+                    "stock_info": stock_info,
+                    "rows": [],
+                    "quote_freshness": _daily_freshness(request, [], end),
+                },
+                pref_key="daily_batch_compress",
+            )
         from app.services import daily_bootstrap
-        from app.tickflow.capabilities import CapabilitySet
+        from app.data_providers.runtime import CapabilitySet
 
         capset = getattr(request.app.state, "capabilities", None) or CapabilitySet()
         try:
@@ -837,13 +851,13 @@ def get_minute_batch(request: Request, body: dict):
 
     - 本地优先: 先从 kline_minute parquet 读, 完整的直接用
     - 缺失补拉: 本地不完整的 symbol 用 sync_minute_batch 批量实时拉 (不落库)
-    - 需 Pro+ 权限 (kline.minute.batch)
+    - 需可用的分钟数据源，或健康的全量分钟服务
     """
     from datetime import datetime
 
     import polars as pl
 
-    from app.tickflow.capabilities import Cap
+    from app.data_providers.runtime import Cap
 
     symbols: list[str] = body.get("symbols", [])
     trade_date_str: str | None = body.get("date")
@@ -872,13 +886,14 @@ def get_minute_batch(request: Request, body: dict):
     repo = request.app.state.repo
     capset = request.app.state.capabilities
 
-    # 权限守卫: 分钟K批量补拉是 Pro+ 能力; 但本地读不消耗 provider 配额 ——
+    # 权限守卫: 分钟K批量补拉需当前源可用; 但本地读不消耗 provider 配额 ——
     # 全量分钟服务健康 (正持续写本地分区) 时放行, 避免"数据在盘上却 403"。
     # is_healthy() 纯内存 O(1), 不加热路径成本。
-    if not capset.has(Cap.KLINE_MINUTE_BATCH):
+    minute_allowed = _minute_allowed(capset)
+    if not minute_allowed:
         svc = getattr(request.app.state, "minute_refresh", None)
         if svc is None or not svc.is_healthy():
-            raise HTTPException(status_code=403, detail="需要 Pro+ 权限 (kline.minute.batch)")
+            raise HTTPException(status_code=403, detail="当前分钟数据源不可用，请检查数据源配置")
 
     trade_date = date.fromisoformat(trade_date_str) if trade_date_str else cn_today()
 
@@ -991,10 +1006,10 @@ def get_minute_batch(request: Request, body: dict):
     # Step 2: 补拉并落盘 (取到即写, upsert 语义; 下一轮命中本地, 请求量骤降)。
     # 落盘失败只降级 (log 后继续返回本轮数据), 不影响响应 —— 持久化是优化而非正确性前提。
     # 契约: 本端点只接受 stock/ETF (指数分钟K走 /api/index/minute 独立路径),
-    # 按 asset_type 拆分调用 (自定义源 / TickFlow 路由均依赖 asset_type 正确传递)。
+    # 按 asset_type 拆分调用 (行情插件均依赖 asset_type 正确传递)。
     day_start = datetime(trade_date.year, trade_date.month, trade_date.day, 9, 25, 0)
     session_end = datetime(trade_date.year, trade_date.month, trade_date.day, 15, 5, 0)
-    from app.tickflow.rate_limits import resolve_limit
+    from app.data_providers.rate_limits import resolve_limit
 
     # 与盘后同步 (kline_sync.sync_and_persist_minute) 同用 resolve_limit (×0.8 安全
     # 系数): 此前裸 limits().rpm=60 与盘后解析出的 48 分属两个互不感知的 rpm 桶,
@@ -1003,7 +1018,7 @@ def get_minute_batch(request: Request, body: dict):
     live_map: dict[str, pl.DataFrame] = {}
 
     def _pull(asset: str, sym_list: list[str], start: datetime) -> None:
-        if not sym_list:
+        if not sym_list or not minute_allowed:
             return
         raw_basis = minute_adjust.minute_basis_is_raw(repo.store.data_dir)
         from app.services.minute_shared_pull import pull
@@ -1166,7 +1181,7 @@ def get_minute(
 
     - 本地有完整数据(240条) → 直接返回
     - 本地无数据或不完整 → 从有效分钟数据源实时拉取返回(不写入)
-    - 自定义源失败时, 仅具备 TickFlow 单股分钟能力才回退 TickFlow
+    - 只访问当前分钟数据源，失败时保留可用的本地数据
     - live=true 且当日连续竞价时段 → 跳过本地优先直接实时拉取:
       盘中分钟增量落盘的本地分区按 ≥60s 轮次更新, 90% 完整度启发式会让
       详情分时图停在上一增量轮, 与行情列表的节奏脱节
@@ -1507,14 +1522,12 @@ async def trigger_minute_sync(
         try_acquire_run_slot,
     )
     from app.services.preferences import get_minute_sync_days
-    from app.tickflow.pools import get_pool
+    from app.services.market_pools import get_pool
 
     targeted = repair_symbols is not None or reload_target is not None
     explicit_request = targeted or date_range is not None
     if not _minute_allowed(capset):
-        if explicit_request:
-            raise HTTPException(status_code=403, detail="当前分钟数据源不可用, 请先在设置中配置可用数据源")
-        raise HTTPException(status_code=403, detail="需要 Pro+ 权限")
+        raise HTTPException(status_code=403, detail="当前分钟数据源不可用, 请先在设置中配置可用数据源")
     # 分钟K全市场同步是长任务(数据量是日K的 ~240 倍),用更宽松的卡死阈值
     job_id, is_new = job_store.create(long_running=True)
     if not is_new:
@@ -1686,7 +1699,7 @@ async def sync_minute_single(request: Request, body: dict):
         raise HTTPException(status_code=400, detail="指数分钟K不支持落库同步 (指数分钟数据走 /api/index/minute 实时读取)")
 
     if not _minute_allowed(capset):
-        raise HTTPException(status_code=403, detail="需要 Pro+ 权限")
+        raise HTTPException(status_code=403, detail="当前分钟数据源不可用, 请先在设置中配置可用数据源")
 
     days = requested_days if requested_days is not None else get_minute_sync_days()
     from app.services.minute_shared_pull import sync_history
@@ -1818,9 +1831,8 @@ async def extend_history(request: Request):
         repo = request.app.state.repo
         capset = request.app.state.capabilities
 
-        from app.tickflow.capabilities import Cap
-        if not capset.has(Cap.KLINE_DAILY_BATCH):
-            raise HTTPException(status_code=403, detail="需要 Pro+ 权限 (batch K-line)")
+        if not kline_sync.daily_available(capset):
+            raise HTTPException(status_code=403, detail="当前日K数据源不可用，请检查数据源配置")
 
         from app.api.data import invalidate_storage_cache
         from app.services.extend_history import run_extend_history
@@ -1905,9 +1917,8 @@ async def repair_daily(request: Request):
         repo = request.app.state.repo
         capset = request.app.state.capabilities
 
-        from app.tickflow.capabilities import Cap
-        if not capset.has(Cap.KLINE_DAILY_BATCH):
-            raise HTTPException(status_code=403, detail="需要 Pro+ 权限 (batch K-line)")
+        if not kline_sync.daily_available(capset):
+            raise HTTPException(status_code=403, detail="当前日K数据源不可用，请检查数据源配置")
 
         from app.api.data import invalidate_storage_cache
         from app.services.pipeline_jobs import (

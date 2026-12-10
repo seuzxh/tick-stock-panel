@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from app.api.auth import require_management as require_management
 from app.data_providers.custom import packages
+from app.services.legacy_market import RetiredSourceError
 
 
 @asynccontextmanager
@@ -43,7 +44,7 @@ async def inspect(file: Annotated[UploadFile, File()]):
         preview, _ = await run_in_threadpool(packages.inspect_archive, data)
         return preview
     except (ValueError, OSError, TypeError, yaml.YAMLError) as exc:
-        raise HTTPException(400, str(exc)) from exc
+        raise HTTPException(422 if isinstance(exc, RetiredSourceError) else 400, str(exc)) from exc
 
 
 @router.post("/install")
@@ -53,7 +54,7 @@ async def install(file: Annotated[UploadFile, File()], digest: str = Form(...), 
     try:
         return await run_in_threadpool(packages.install, data, digest, revision)
     except (ValueError, OSError, TypeError, yaml.YAMLError) as exc:
-        raise HTTPException(400, str(exc)) from exc
+        raise HTTPException(422 if isinstance(exc, RetiredSourceError) else 400, str(exc)) from exc
 
 
 class Action(BaseModel):
@@ -66,7 +67,7 @@ def manage(name: str, body: Action, request: Request):
     try:
         result = packages.manage(name, body.action, reset_routes=body.reset_routes)
     except (ValueError, OSError, TypeError, yaml.YAMLError) as exc:
-        raise HTTPException(400, str(exc)) from exc
-    from app.tickflow.policy import detect_capabilities
+        raise HTTPException(422 if isinstance(exc, RetiredSourceError) else 400, str(exc)) from exc
+    from app.data_providers.runtime import detect_capabilities
     request.app.state.capabilities = detect_capabilities()
     return result

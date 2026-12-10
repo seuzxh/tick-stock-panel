@@ -45,10 +45,6 @@
 
 <table aria-label="项目赞助商">
   <tr>
-    <td width="124" align="center"><a href="https://tickflow.org/auth/register?ref=V3KDKGXPEA"><img src="docs/sponsors/tickflow-logo.svg" width="104" alt="TickFlow"></a></td>
-    <td>提供 A 股实时行情和历史 K 线数据。</td>
-  </tr>
-  <tr>
     <td width="124" align="center"><a href="https://laojuelv.com/kh/?utm_source=tmp2"><img src="docs/sponsors/laojuelv-logo-web.svg" width="96" alt="老倔驴"></a></td>
     <td>聚合十多家券商优惠费率，帮你降低交易成本，已帮助千人。</td>
   </tr>
@@ -187,7 +183,11 @@ docker run -d --name tsp -p 3018:3018 \
 
 ### 第一次使用
 
-1. 在「设置 → 数据源」选来源并检测能力。
+新工作台默认用 **GXQuotes** 获取证券目录、日 K、历史分钟、全量分钟、实时快照、五档和当日 L1 聚合成交。**AKShare** 提供财务五表，**BaoStock** 提供沪深 A 股复权因子。公告、个股新闻、市场快讯和研报索引默认关闭，可在扩展数据中按需启用。
+
+源码运行时执行 `uv sync --directory backend --extra open-data`。升级前先备份整个数据目录，进入设置核对九项路由并确认迁移。详见[配置、迁移与回退](./docs/gxquotes/usage-and-layout.md)和[接口清单](./docs/market-data-interface-catalog.md)。
+
+1. 在「设置 → 数据源」验证并保存授权网关，或给后端设置 `KLINE_API_BASE_URL`。也可逐项选择其他行情源。
 2. 在「数据」同步日 K 和指标。需要分钟策略时，同步对应的分钟历史。
 3. 创建或导入策略，先筛选，再选区间回测并保存候选。
 4. 把通过验证的规则用于监控或模拟盘。外部客户端通过「设置 → 开放接口」获取对应权限的 Token。
@@ -304,4 +304,4 @@ TSP 工作台采用 [MIT 许可](./LICENSE)。分发副本或实质部分须保�
 
 **Tivelo 组件按各自制品授权。** 采用 PolyForm 非商业许可的 Tivelo 自有实现，许可范围外的商用须另获权利人书面授权。已授予的 MIT 权利继续有效，适用范围见制品随附的 LICENSE、LICENSE-MIT 和 NOTICE。应用内可在首次配置的「查看软件许可」或「设置 → 关于 → 查看许可」查看许可声明。[PolyForm Noncommercial License 1.0.0](https://spdx.org/licenses/PolyForm-Noncommercial-1.0.0.html)
 
-本项目仅供学习与量化研究，回测结果不代表未来收益，不构成投资建议。使用数据前请阅读供应商条款。[TickFlow](https://tickflow.org/auth/register?ref=V3KDKGXPEA) · [fuyao](https://fuyao.aicubes.cn/docs/api-reference/) · [TdxQuant](https://help.tdx.com.cn/quant/)
+本项目仅供学习与量化研究，回测结果不代表未来收益，不构成投资建议。使用数据前请阅读供应商条款。[AKShare](https://github.com/akfamily/akshare) · [BaoStock](https://www.baostock.com/) · [fuyao](https://fuyao.aicubes.cn/docs/api-reference/) · [TdxQuant](https://help.tdx.com.cn/quant/)

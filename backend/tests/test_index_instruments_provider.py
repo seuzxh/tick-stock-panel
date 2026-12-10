@@ -10,25 +10,28 @@ from fastapi.testclient import TestClient
 from app.api import indices
 from app.data_providers import custom
 from app.services import index_sync, preferences
-from app.tickflow import client as tickflow_client
 
 
 @pytest.fixture
 def context(monkeypatch):
-    monkeypatch.setattr(preferences, 'configured_daily_data_provider', lambda: 'gxquotes')
-    # 模拟旧偏好 getter 因插件不可用而回退。
-    monkeypatch.setattr(preferences, 'get_daily_data_provider', lambda: 'tickflow')
+    monkeypatch.setattr(preferences, 'configured_instruments_data_provider', lambda: 'gxquotes')
     provider = SimpleNamespace(
         complete_instrument_types=('index', 'etf'),
         get_instruments=Mock(side_effect=lambda kind: [
             {'symbol': '000001.SH' if kind == 'index' else '510300.SH', 'name': kind},
         ]),
     )
+    monkeypatch.setattr(custom, 'is_custom_provider', lambda name: name == 'gxquotes')
+    monkeypatch.setattr(
+        custom,
+        'provider_has_dataset',
+        lambda name, dataset: name == 'gxquotes' and dataset == 'instruments',
+    )
     monkeypatch.setattr(custom, 'get_provider', Mock(return_value=provider))
-    tickflow = Mock(side_effect=AssertionError('unexpected TickFlow request'))
-    monkeypatch.setattr(tickflow_client, 'get_client', tickflow)
+    other = Mock(side_effect=AssertionError("unexpected source"))
+    monkeypatch.setattr(custom, "get_provider", Mock(side_effect=lambda name: provider if name == "gxquotes" else other(name)))
     repo = Mock()
-    return SimpleNamespace(provider=provider, repo=repo, tickflow=tickflow)
+    return SimpleNamespace(provider=provider, repo=repo, other=other)
 
 
 def test_selected_source_and_deduplication(context):
@@ -41,10 +44,10 @@ def test_selected_source_and_deduplication(context):
         assert index_sync.sync_index_instruments(context.repo, pull_etf=False) == 2
     frame = context.repo.save_index_instruments.call_args.args[0]
     assert frame.to_dicts() == [
-        {'symbol': '000001.SH', 'name': '上证指数', 'code': '000001', 'asset_type': 'index'},
-        {'symbol': '399001.SZ', 'name': '深证成指', 'code': '399001', 'asset_type': 'index'},
+        {'symbol': '000001.SH', 'name': '上证指数', 'code': '000001', 'asset_type': 'index', 'source': 'gxquotes'},
+        {'symbol': '399001.SZ', 'name': '深证成指', 'code': '399001', 'asset_type': 'index', 'source': 'gxquotes'},
     ]
-    context.tickflow.assert_not_called()
+    context.other.assert_not_called()
 
 
 @pytest.mark.parametrize('result', [None, [], {}, ['bad'], [{'name': 'missing'}],
@@ -62,7 +65,7 @@ def test_invalid_response_keeps_old_table(context, result):
         index_sync.sync_etf_instruments(context.repo)
     context.repo.save_etf_instruments.assert_not_called()
     context.repo.refresh_index_views.assert_not_called()
-    context.tickflow.assert_not_called()
+    context.other.assert_not_called()
 
 
 def test_unverified_ranking_is_not_a_catalog(context):
@@ -70,7 +73,7 @@ def test_unverified_ranking_is_not_a_catalog(context):
     with pytest.raises(index_sync.InstrumentCatalogUnavailableError, match='完整'):
         index_sync.sync_index_instruments(context.repo)
     context.provider.get_instruments.assert_not_called()
-    context.tickflow.assert_not_called()
+    context.other.assert_not_called()
 
 
 def test_partial_fetch_failure_writes_neither_table_and_retry_succeeds(context):
@@ -86,14 +89,14 @@ def test_partial_fetch_failure_writes_neither_table_and_retry_succeeds(context):
         {'symbol': '000001.SH' if kind == 'index' else '510300.SH', 'name': kind},
     ]
     assert index_sync.sync_index_instruments(context.repo) == 2
-    context.tickflow.assert_not_called()
+    context.other.assert_not_called()
 
 
-def test_missing_provider_is_not_tickflow(context, monkeypatch):
+def test_missing_provider_stays_unavailable(context, monkeypatch):
     monkeypatch.setattr(custom, 'get_provider', Mock(side_effect=ValueError('missing')))
     with pytest.raises(index_sync.InstrumentCatalogUnavailableError):
         index_sync.sync_etf_instruments(context.repo)
-    context.tickflow.assert_not_called()
+    context.other.assert_not_called()
 
 
 def test_missing_method_is_unavailable(context):
@@ -109,7 +112,8 @@ def test_both_disabled_is_noop(context):
 
 
 @pytest.mark.parametrize('endpoint', ['/sync_instruments', '/sync_daily'])
-def test_api_unavailable_returns_identifiable_error(context, endpoint):
+def test_api_unavailable_returns_identifiable_error(context, endpoint, monkeypatch):
+    monkeypatch.setattr("app.services.kline_sync.daily_available", lambda _: True)
     context.provider.complete_instrument_types = ()
     app = FastAPI()
     app.include_router(indices.router)
@@ -120,7 +124,7 @@ def test_api_unavailable_returns_identifiable_error(context, endpoint):
     assert result.status_code == 503
     assert 'INSTRUMENT_CATALOG_UNAVAILABLE' in result.json()['detail']
     assert 'gxquotes' in result.json()['detail']
-    context.tickflow.assert_not_called()
+    context.other.assert_not_called()
 
 
 def test_api_success_contract(context):
@@ -132,16 +136,16 @@ def test_api_success_contract(context):
     assert result.json() == {'status': 'ok', 'count': 2}
 
 
-def test_empty_local_directory_does_not_trigger_tickflow(context):
+def test_empty_local_directory_does_not_open_a_second_source(context):
     context.repo.get_etf_instruments.return_value = pl.DataFrame()
     context.provider.complete_instrument_types = ()
     with pytest.raises(index_sync.InstrumentCatalogUnavailableError):
         index_sync.sync_and_persist_etf_daily(context.repo, Mock())
-    context.tickflow.assert_not_called()
+    context.other.assert_not_called()
 
 
 def test_repository_repeat_and_failure_preserve_catalog(context, tmp_path):
-    from app.tickflow.repository import DataStore, KlineRepository
+    from app.market_repository import DataStore, KlineRepository
 
     repo = KlineRepository(DataStore(tmp_path))
     assert index_sync.sync_index_instruments(repo) == 2
@@ -162,11 +166,11 @@ def test_repository_repeat_and_failure_preserve_catalog(context, tmp_path):
 @pytest.mark.parametrize('provider_name', ['tickflow', 'fuyao', 'tdxquant', '', 'unknown'])
 @pytest.mark.parametrize('asset_type', ['index', 'etf'])
 def test_legacy_selection_is_rejected_before_any_request(context, monkeypatch, provider_name, asset_type):
-    monkeypatch.setattr(preferences, 'configured_daily_data_provider', lambda: provider_name)
-    with pytest.raises(index_sync.InstrumentCatalogUnavailableError, match='仅支持 GXQuotes'):
+    monkeypatch.setattr(preferences, 'configured_instruments_data_provider', lambda: provider_name)
+    with pytest.raises(index_sync.InstrumentCatalogUnavailableError, match='不可用|未声明'):
         index_sync.sync_index_instruments(context.repo, asset_type == 'index', asset_type == 'etf')
     custom.get_provider.assert_not_called()
-    context.tickflow.assert_not_called()
+    context.other.assert_not_called()
     context.repo.save_index_instruments.assert_not_called()
     context.repo.save_etf_instruments.assert_not_called()
 
@@ -191,7 +195,7 @@ def test_pipeline_records_catalog_failure(context, tmp_path, monkeypatch):
 
     from app.jobs import daily_pipeline
     from app.services import data_integrity
-    from app.tickflow.capabilities import CapabilitySet
+    from app.data_providers.runtime import CapabilitySet
 
     monkeypatch.setattr(daily_pipeline.settings, 'data_dir', tmp_path)
     monkeypatch.setattr(preferences, 'load', lambda: {
@@ -206,11 +210,11 @@ def test_pipeline_records_catalog_failure(context, tmp_path, monkeypatch):
     monkeypatch.setattr(daily_pipeline, '_refresh_views', lambda *_: None)
     monkeypatch.setattr(daily_pipeline, '_refresh_single_view', lambda *_: None)
     monkeypatch.setattr(data_integrity, 'scan_recent_integrity', lambda *_, **__: [])
-    monkeypatch.setattr(daily_pipeline.kline_sync, '_resolve_minute_provider', lambda *_: (None, True, None))
+    monkeypatch.setattr(daily_pipeline.kline_sync, '_resolve_minute_provider', lambda *_: (None, "unavailable"))
     context.provider.complete_instrument_types = ()
     repo = SimpleNamespace(
         store=SimpleNamespace(data_dir=tmp_path), latest_daily_date=lambda: date(2026, 11, 27),
     )
     with pytest.raises(daily_pipeline.PipelineStageError, match='INSTRUMENT_CATALOG_UNAVAILABLE'):
         daily_pipeline.run_now(repo, CapabilitySet(set()))
-    context.tickflow.assert_not_called()
+    context.other.assert_not_called()

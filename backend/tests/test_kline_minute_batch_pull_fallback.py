@@ -11,8 +11,8 @@ import datetime as _dt
 import polars as pl
 import pytest
 
-from app.tickflow.capabilities import Cap, CapabilitySet
-from app.tickflow.repository import DataStore, KlineRepository
+from app.data_providers.runtime import Cap, CapabilitySet
+from app.market_repository import DataStore, KlineRepository
 
 _BJ_DATE = _dt.date(2026, 10, 23)  # 周五交易日, 钉死不随跑测试当天漂移
 _BJ_NOW = _dt.datetime(2026, 10, 23, 11, 0)  # 盘中 11:00 → expected=90 根
@@ -48,6 +48,8 @@ def _pin_clock(repo, monkeypatch, local_df_by_symbol: dict[str, pl.DataFrame], p
     from app.api import kline as kline_api
 
     monkeypatch.setattr(kline_api, "cn_today", lambda: _BJ_DATE)
+    monkeypatch.setattr("app.services.preferences.get_minute_data_provider", lambda: "fixture")
+    monkeypatch.setattr("app.services.kline_sync._resolve_minute_provider", lambda name: (object(), None))
     monkeypatch.setattr(kline_api, "cn_now", lambda: _BJ_NOW)
     monkeypatch.setattr(kline_api.trading_day, "is_trading_day", lambda: True)
 

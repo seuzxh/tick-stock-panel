@@ -12,9 +12,10 @@ from types import SimpleNamespace
 import polars as pl
 import pytest
 
+from app.data_providers import custom
+from app.data_providers.runtime import Cap, CapabilityLimits, CapabilitySet
+from app.market_repository import DataStore, KlineRepository
 from app.services import index_sync, kline_sync
-from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
-from app.tickflow.repository import DataStore, KlineRepository
 
 ETF = "588200.SH"
 PRE = date(2026, 3, 2)
@@ -57,7 +58,7 @@ def _write_factor(data_dir, day: date, factor: float) -> None:
     pl.DataFrame(
         {"symbol": [ETF], "trade_date": [day], "ex_factor": [factor]},
         schema={"symbol": pl.String, "trade_date": pl.Date, "ex_factor": pl.Float64},
-    ).write_parquet(out)
+    ).write_parquet(out, metadata={"tsp.factor_provider": "test"})
 
 
 def _enriched_close(data_dir, day: date) -> float:
@@ -74,15 +75,11 @@ def test_etf_incremental_daily_reapplies_adj_to_history(tmp_path, monkeypatch):
     repo.append_etf_enriched(pl.concat([_bar(PRE, PRE_RAW), _bar(EX, EX_RAW)]))
     _write_factor(tmp_path, EX, EX_FACTOR)
 
-    monkeypatch.setattr(
-        index_sync.kline_sync,
-        "sync_daily_batch",
-        lambda *a, **k: _bar(NEW, NEW_RAW),
-    )
-    # 钉死日K路由为 tickflow: 本测试专测 TickFlow 分支, 不得被本机 preferences.json
-    # 里配置的自定义日K源影响 (#502 后指数/ETF 同步路由跟随该偏好)。
-    monkeypatch.setattr(index_sync.preferences, "get_daily_data_provider", lambda: "tickflow")
-    monkeypatch.setattr(index_sync.preferences, "get_index_daily_batch_size", lambda: 50)
+    provider = SimpleNamespace(get_daily=lambda *a, **kw: _bar(NEW, NEW_RAW))
+    monkeypatch.setattr(custom, "provider_has_dataset", lambda name, ds: name == "test" and ds == "daily")
+    monkeypatch.setattr(custom, "get_provider", lambda _: provider)
+    monkeypatch.setattr(index_sync.preferences, "get_adj_factor_provider", lambda: "test")
+    monkeypatch.setattr(index_sync.preferences, "get_daily_data_provider", lambda: "test")
 
     written = index_sync.sync_and_persist_etf_daily(
         repo,
@@ -108,7 +105,8 @@ def test_etf_adj_window_without_file_uses_history_start(tmp_path):
     assert got == start
 
 
-def test_etf_adj_window_with_file_continues_from_last_event(tmp_path):
+def test_etf_adj_window_with_file_continues_from_last_event(tmp_path, monkeypatch):
+    monkeypatch.setattr(index_sync.preferences, "get_adj_factor_provider", lambda: "test")
     path = tmp_path / "all.parquet"
     pl.DataFrame(
         {
@@ -116,13 +114,13 @@ def test_etf_adj_window_with_file_continues_from_last_event(tmp_path):
             "trade_date": [date(2025, 6, 1), date(2026, 1, 15)],
             "ex_factor": [1.05, 1.10],
         }
-    ).write_parquet(path)
+    ).write_parquet(path, metadata={"tsp.factor_provider": "test"})
     got = index_sync.etf_adj_factor_window_start(path, datetime(2025, 3, 4))
     assert got == datetime(2026, 1, 15, 0, 0)
 
 
-def test_sync_adj_factor_etf_custom_empty_falls_back_to_tickflow(tmp_path, monkeypatch):
-    """扶摇等自定义源对 ETF 空返回时, 有 TickFlow 除权能力则回退, 不能当成无事件。"""
+def test_sync_adj_factor_etf_custom_empty_does_not_fall_back(tmp_path, monkeypatch):
+    """自定义源对 ETF 空返回时，不得跨源。"""
     repo = KlineRepository(DataStore(tmp_path))
     empty = pl.DataFrame(
         schema={
@@ -140,24 +138,31 @@ def test_sync_adj_factor_etf_custom_empty_falls_back_to_tickflow(tmp_path, monke
             return empty
 
     monkeypatch.setattr(kline_sync.preferences, "get_adj_factor_provider", lambda: "fuyao")
-    from app.data_providers import custom as custom_sources
 
     monkeypatch.setattr(
-        custom_sources,
+        custom,
         "provider_has_dataset",
         lambda name, dataset: name == "fuyao" and dataset == "adj_factor",
     )
-    monkeypatch.setattr(custom_sources, "get_provider", lambda name: _EmptyETF())
+    provider = _EmptyETF()
+    monkeypatch.setattr(custom, "get_provider", lambda name: provider)
 
-    class _Klines:
-        def ex_factors(self, symbols, **kwargs):
-            return {ETF: [{"trade_date": EX, "ex_factor": EX_FACTOR}]}
+    assert kline_sync.sync_adj_factor([ETF], repo, _capset(), asset_type="etf") == (0, [])
+    assert kline_sync.fetch_adj_factor_single(ETF, asset_type="etf", capset=_capset()).is_empty()
+    assert not (tmp_path / "adj_factor_etf" / "all.parquet").exists()
 
-    monkeypatch.setattr(
-        kline_sync,
-        "get_client",
-        lambda: SimpleNamespace(klines=_Klines()),
-    )
+
+def test_etf_adj_factor_selected_provider(tmp_path, monkeypatch):
+    repo = KlineRepository(DataStore(tmp_path))
+    monkeypatch.setattr(kline_sync.preferences, "get_adj_factor_provider", lambda: "test")
+
+    def fetch(symbols, **kwargs):
+        assert kwargs["asset_type"] == "etf"
+        return pl.DataFrame({"symbol": symbols, "trade_date": [EX], "ex_factor": [EX_FACTOR]})
+
+    provider = SimpleNamespace(get_adj_factors=fetch)
+    monkeypatch.setattr(custom, "provider_has_dataset", lambda name, ds: name == "test" and ds == "adj_factor")
+    monkeypatch.setattr(custom, "get_provider", lambda name: provider)
 
     written, affected = kline_sync.sync_adj_factor(
         [ETF],

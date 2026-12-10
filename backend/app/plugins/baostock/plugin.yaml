@@ -1,0 +1,8 @@
+name: baostock
+display_name: BaoStock
+runtime: none
+entry: app.plugins.baostock.provider:Provider
+check: app.plugins.baostock.provider:availability
+datasets: [adj_factor]
+description: 匿名查询沪深 A 股除权因子，按除权日提供单次比值。暂不支持北交所、ETF 或指数复权。
+install_hint: 请在后端安装 open-data 可选依赖。

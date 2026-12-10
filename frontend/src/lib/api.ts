@@ -195,6 +195,19 @@ export interface FinancialCashFlowRecord {
   [key: string]: any
 }
 
+export interface FinancialShareCheck {
+  symbol: string
+  status: 'matched' | 'conflict' | 'missing' | 'incomparable'
+  comparison?: Record<string, 'matched' | 'conflict' | 'missing' | 'incomparable'>
+  period_end?: string
+  announce_date?: string
+  total_shares?: number
+  float_shares?: number
+  akshare_announce_date?: string | null
+  akshare_total_shares?: number | null
+  akshare_float_shares?: number | null
+}
+
 export interface FinancialSharesRecord {
   symbol?: string
   period_end: string
@@ -787,9 +800,9 @@ export interface AiReviewReport {
   created_at: string
 }
 
-// ===== 龙虎榜 (fuyao 专有, 复盘页) =====
+// ===== 龙虎榜 (AKShare 专题, 复盘页) =====
 export interface DragonTigerStockItem {
-  /** 后端已归一 (缺失时由 ticker 推导); 旧缓存/异常数据源可能为 null, 消费方需兜底 */
+  /** 按本地证券目录唯一匹配；旧客户端数据可能为 null，消费方需兜底 */
   thscode: string | null
   ticker?: string | null
   name?: string | null
@@ -799,7 +812,8 @@ export interface DragonTigerStockItem {
   buy_value?: number | null   // 买入额 (元)
   sell_value?: number | null  // 卖出额 (元)
   hot_rank?: number | null    // 同花顺人气排名 (小=靠前)
-  range_days?: number | null  // 1=当日榜 3=3日榜
+  range_days?: number | null  // 仅能确认 1=当日榜 3=3日榜；未知为空
+  listing_reason?: string | null
   hot_money_net_value?: number | null
   hot_money_item_net_value?: number | null  // 游资榜 rows 专用: 该席位在该股的净买入
   org_net_value?: number | null
@@ -815,17 +829,46 @@ export interface DragonTigerHotMoney {
   rows?: DragonTigerStockItem[] | null      // 关联股票 (字段同 stock item)
 }
 
+export interface DragonTigerBrokerage {
+  code?: string
+  name: string
+  buy_value: number | null
+  sell_value: number | null
+  net_value: number
+  buy_stock_count: number
+  sell_stock_count: number
+}
+
 export interface DragonTigerPayload {
   state: 'ok' | 'fallback_prev' | 'source_unavailable' | 'no_data'
   requested_date?: string | null
   trade_date?: string | null
+  source?: string
+  fetched_at?: string
   message?: string
-  all?: { trade_date?: string | null; stock_count?: number | null; count?: number | null; stock_items?: DragonTigerStockItem[] }
-  org?: { trade_date?: string | null; stock_count?: number | null; count?: number | null; stock_items?: DragonTigerStockItem[] }
+  brokerages?: { trade_date?: string; count?: number; brokerage_items?: DragonTigerBrokerage[] }
+  all?: { trade_date?: string | null; stock_count?: number | null; count?: number | null; stock_items?: DragonTigerStockItem[]; skipped_count?: number }
+  org?: { trade_date?: string | null; stock_count?: number | null; count?: number | null; stock_items?: DragonTigerStockItem[]; skipped_count?: number }
   hot_money?: { trade_date?: string | null; count?: number | null; hot_money_items?: DragonTigerHotMoney[] }
 }
 
 // ===== 盘前风向标 (fuyao 专有, 复盘页) =====
+export interface AuctionScanPayload {
+  state: 'success' | 'empty' | 'not_collected' | 'source_unavailable'
+  trade_date: string | null
+  dates: string[]
+  rows: Array<{
+    symbol: string; trade_date: string; name?: string | null
+    open_gap_pct: number; auction_vol_ratio: number; auction_price: number
+    prev_close: number; auction_volume: number; collected_at: string
+  }>
+  message: string
+  source: string
+  rule: string
+  enabled: boolean
+  metadata?: { boards: Record<string, { expected: number; received: number }>; sample_count: number; coverage: number }
+}
+
 export interface AuctionBenchmarkItem {
   thscode: string
   ticker?: string | null
@@ -2082,27 +2125,6 @@ export interface StrategyBacktestResult {
 
 // ===== Settings =====
 
-/** 端点发现清单 —— 对应 tickflow.org/endpoints.json */
-export interface EndpointItem {
-  id: string
-  url: string
-  label: string
-  region?: string
-  description?: string
-  premium?: boolean
-}
-
-export interface EndpointManifest {
-  version?: number
-  description?: string
-  healthPath?: string
-  /** 每端点测试轮数,用于 /health 多轮探测取中位数 */
-  testRounds?: number
-  endpoints: EndpointItem[]
-  /** 数据来源:remote=远程拉取 / fallback=内置回退列表 */
-  source?: 'remote' | 'fallback'
-}
-
 /** 赞助商模型条目 — /v1/models 的 pricing/context_length 精简视图 */
 export interface SponsorModelItem {
   id: string
@@ -2123,14 +2145,6 @@ export interface SponsorModelItem {
 }
 
 export interface SettingsState {
-  mode: 'none' | 'free' | 'api_key'
-  tickflow_api_key_masked: string
-  has_tickflow_key: boolean
-  tier_label: string
-  current_endpoint: string
-  probe_log: string[]
-  missing_caps: string[]
-  extras_caps: string[]
   // 首次使用引导
   onboarding_completed: boolean
   // 配置文件位置 (secrets.json: AI 与数据源 Key 统一存放)
@@ -2154,18 +2168,6 @@ export interface SettingsState {
   ai_round_checkpoint?: number
 }
 
-/** 保存 TickFlow Key 的响应(先探后存) */
-export interface SaveTickflowKeyResult {
-  ok: boolean
-  /** ok=false 且 key 无效时的原因标识,前端据此提示「Key 无效」 */
-  reason?: 'invalid'
-  error?: string
-  mode?: 'none' | 'free' | 'api_key'
-  tier_label?: string
-  current_endpoint?: string
-  tickflow_api_key_masked?: string
-  capabilities_count?: number
-}
 
 export interface DataSourceItem {
   name: string
@@ -2265,7 +2267,7 @@ export interface PluginDataSourceItem {
   homepage?: string        // 插件官网/申请地址 (manifest 可选声明)
   homepage_label?: string  // 官网入口文案，缺省使用「显示名 官网」
   api_key_env?: string     // 声明后设置页提供 Key 输入框 (先探后存)
-  api_key_masked?: string  // 当前生效 Key 的脱敏串 (secrets.json 优先, .env 兜底; 与 TickFlow Key 同一展示契约)
+  api_key_masked?: string  // 当前生效 Key 的脱敏串 (secrets.json 优先, .env 兜底)
   billing?: string         // 计费标识 (可选): "points" → 能力芯片/适配行标注「积分」
   billing_note?: string    // 计费提示 (可选): 积分消耗与频率/范围的关系, 按警示样式展示
   usage_notes?: string[]   // 使用要点 (可选): 各能力规模/节奏, 详情卡以列表展示
@@ -2274,8 +2276,11 @@ export interface PluginDataSourceItem {
   register_url?: string    // 插件详情中的「注册」链接
 }
 
+export type TradingCalendarProvider = 'baostock' | 'fuyao' | ''
+
 /** 数据源路由偏好字段 (每个能力一个, 与后端能力注册表一一对应) */
 export type ProviderField =
+  | 'instruments_data_provider'
   | 'daily_data_provider'
   | 'adj_factor_provider'
   | 'minute_data_provider'
@@ -2283,6 +2288,7 @@ export type ProviderField =
   | 'depth5_data_provider'
   | 'realtime_data_provider'
   | 'financial_data_provider'
+  | 'trade_detail_data_provider'
 
 /** 能力路由矩阵中的一个候选源 (candidates 只含当前确实可提供该能力的源) */
 export interface CapabilityCandidate {
@@ -2299,22 +2305,52 @@ export interface CapabilityRoute {
   id: string
   label: string
   desc: string
-  field: ProviderField | null                    // null = 不可路由能力 (仅 TickFlow 提供)
+  field: ProviderField | null                    // null = 不可路由能力
   default: string
-  tf_tier: string                                  // TickFlow 所需最低订阅档位
-  tf_available: boolean                            // 当前 TickFlow 档位是否提供该能力
   usable: boolean                                  // 生效源当前能否真正提供 (各页能力门控的统一判定)
   current: string                                  // 原始偏好值
   current_display: string
   effective: string                                // 当前生效源 (独立路由, current 即生效)
   effective_display: string
-  candidates: CapabilityCandidate[]                // 当前可用候选 (按当前 TickFlow 档位过滤)
+  candidates: CapabilityCandidate[]                // 当前可用候选
   pending: CapabilityCandidate[]                   // 声明了该能力但未就绪的源 (置灰提示)
 }
 
+export interface GXGateway {
+  configured: boolean
+  source: 'local' | 'env' | 'none'
+  masked_url: string
+  available: boolean
+  status: string
+}
+
 export interface CapabilityMatrix {
-  tickflow_tier?: string                           // TickFlow 当前档位基础名 (none/free/...)
+  migration?: {
+    pending: boolean
+    revision: string
+    target: Record<ProviderField, string>
+    blockers: string[]
+  }
   capabilities: CapabilityRoute[]
+}
+
+export interface TradeDetailRow {
+  symbol: string
+  sequence: number
+  timestamp: number
+  price: number
+  volume_shares: number
+  cumulative_volume_shares: number
+  trade_count: number
+  sign: number
+}
+
+export interface TradeDetailResponse {
+  provider: string
+  kind: 'l1_aggregated'
+  symbol: string
+  count: number
+  rows: TradeDetailRow[]
 }
 
 export interface DataSourceLoadError {
@@ -2514,16 +2550,20 @@ export interface Preferences {
   minute_sync_segment_days: number
   minute_refresh_enabled: boolean
   minute_refresh_interval: number
+  instruments_data_provider?: string
   daily_data_provider?: string
   adj_factor_provider?: string
   minute_data_provider?: string
-  /** 全量分钟 (盘中全市场分钟落盘) 生效源; 默认 tickflow (需 Expert 档) */
+  /** 全量分钟 (盘中全市场分钟落盘) 生效源，由能力矩阵决定 */
   full_minute_data_provider?: string
-  /** 分钟源 1 分钟历史深度(交易日); null/缺省 = 深历史 (如 tickflow)。分时档位据此收窄 */
+  /** 分钟源 1 分钟历史深度(交易日); null/缺省 = 深历史。分时档位据此收窄 */
   minute_history_days?: number | null
   depth5_data_provider?: string
   realtime_data_provider?: string
   financial_data_provider?: string
+  /** 当前交易日 L1 聚合成交明细生效源；不是 Level-2 逐笔。 */
+  trade_detail_data_provider?: string
+  trading_calendar_provider?: TradingCalendarProvider
   data_source_job_timeout_s: number
   data_source_long_job_timeout_s: number
   minute_batch_compress: boolean
@@ -2922,14 +2962,6 @@ export const api = {
     }),
 
   settings: () => request<SettingsState>('/api/settings'),
-  saveTickflowKey: (api_key: string) =>
-    request<SaveTickflowKeyResult>('/api/settings/tickflow-key', {
-      method: 'POST',
-      body: JSON.stringify({ api_key }),
-    }),
-  clearTickflowKey: () =>
-    request<any>('/api/settings/tickflow-key', { method: 'DELETE' }),
-
   /** 标记首次使用向导完成（持久化到后端 preferences） */
   completeOnboarding: () =>
     request<{ ok: boolean; onboarding_completed: boolean }>(
@@ -3108,6 +3140,18 @@ export const api = {
       method: 'POST', body: JSON.stringify({ action, reset_routes: resetRoutes }), quiet: true,
     }),
   dataSources: () => request<DataSourcesResponse>('/api/settings/data-sources'),
+  gxGateway: () => request<GXGateway>('/api/settings/gxquotes/gateway', { quiet: true }),
+  testGXGateway: (url?: string) => request<{ ok: true; message: string }>('/api/settings/gxquotes/gateway/test', {
+    method: 'POST', body: JSON.stringify({ url }), quiet: true,
+  }),
+  saveGXGateway: (url: string) => request<GXGateway>('/api/settings/gxquotes/gateway', {
+    method: 'PUT', body: JSON.stringify({ url }), quiet: true,
+  }),
+  clearGXGateway: () => request<GXGateway>('/api/settings/gxquotes/gateway', { method: 'DELETE', quiet: true }),
+  migrateGX: (expectedRevision: string) =>
+    request<Partial<Record<ProviderField, string>>>('/api/settings/gxquotes/migrate', {
+      method: 'POST', body: JSON.stringify({ expected_revision: expectedRevision }), timeoutMs: null, quiet: true,
+    }),
   capabilityMatrix: () => request<CapabilityMatrix>('/api/settings/capability-matrix'),
   dataSource: (name: string) => request<CustomSourceConfig>(`/api/settings/data-sources/${encodeURIComponent(name)}`),
   saveDataSource: (config: CustomSourceConfig) =>
@@ -3158,6 +3202,11 @@ export const api = {
       '/api/settings/preferences/data-providers',
       { method: 'PUT', body: JSON.stringify(cfg) },
     ),
+  updateTradingCalendar: (provider: TradingCalendarProvider) =>
+    request<{ trading_calendar_provider: TradingCalendarProvider }>(
+      '/api/settings/preferences/trading-calendar',
+      { method: 'PUT', body: JSON.stringify({ trading_calendar_provider: provider }) },
+    ),
   updateDataSourceJobTimeouts: (dataSourceJobTimeoutS: number, dataSourceLongJobTimeoutS: number) =>
     request<Pick<Preferences, 'data_source_job_timeout_s' | 'data_source_long_job_timeout_s'>>(
       '/api/settings/preferences/data-source-job-timeouts',
@@ -3194,7 +3243,7 @@ export const api = {
       }),
     }),
 
-  /** 全量分钟 (盘中全市场分钟落盘) 服务状态 (按能力路由: TickFlow Expert 或声明 full_minute 的插件/自定义源) */
+  /** 全量分钟 (盘中全市场分钟落盘) 服务状态 (按能力路由: 声明 full_minute 的插件/自定义源) */
   minuteRefreshStatus: () =>
     request<{
       available: boolean
@@ -3320,6 +3369,10 @@ export const api = {
     request<{ rows: IndexQuote[]; count: number }>(
       `/api/intraday/indices${symbols?.length ? `?symbols=${encodeURIComponent(symbols.join(','))}` : ''}`,
     ),
+  tradeDetails: (symbol: string, count = 100) => {
+    const qs = new URLSearchParams({ symbol, count: String(count) })
+    return request<TradeDetailResponse>(`/api/intraday/trade-details?${qs.toString()}`)
+  },
   updateRealtimeMonitorConfig: (cfg: {
     sse_refresh_pages?: Record<string, boolean>
     strategy_monitor_enabled?: boolean
@@ -4258,37 +4311,6 @@ export const api = {
   refreshCache: () => request<{ ok: boolean }>('/api/data/refresh-cache', { method: 'POST' }),
   enrichedSchema: (table: string) => request<EnrichedField[]>(`/api/data/schema/${table}`),
 
-  testEndpoint: (url: string, rounds?: number) =>
-    request<{
-      ok: boolean
-      url: string
-      rounds: number
-      success: number
-      median_ms: number | null
-      min_ms?: number | null
-      max_ms?: number | null
-      /** 兼容旧字段,等于 median_ms */
-      latency_ms?: number | null
-      error?: string
-    }>(
-      '/api/settings/test_endpoint', {
-        method: 'POST',
-        body: JSON.stringify({ url, rounds }),
-      },
-    ),
-
-  // 端点发现 —— 后端代理拉取 tickflow.org/endpoints.json(前端无法跨域直连)
-  listEndpoints: () =>
-    request<EndpointManifest>('/api/settings/endpoints'),
-
-  switchEndpoint: (url: string) =>
-    request<{ ok: boolean; current_endpoint: string; error?: string }>(
-      '/api/settings/switch_endpoint', {
-        method: 'POST',
-        body: JSON.stringify({ url }),
-      },
-    ),
-
   // ===== 扩展数据 =====
   extDataList: () =>
     request<{ items: ExtDataConfig[] }>('/api/ext-data'),
@@ -4667,6 +4689,11 @@ export const api = {
       `/api/financials/cash-flow${symbol ? `?symbol=${encodeURIComponent(symbol)}` : ''}`,
     ),
 
+  checkFinancialShares: (symbol: string, year: number, quarter: number) =>
+    request<FinancialShareCheck>('/api/financials/shares/check', {
+      method: 'POST', body: JSON.stringify({ symbol, year, quarter }),
+    }),
+
   financialShares: (symbol?: string) =>
     request<{ data: FinancialSharesRecord[] }>(
       `/api/financials/shares${symbol ? `?symbol=${encodeURIComponent(symbol)}` : ''}`,
@@ -4822,11 +4849,16 @@ export const api = {
   reviewReportsList: () =>
     request<{ reports: AiReviewReport[] }>('/api/market-recap/reports'),
 
-  /** 龙虎榜三榜 (fuyao 专有; 历史日按服务端缓存, 当日未发布自动回退上一期) */
+  /** AKShare 三榜：最多三个交易日各 30 秒，再留 10 秒传输/校验余量。 */
   dragonTiger: (date?: string) =>
     request<DragonTigerPayload>(
       `/api/market-recap/dragon-tiger${date ? `?date=${encodeURIComponent(date)}` : ''}`,
+      { timeoutMs: 100_000 },
     ),
+
+  /** 只读已验收竞价扫描；指定日期不回退。 */
+  auctionScan: (date?: string) =>
+    request<AuctionScanPayload>(`/api/market-recap/auction-scan${date ? `?date=${encodeURIComponent(date)}` : ''}`),
 
   /** 盘前风向标 (fuyao 专有; 同花顺竞价筛选名单, 含当日/次日真实收益) */
   auctionBenchmark: (date?: string) =>

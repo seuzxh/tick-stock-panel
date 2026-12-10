@@ -505,6 +505,12 @@ if __name__ == "__main__":
     import multiprocessing
     import sqlite3
 
+    if sys.argv[1:] == ["--check-market-sources"]:
+        from app.market_install_check import check_installation
+
+        check_installation()
+        sys.exit(0)
+
     if getattr(sys, "frozen", False):
         from app.desktop_engines.launcher import launch
 

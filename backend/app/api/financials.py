@@ -6,13 +6,13 @@ import logging
 import polars as pl
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from app.services.financial_sync import FINANCIAL_TABLES, get_financial_df
-from app.services.financial_analyzer import analyze_financials_stream
+from app.data_providers.runtime import Cap
 from app.services import ai_reports
+from app.services.financial_analyzer import analyze_financials_stream
+from app.services.financial_sync import FINANCIAL_TABLES, get_financial_df, table_coverage
 from app.services.ndjson_heartbeat import with_heartbeat
-from app.tickflow.capabilities import Cap
 
 logger = logging.getLogger(__name__)
 
@@ -20,27 +20,20 @@ router = APIRouter(prefix="/api/financials", tags=["financials"])
 
 
 def _financial_allowed(capset) -> bool:
-    """是否有财务数据访问权限 (TickFlow FINANCIAL 套餐 或 custom 财务源)。"""
-    if capset.has(Cap.FINANCIAL):
-        return True
-    from app.services.financial_sync import _financial_is_custom
-    return _financial_is_custom()
+    from app.services.financial_sync import financial_available
+    return financial_available(capset)
 
 
 def _require_financial(capset) -> None:
     """_require_financial(capset) 的 custom 感知版本。"""
     if not _financial_allowed(capset):
-        from app.tickflow.capabilities import CapabilityDenied
+        from app.data_providers.runtime import CapabilityDenied
         raise CapabilityDenied(Cap.FINANCIAL)
 
 
 @router.get("/status")
 def financial_status(request: Request):
     """返回各财务表的同步状态。无需 FINANCIAL 权限（前端根据 available 决定是否展示）。"""
-    capset = request.app.state.capabilities
-    if not _financial_allowed(capset):
-        return {"available": False, "tables": {}}
-
     data_dir = request.app.state.repo.store.data_dir
     tables = {}
 
@@ -53,16 +46,21 @@ def financial_status(request: Request):
                     "rows": len(df),
                     "symbols": df["symbol"].n_unique() if not df.is_empty() else 0,
                 }
-            except Exception:
+            except (OSError, pl.exceptions.PolarsError):
                 tables[table] = {"rows": 0, "symbols": 0}
         else:
             tables[table] = {"rows": 0, "symbols": 0}
+
+        coverage = table_coverage(data_dir, table)
+        tables[table].update({key: coverage[key] for key in (
+            "source", "requested", "succeeded", "missing", "state"
+        ) if key in coverage})
 
     fs = getattr(request.app.state, "financial_scheduler", None)
     last_sync = fs.last_sync if fs else {}
 
     return {
-        "available": True,
+        "available": any(t["rows"] for t in tables.values()) or bool(ai_reports.list_reports()),
         "tables": tables,
         "last_sync": last_sync,
         # 服务端是否正在同步(手动触发)——前端据此显示"同步中"并防重复点击,
@@ -74,9 +72,6 @@ def financial_status(request: Request):
 @router.get("/metrics")
 def get_metrics(request: Request, symbol: str | None = None):
     """查询核心财务指标。"""
-    capset = request.app.state.capabilities
-    _require_financial(capset)
-
     df = get_financial_df(request.app.state.repo.store.data_dir, "metrics")
     if df.is_empty():
         return {"data": []}
@@ -88,9 +83,6 @@ def get_metrics(request: Request, symbol: str | None = None):
 @router.get("/income")
 def get_income(request: Request, symbol: str | None = None):
     """查询利润表。"""
-    capset = request.app.state.capabilities
-    _require_financial(capset)
-
     df = get_financial_df(request.app.state.repo.store.data_dir, "income")
     if df.is_empty():
         return {"data": []}
@@ -102,9 +94,6 @@ def get_income(request: Request, symbol: str | None = None):
 @router.get("/balance-sheet")
 def get_balance_sheet(request: Request, symbol: str | None = None):
     """查询资产负债表。"""
-    capset = request.app.state.capabilities
-    _require_financial(capset)
-
     df = get_financial_df(request.app.state.repo.store.data_dir, "balance_sheet")
     if df.is_empty():
         return {"data": []}
@@ -116,9 +105,6 @@ def get_balance_sheet(request: Request, symbol: str | None = None):
 @router.get("/cash-flow")
 def get_cash_flow(request: Request, symbol: str | None = None):
     """查询现金流量表。"""
-    capset = request.app.state.capabilities
-    _require_financial(capset)
-
     df = get_financial_df(request.app.state.repo.store.data_dir, "cash_flow")
     if df.is_empty():
         return {"data": []}
@@ -130,15 +116,30 @@ def get_cash_flow(request: Request, symbol: str | None = None):
 @router.get("/shares")
 def get_shares(request: Request, symbol: str | None = None):
     """查询历史股本表。"""
-    capset = request.app.state.capabilities
-    _require_financial(capset)
-
     df = get_financial_df(request.app.state.repo.store.data_dir, "shares")
     if df.is_empty():
         return {"data": []}
     if symbol:
         df = df.filter(pl.col("symbol") == symbol)
     return {"data": df.to_dicts()}
+
+
+class ShareCheckIn(BaseModel):
+    symbol: str = Field(pattern=r"^(?:6[0-9]{5}\.SH|[03][0-9]{5}\.SZ)$")
+    year: int = Field(ge=1, le=9999)
+    quarter: int = Field(ge=1, le=4)
+
+
+@router.post("/shares/check")
+def check_shares(request: Request, req: ShareCheckIn) -> dict:
+    """按需核对同一报告期的股本和公告日期，独立记录核对结果。"""
+    from app.data_providers.base import ProviderRequestError
+    from app.services.share_checks import check_quarter_shares
+
+    try:
+        return check_quarter_shares(request.app.state.repo.store.data_dir, **req.model_dump())
+    except ProviderRequestError as exc:
+        raise HTTPException(503, str(exc)) from exc
 
 
 @router.post("/sync/{table}")
@@ -216,9 +217,6 @@ class SaveReportRequest(BaseModel):
 @router.get("/reports")
 def list_reports(request: Request):
     """获取全部历史报告(按时间降序,后端已裁剪到上限)。无需 FINANCIAL 能力读取列表元信息。"""
-    capset = request.app.state.capabilities
-    if not _financial_allowed(capset):
-        return {"reports": []}
     return {"reports": ai_reports.list_reports()}
 
 

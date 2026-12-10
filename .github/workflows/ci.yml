@@ -70,10 +70,13 @@ jobs:
         run: uv python install 3.12
 
       - name: 安装依赖 (含 dev 测试链)
-        run: uv sync --extra dev --frozen
+        run: uv sync --extra dev --extra open-data --frozen
+
+      - name: 检查已退役行情源
+        run: uv run --no-sync python ../scripts/check_retired_market_source.py
 
       - name: 后端全量测试
-        run: uv run pytest tests -q
+        run: uv run --no-sync pytest tests ../packages/tivelo-data/tests -q
 
   frontend:
     runs-on: ubuntu-latest
@@ -121,10 +124,10 @@ jobs:
       - name: 设置 Python
         run: uv python install 3.12
       - name: 安装依赖
-        run: uv sync --extra dev --frozen
+        run: uv sync --extra dev --extra open-data --frozen
       - name: 原生 Windows 锁、进程、接管和桌面启动回归
         run: >-
-          uv run pytest tests/test_mining_process_lock.py
+          uv run --no-sync pytest tests/test_mining_process_lock.py
           tests/test_mining_lock_admin.py tests/test_mining_lock_http.py
           tests/test_main_mining_lifespan.py
           tests/test_desktop_startup.py tests/test_spa_static_routes.py

@@ -1,11 +1,8 @@
 """财务因子: 基于本地财务快照的点时 (point-in-time) 无未来函数接入。
 
 数据契约:
-- 输入为 data/financials/metrics/part.parquet, 每行一份报告期指标;
-- ``announce_date`` 是公告日。因子只在 **严格晚于公告日的交易日** 才有值
-  (公告多在盘后发布, 保守取 T+1 生效), 此前保持 null;
-- 财报历史按 (symbol, period_end) 累积 (见 services/financial_sync.py),
-  同一期以最新公告为准;
+- 从已提交版本读取各证券在北京时间当日零点前已知的最新一期。
+- 公告日、修订日只有日期时，次日零点起可用。观察时间纳入同一边界。
 - 无财务数据的标的/日期一律为 null, 绝不填 0 (填 0 会污染截面排名,
   例如资产负债率 0 会被当成最优杠杆)。下游 IC/分层/评分对 null 自动剔除。
 
@@ -48,34 +45,31 @@ def load_fundamental_snapshot(data_dir: Path | None) -> pl.DataFrame | None:
     """
     if data_dir is None:
         return None
-    path = data_dir / "financials" / "metrics" / "part.parquet"
-    if not path.exists():
-        return None
+    from app.services.financial_versions import daily_versions, legacy_metrics, load_versions
+
     try:
-        frame = pl.read_parquet(path, glob=False)
-    except Exception as exc:
-        logger.warning("读取财务指标快照失败: %s", exc)
+        snapshot = daily_versions(load_versions(data_dir, "metrics"))
+    except (OSError, ValueError, pl.exceptions.PolarsError):
+        logger.warning("财务版本读取失败，因子留空")
         return None
-    needed = {"symbol", "announce_date"} | {
-        spec["column"] for spec in FUNDAMENTAL_FACTORS.values()
-    }
-    if not needed.issubset(frame.columns):
-        logger.warning("财务指标快照缺少列: %s", sorted(needed - set(frame.columns)))
-        return None
-    snapshot = (
-        frame.select(sorted(needed))
-        .filter(
-            pl.col("symbol").is_not_null()
-            & pl.col("announce_date").is_not_null()
-        )
-        .with_columns(
-            pl.col("announce_date").cast(pl.Utf8).str.slice(0, 10).str.to_date().alias("_announce")
-        )
-        .sort(["symbol", "_announce"])
-    )
     if snapshot.is_empty():
         return None
-    return snapshot
+    # Preserve the actual announcement separately from the daily eligibility boundary.
+    fields = {spec["column"] for spec in FUNDAMENTAL_FACTORS.values()}
+    return legacy_metrics(snapshot).select(
+        "symbol",
+        "_effective",
+        "announce_date",
+        pl.col("announce_date").cast(pl.String).str.slice(0, 10).str.to_date("%Y-%m-%d").alias("_announce"),
+        *[pl.col(col) if col in snapshot.columns else pl.lit(None, pl.Float64).alias(col)
+          for col in sorted(fields)],
+    )
+
+
+def _effective_dates(snapshot: pl.DataFrame) -> pl.Series:
+    if "_effective" in snapshot.columns:
+        return snapshot["_effective"]
+    return snapshot["_announce"].dt.offset_by("1d").alias("_effective")
 
 
 def attach_fundamental_factors(
@@ -105,10 +99,10 @@ def attach_fundamental_factors(
     )
     # asof 键取生效日 (公告日次日) 而非公告日: 直接用公告日回看会在换报告期的
     # 公告当日取到「尚未生效」的新一期并被门控置 null, 打断上一期的前向填充,
-    # 与矩阵路径 (searchsorted side="right") 不一致。
+    # 与矩阵路径的生效日对齐。
     right = (
         snapshot.select(["symbol", "_announce", *columns])
-        .with_columns(pl.col("_announce").dt.offset_by("1d").alias("_effective"))
+        .with_columns(_effective_dates(snapshot))
         .sort(["symbol", "_effective"])
     )
     joined = panel.join_asof(
@@ -119,7 +113,7 @@ def attach_fundamental_factors(
         strategy="backward",
         check_sortedness=False,  # 双侧均已按 (symbol, key) 排序, 免除逐组检查开销
     )
-    announced = pl.col("_announce").is_not_null() & (pl.col("date") > pl.col("_announce"))
+    announced = pl.col("_effective").is_not_null()
     quote = pl.col("raw_close" if "raw_close" in panel.columns else "close")
     expressions = []
     for name in missing_columns:
@@ -168,16 +162,15 @@ def build_fundamental_matrices(
         FUNDAMENTAL_FACTORS[name]["column"]: np.full(shape, np.nan, dtype=np.float32)
         for name in requested
     }
-    announce_text = snapshot["announce_date"].str.slice(0, 10)
+    effective_dates = _effective_dates(snapshot)
     for row_index, symbol in enumerate(snapshot["symbol"].to_list()):
         column_index = asset_index.get(symbol)
         if column_index is None:
             continue
-        announce = announce_text[row_index]
-        if announce is None:
+        effective = effective_dates[row_index]
+        if effective is None:
             continue
-        # 公告日之后 (严格大于) 的首个时间行索引
-        start = int(np.searchsorted(label_dates, np.datetime64(announce, "D"), side="right"))
+        start = int(np.searchsorted(label_dates, np.datetime64(effective, "D"), side="left"))
         if start >= shape[0]:
             continue
         for column, target in raw_columns.items():

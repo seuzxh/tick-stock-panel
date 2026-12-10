@@ -21,7 +21,7 @@ export const MINUTE_DATA_QUERY_PREFIXES = new Set([
 
 /** 扩展数据写入后的结构、序列和列表消费方。日K仅刷新携带扩展列的查询。 */
 export const EXT_DATA_QUERY_PREFIXES = new Set([
-  'ext-data', 'ext-data-rows', 'ext-data-schema-all', 'ext-schema-all', 'ext-series',
+  'auction-scan', 'ext-data', 'ext-data-rows', 'ext-data-schema-all', 'ext-schema-all', 'ext-series',
   'watchlist-enriched', 'screener-cached', 'dimension-members', 'dimension-intraday',
   'table-schema', 'custom-signals-options',
 ])
@@ -29,6 +29,10 @@ export const EXT_DATA_QUERY_PREFIXES = new Set([
 const screenerCachedPrefix = ['screener-cached'] as const
 
 export const QK = {
+  dragonTiger: (date?: string) => ['dragon-tiger', 'akshare-v1', date ?? 'latest'] as const,
+  auctionScanRoot: ['auction-scan'] as const,
+  auctionScanConfig: ['auction-scan', 'config'] as const,
+  auctionScan: (date: string, run: string) => ['auction-scan', 'rows', date || 'latest', run] as const,
   engineJobsRoot: ['engine-jobs'] as const,
   engineInputs: ['engine-jobs', 'inputs'] as const,
   enginePriceViews: ['engine-jobs', 'price-views'] as const,
@@ -55,6 +59,7 @@ export const QK = {
   automaticBackup: ['automatic-config-backup'] as const,
   soundPacks:     ['sound-packs'] as const,
   dataSources:    ['data-sources'] as const,
+  gxGateway: ['gxquotes-gateway'] as const,
   capabilityMatrix: ['capability-matrix'] as const,
   quoteStatus:    ['quote-status'] as const,
   quoteInterval:  ['quote-interval'] as const,
@@ -79,7 +84,7 @@ export const QK = {
   // 整批重拉且新旧两份共存; 数据按 symbol upsert 进单 key, 仅天数变化换 key。
   watchlistKlineBatch:  (days: number) => ['kline-batch', days] as const,
   // 不用 watchlist- 前缀: 避免被 SSE quotes_updated 高频失效(expert 1s/pro 2s)
-  // 导致每次都拉 TickFlow 触限流。分时图用固定 refetchInterval 刷新即可。
+  // 导致每次都拉 当前数据源 触限流。分时图用固定 refetchInterval 刷新即可。
   // 同上不嵌 symbols: 单 key + 按 symbol 增量合并, 请求集合由视口收敛
   // (见 lib/minuteBatchIncremental.ts)。
   minuteBatch:          () => ['minute-batch'] as const,

@@ -144,7 +144,7 @@ export function Monitor() {
   // 全局 ext 字段配置 (监控中心个股通知带行业/概念标签)
   const { data: prefs } = usePreferences()
   // 实时行情可用性: mode=none 表示当前生效数据源完全无法提供实时行情
-  // (TickFlow 无有效 Key, 或路由源未就绪) — 监控/预警收不到最新价, 顶部提示去数据源配置。
+  // (路由源未就绪) — 监控/预警收不到最新价, 顶部提示去数据源配置。
   const { data: quoteStatus } = useQuoteStatus()
   const realtimeUnavailable = quoteStatus?.mode === 'none'
   const monitorExtFields = prefs?.monitor_ext_fields ?? {

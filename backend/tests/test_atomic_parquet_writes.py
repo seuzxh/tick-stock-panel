@@ -10,7 +10,7 @@
 - financial_sync._write_table — 财务表
 - market_mainline.upsert_mainline_history — 主线历史 (读旧→合并→写回)
 - regime_builder.refresh_phase_labels / upsert_regime_history — 市场情绪时序 (读旧→合并→写回)
-- tickflow.pools.get_pool — 标的池缓存
+- services.market_pools.get_pool — 标的池缓存
 
 中断的模拟: 让 `DataFrame.write_parquet` 往目标路径写入半截字节后抛出异常, 等价于
 进程在写入过程中被杀。修复后半截字节落在 `.tmp` 上, 目标文件不动。
@@ -29,7 +29,7 @@ from app.services import ext_data as ext_svc
 from app.services import financial_sync, instrument_sync, market_mainline, regime_builder
 from app.services.ext_data import ExtConfig, ExtField
 from app.services.fs_utils import atomic_write_parquet
-from app.tickflow import pools
+from app.services import market_pools as pools
 
 _real_write = pl.DataFrame.write_parquet
 
@@ -112,6 +112,81 @@ def test_ext_write_interrupted_keeps_existing_rows(tmp_path: Path, crash, mode: 
     merged = dict(pl.read_parquet(target).select("symbol", "heat").iter_rows())
     assert merged == {"000001.SZ": 9.0, "600000.SH": 2.0}
     assert _no_tmp_left(target)
+
+
+def test_ext_snapshot_replace_removes_rows_missing_from_new_snapshot(tmp_path: Path) -> None:
+    config = ExtConfig(
+        id="board_members",
+        label="板块成分",
+        mode="snapshot",
+        fields=[ExtField("symbol", "string"), ExtField("board", "string")],
+    )
+    target = tmp_path / "ext_data" / "board_members" / "part.parquet"
+    old = pl.DataFrame(
+        {"symbol": ["000001.SZ", "600000.SH"], "board": ["991002", "991002"]}
+    )
+    ext_svc.write_ext_parquet(old, config, tmp_path)
+
+    current = pl.DataFrame({"symbol": ["000001.SZ"], "board": ["991002"]})
+    written = ext_svc.write_ext_parquet(
+        current,
+        config,
+        tmp_path,
+        replace_snapshot=True,
+    )
+
+    assert written == 1
+    assert_frame_equal(pl.read_parquet(target), current)
+
+    # Real provider extensions return ``[]`` for a legitimate empty complete
+    # snapshot, which reaches this boundary as a zero-column frame.
+    empty = pl.DataFrame()
+    assert ext_svc.write_ext_parquet(
+        empty,
+        config,
+        tmp_path,
+        replace_snapshot=True,
+    ) == 0
+    assert_frame_equal(
+        pl.read_parquet(target),
+        pl.DataFrame(schema={"symbol": pl.Utf8, "board": pl.Utf8}),
+    )
+
+
+def test_ext_snapshot_replace_keeps_multiple_boards_per_symbol(tmp_path: Path) -> None:
+    config = ExtConfig(
+        id="stock_boards",
+        label="个股板块关系",
+        mode="snapshot",
+        fields=[
+            ExtField("symbol", "string"),
+            ExtField("board_id", "string"),
+            ExtField("name", "string"),
+        ],
+    )
+    current = pl.DataFrame(
+        {
+            "symbol": ["600667.SH", "600667.SH"],
+            "board_id": [
+                "gxquotes:industry:991002",
+                "gxquotes:concept:993583",
+            ],
+            "name": ["工程咨询服务", "光伏概念"],
+        }
+    )
+
+    written = ext_svc.write_ext_parquet(
+        current,
+        config,
+        tmp_path,
+        replace_snapshot=True,
+    )
+
+    assert written == 2
+    assert_frame_equal(
+        pl.read_parquet(tmp_path / "ext_data" / "stock_boards" / "part.parquet"),
+        current,
+    )
 
 
 def test_fix_symbol_format_interrupted_keeps_partition(tmp_path: Path, crash) -> None:
@@ -280,18 +355,18 @@ def test_regime_phase_relabel_interrupted_keeps_history(tmp_path: Path, crash, m
 def test_pool_cache_interrupted_keeps_previous_cache(tmp_path: Path, crash, monkeypatch) -> None:
     """缓存一旦是半截文件, get_pool 每次先 read_parquet 就抛错, 不会自愈。"""
     monkeypatch.setattr(pools.settings, "data_dir", tmp_path)
-    monkeypatch.setattr(pools, "_fetch_pool", lambda pool_id: ["600036.SH"])
-    target = tmp_path / "pools" / "CN_Equity_A.parquet"
-    old = pl.DataFrame({"symbol": ["600000.SH"], "as_of": [date(2026, 3, 2)]})
+    monkeypatch.setattr(pools, "_constituents", lambda pool_id, day: ["600036.SH"])
+    target = tmp_path / "pools" / "CSI300.parquet"
+    old = pl.DataFrame({"symbol": ["600000.SH"], "as_of": [pools.cn_today()], "source": ["baostock"]})
     _seed(old, target)
 
     crash.armed = True
     with pytest.raises(OSError, match="simulated kill"):
-        pools.get_pool("CN_Equity_A", refresh=True)
+        pools.get_pool("CSI300", refresh=True)
     assert_frame_equal(pl.read_parquet(target), old)
-    assert pools.get_pool("CN_Equity_A") == ["600000.SH"]
+    assert pools.get_pool("CSI300") == ["600000.SH"]
 
     crash.armed = False
-    assert pools.get_pool("CN_Equity_A", refresh=True) == ["600036.SH"]
-    assert pools.get_pool("CN_Equity_A") == ["600036.SH"]
+    assert pools.get_pool("CSI300", refresh=True) == ["600036.SH"]
+    assert pools.get_pool("CSI300") == ["600036.SH"]
     assert _no_tmp_left(target)

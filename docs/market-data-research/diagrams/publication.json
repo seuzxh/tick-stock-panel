@@ -1,0 +1,174 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "分区发布与故障恢复",
+    "locale": "zh-CN",
+    "output": "docs/market-data-research/diagrams/publication.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/shy3130/tick-stock-panel",
+      "revision": "4ad94c756d8b3b16c89dd9ea92bb059bb39dcabd"
+    }
+  },
+  "participants": [
+    {
+      "id": "writer",
+      "label": "发布调用方",
+      "type": "backend",
+      "sources": [
+        {
+          "path": "backend/app/enriched_generation.py",
+          "line": 308,
+          "end_line": 367
+        }
+      ]
+    },
+    {
+      "id": "publish",
+      "label": "发布协调器",
+      "type": "backend",
+      "sources": [
+        {
+          "path": "backend/app/enriched_generation.py",
+          "line": 389,
+          "end_line": 505
+        }
+      ]
+    },
+    {
+      "id": "disk",
+      "label": "文件与标记",
+      "type": "database",
+      "sources": [
+        {
+          "path": "backend/app/enriched_generation.py",
+          "line": 536,
+          "end_line": 587
+        }
+      ]
+    },
+    {
+      "id": "reader",
+      "label": "版本读取方",
+      "type": "backend",
+      "sources": [
+        {
+          "path": "backend/app/enriched_generation.py",
+          "line": 200,
+          "end_line": 242
+        }
+      ]
+    }
+  ],
+  "messages": [
+    {
+      "id": "m0",
+      "from": "writer",
+      "to": "publish",
+      "label": "begin：认领 publication_id",
+      "variant": "default",
+      "y": 170
+    },
+    {
+      "id": "m1",
+      "from": "publish",
+      "to": "disk",
+      "label": "写 publishing 标记",
+      "variant": "default",
+      "y": 212
+    },
+    {
+      "id": "m2",
+      "from": "writer",
+      "to": "publish",
+      "label": "提交分区帧",
+      "variant": "default",
+      "y": 254
+    },
+    {
+      "id": "m3",
+      "from": "publish",
+      "to": "disk",
+      "label": "临时文件 fsync 后 replace",
+      "variant": "default",
+      "y": 296
+    },
+    {
+      "id": "m4",
+      "from": "reader",
+      "to": "disk",
+      "label": "读取发布状态",
+      "variant": "default",
+      "y": 338
+    },
+    {
+      "id": "m5",
+      "from": "disk",
+      "to": "reader",
+      "label": "仍在发布：拒绝使用",
+      "variant": "return",
+      "y": 380
+    },
+    {
+      "id": "m6",
+      "from": "writer",
+      "to": "publish",
+      "label": "全部完成：commit",
+      "variant": "default",
+      "y": 422
+    },
+    {
+      "id": "m7",
+      "from": "publish",
+      "to": "disk",
+      "label": "写 ready 与新范围版本",
+      "variant": "default",
+      "y": 464
+    },
+    {
+      "id": "m8",
+      "from": "reader",
+      "to": "disk",
+      "label": "重新读取版本",
+      "variant": "default",
+      "y": 506
+    },
+    {
+      "id": "m9",
+      "from": "disk",
+      "to": "reader",
+      "label": "ready：允许按新版本读取",
+      "variant": "return",
+      "y": 548
+    },
+    {
+      "id": "m10",
+      "from": "writer",
+      "to": "publish",
+      "label": "异常：abandon",
+      "variant": "default",
+      "y": 590
+    },
+    {
+      "id": "m11",
+      "from": "publish",
+      "to": "disk",
+      "label": "未改文件恢复旧 ready；部分写保持占用",
+      "variant": "default",
+      "y": 632
+    }
+  ],
+  "cards": [
+    {
+      "dot": "amber",
+      "title": "阅读边界",
+      "items": [
+        "异常为另一分支；不是成功 commit 之后再 abandon。",
+        "部分写入后不自动回滚文件；确认 orphan 后锁内换新 generation，使旧缓存失效。",
+        "活跃对象和进程存活、30秒心跳、600秒阈值共同决定能否接管。",
+        "临时文件原子替换只保证单文件；多分区一致性由发布门控约束。"
+      ]
+    }
+  ]
+}

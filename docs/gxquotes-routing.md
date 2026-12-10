@@ -1,124 +1,47 @@
-# 行情源路由回退修复
+# 行情源路由、升级与故障处理
 
-## 结果与范围
+工作台按能力独立选源。在「设置 → 数据源」查看每一行的默认来源、当前选择、生效来源和可用状态。先验证网关，再同步少量证券，最后按需开启全市场轮询。详见[配置指南](configuration.md)。
 
-QUANT-145 关闭 L1—L3 的路由改写。
-基准为 `main@2b1dfeedb56499ac1bf483f0802085df210ca8a1`。
-本次属于源码二次开发 L3。该分级与回退清单的 L1—L3 编号无关。
-现有插件扩展点无法改变偏好读取及设置页写入，因此直接修复宿主入口。
+## 九项路由
 
-设计依据：QUANT-119 已确认方案第 6.1 节第 2、5、6 项。
-固定文档位于 `2b9be6adb4c70c75667d8064c9d60033c9109e3e`：
-`docs/gxquotes-integration-research.md`。
-术语沿用该版本的 `docs/术语表.md`，本次未新增领域术语。
+| 分类 | 能力 | 偏好字段 | 新库默认来源 | 边界 |
+| --- | --- | --- | --- | --- |
+| 目录 | `instruments` | `instruments_data_provider` | GXQuotes | 股票、ETF、普通指数分开枚举 |
+| 低频 | `daily` | `daily_data_provider` | GXQuotes | 原价，按日期分段 |
+| 低频 | `adj_factor` | `adj_factor_provider` | BaoStock | 沪深 A 股除权日的单次价格比值 |
+| 高频 | `minute` | `minute_data_provider` | GXQuotes | 原价，1、5、15、30、60 分钟 |
+| 高频 | `full_minute` | `full_minute_data_provider` | GXQuotes | 股票当日分钟修复与增量 |
+| 高频 | `realtime` | `realtime_data_provider` | GXQuotes | 全市场快照及按码、按资产补拉 |
+| 盘口 | `depth5` | `depth5_data_provider` | GXQuotes | 买卖各五档，数量为手 |
+| 成交 | `trade_detail` | `trade_detail_data_provider` | GXQuotes | L1 聚合成交，数量为股。未接入 L2 逐笔 |
+| 基本面 | `financial` | `financial_data_provider` | AKShare | 指标、三大报表和历史股本 |
 
-| 路径 | 原行为 | 修复行为 |
-| --- | --- | --- |
-| L1 偏好读取 | 未注册源改为 TickFlow | 七项能力均保留源名，矩阵标记不可用 |
-| L2 一键套用 | 未声明能力写回 TickFlow | 只提交已声明能力；确认框列明切换与保留项 |
-| L3 删除自定义源 | 删除后改写部分路由 | 检查七项原始偏好；存在引用则拒绝删除 |
-| L3 卸载内置依赖 | 卸载后改写部分路由 | 存在引用则拒绝卸载；失败不修改偏好 |
+交易日历、指数成分、公司资料和公告资讯使用独立入口。参数、单位、采集周期与已核验范围见[行情接口清单](market-data-interface-catalog.md)。研究引擎创建新在线输入前，需显式保存匹配的来源。已冻结快照可继续离线读取。
 
-## 接口及调用方
+## 选择和升级规则
 
-- `services/preferences.py` 的 getter 保留失效源名。
-  缺少字段才沿用 TickFlow 默认值。
-  不再查询加载器白名单，避免加载失败改变路由。
-- `GET /api/settings/capability-matrix` 保留 `current/effective`。
-  不可用来源返回 `usable=false`，不新增响应字段。
-- 两个删除入口返回 HTTP 409，并列出引用能力。
-  路径为 `DELETE /api/settings/data-sources/{name}` 和
-  `DELETE /api/settings/plugins/{name}/install`。
-  用户须先在能力路由中切换来源，再删除或卸载。
-- 引用检查复用外部包的 `referenced_by`。
-  先持有包管理锁，再持有偏好写锁。
-  检查、移除和重载处于同一临界区。
-  并发偏好写入不会穿过检查与移除之间。
-- `PUT /api/settings/preferences/data-providers` 仍为部分合并。
-  前端一键套用仅发送已声明能力，不发送原路由快照。
-  因此未声明能力的并发更新也不会被旧快照覆盖。
-- 设置页复用共享 `Modal`。取消不写入；保存失败展示错误；成功关闭。
-  删除失败显示后端提示。
-  能力卡展示失效源名，除权旧值不再伪装为“跟随日K”。
-- 外部数据源包维持默认拒绝卸载。
-  其既有 `reset_routes=true` 显式确认接口未改动。
-  显式选择 TickFlow 或点击恢复默认仍属用户主动切换。
+- 新库写入路由版本 3。未设置的字段采用默认值。显式留空表示停用该能力。来源失效时保留选择，并提示缺少的配置、依赖或授权。
+- 「一键套用」只改插件声明的能力。「恢复默认」重设九项。普通切换因子来源时，先用原价重建历史，旧因子单独备份。历史分钟的价格基准不明时，直接切换会被拦截。
+- v1、v2 或仍带已停用来源的工作台先预览迁移。已停用的来源替换为上表默认值，第三方选择与显式留空保留。v2 缺省的复权、财务继续留空。可在迁移后主动选择公开数据插件。
+- 迁移前停止其他写入并完整备份 `DATA_DIR`。系统核对原价、网关和路由版本，在临时目录重建分区，通过后才发布。失败时检查原始日线、收盘分钟、磁盘空间和运行中的任务。详见[恢复与回退](gxquotes/usage-and-layout.md#恢复与回退)。
 
-## 旧配置与回滚
+## 盘后同步和切源
 
-不执行配置迁移，不删除或改写已有配置。
+股票原价日线和复权因子分别采集。若 BaoStock 暂时不可用，盘后作业会记录复权阶段失败，其他可继续的步骤仍会执行。已核验的同源除权事件可继续使用，缺少因子的标的保留原价。恢复连接后补齐缺口，重新核对受影响标的的历史指标。不能仅凭日线已更新判断复权已完成。
 
-| 旧值 | 读取结果 | 用户操作 |
-| --- | --- | --- |
-| 字段不存在 | `tickflow` | 可保留默认，也可显式选源 |
-| 显式 `tickflow` | `tickflow` | 不变 |
-| 正常已注册源 | 原源名 | 不变 |
-| 插件失效、未注册源 | 原源名；能力不可用 | 修复插件或显式选源 |
-| `same_as_daily` | 原值；能力不可用 | 单独选择除权来源 |
-| 空串或 null | 空串；能力不可用 | 显式选源 |
+调整来源或网关后，进行中的旧日线请求可能会被丢弃。请等待路由稳定后重试，并比对有效来源、最新交易日和历史区间。恢复配置时若提示本机已有复权历史，请先在数据源设置中切换复权来源，完成历史重建后再恢复。详见[配置备份和回退](gxquotes/usage-and-layout.md#恢复与回退)。
 
-配置读取仍使用现有文件签名缓存，写入仍原子合并。
-重启清空内存后仍读取相同选择，不执行隐式迁移。
-旧版本已经写成 TickFlow 的配置无法自动还原原来源。
+## 接口与自检
 
-回滚代码不会修改配置文件或行情分区，但会恢复旧版隐式回退行为。
-回滚前须确认已选来源可用；不能将回滚视为禁止回退的保障。
-
-## 验证
-
-2026-11-28，在 Linux 本地工作区验证，使用锁文件依赖。
-不访问真实网关，不安装新项目依赖，不部署。
-
-已验证：修复前新增后端回归测试为 21 失败、1 通过；
-前端路由测试为 4 失败、3 通过。
-失败覆盖失效来源、七项引用删除、部分套用及未声明能力。
-
-复现命令（在对应目录执行）：
+管理接口按当前工作台的管理权限调用。查询 `GET /api/settings/capability-matrix` 并核对 `default`、`current`、`effective` 和 `usable`。修改能力使用 `PUT /api/settings/preferences/data-providers`，仅提交需要改变的字段。手动重新检测使用 `POST /api/capabilities/redetect`。检测不会自动向未选来源发起联网探测。
 
 ```bash
-# backend/
-uv run --frozen pytest tests/test_provider_routing_no_fallback.py tests/test_preferences_cache.py tests/test_capability_matrix.py tests/test_source_packages.py tests/test_custom_loader_install.py tests/test_external_source_routing.py tests/test_engine_routed_daily.py -q
-uv run --frozen ruff check app/services/preferences.py app/api/settings.py app/data_providers/capabilities.py tests/test_provider_routing_no_fallback.py tests/test_engine_routed_daily.py tests/test_capability_matrix.py
+# 从仓库根目录检查运行时代码和发行配置
+python3 scripts/check_retired_market_source.py
 
-# frontend/
-pnpm exec vitest run src/pages/settings/DataSources.routing.test.tsx src/lib/provider-routing.test.ts src/pages/settings/DataSourceEditor.test.tsx src/components/Modal.test.tsx
-pnpm build
-
-# 仓库根目录
-git diff --check
+# 新工作台配置好网关、安装公开数据依赖后，检查实际九项默认路由
+TSP_API_BASE_URL=http://127.0.0.1:3018 backend/.venv/bin/python scripts/check_market_data.py \
+  --mode api --expect-gxquotes-defaults --symbols 600519.SH,000001.SZ
 ```
 
-后端相关测试 140 项通过，耗时 108.90 秒。
-保留一项 Polars 日期转换弃用警告。
-前端自动测试 11 项通过，覆盖实际设置页确认、取消、错误与重试。
-`pnpm build` 通过，Vite 构建耗时 12.08 秒。
-构建保留原有大分块及浏览器数据陈旧提示。
-`git diff --check` 通过。
-Ruff 未新增告警；受检文件仍有 8 项历史告警。
-完整 Ruff 命令因历史告警返回非零，不能称为全量检查通过。
-新回归测试自身检查通过。历史告警未顺手修复。
-
-## 集成边界与未验证项
-
-- 本单证明路由不被 L1—L3 改写，不代表全链路已禁止回退。
-  日K、除权、财务、全量分钟等调用方仍有独立回退点。
-  由 QUANT-121、140、142 等任务处理，QUANT-124 合并验证。
-- 只修改引擎测试中旧 getter 返回值的断言。
-  独立引擎实现仍归 QUANT-146，未扩展其支持能力。
-- 行情分区、DuckDB 视图及历史数据不迁移。
-  不清空已有行情、筛选或回测缓存。
-  前端仍按原查询键刷新偏好、能力矩阵、源清单和行情状态。
-- 无浏览器工具，未取得桌面/窄屏截图。
-  未进行真实网关联调和部署验证。
-- 被引用源的卸载不触发底层删除。
-  未被引用的内置依赖卸载仍沿用原操作，可能耗时较长。
-  持锁期间其他偏好写入会等待；未声称性能提升。
-
-## 约定差异与审核
-
-本任务已确认方案覆盖 CONTRIBUTING 中“非法值回退默认自愈”的旧规则。
-本次按任务优先级保留非法值并明确不可用。
-默认字段缺失、显式选择及外部包显式重置不属于隐式回退。
-
-作者已核对改动范围与接口兼容；整张任务待 Review 审核。
-审核结论应包含代码、测试和本报告，不能只审核文档。
+使用自定义路由时去掉 `--expect-gxquotes-defaults`，按实际生效来源逐项核对。网络请求、离线回归与发布验证范围见[验证记录](gxquotes/validation.md)。

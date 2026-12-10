@@ -23,7 +23,7 @@ def test_custom_webhook_posts_stable_signed_json(monkeypatch):
     monkeypatch.setattr(webhook_adapter.time, "time", lambda: 1_700_000_000)
 
     assert webhook_adapter.send_custom(
-        "https://example.com/tickflow",
+        "https://example.com/webhook",
         "价格预警",
         "600000.SH 触发",
         "monitor_alert",

@@ -40,13 +40,13 @@ def _mock_minute_df(symbol: str = "600519.SH") -> pl.DataFrame:
 
 
 def _empty_capset():
-    from app.tickflow.capabilities import CapabilitySet
+    from app.data_providers.runtime import CapabilitySet
 
     return CapabilitySet()
 
 
-def _tickflow_minute_capset():
-    from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
+def _minute_capset():
+    from app.data_providers.runtime import Cap, CapabilityLimits, CapabilitySet
 
     return CapabilitySet({Cap.KLINE_MINUTE_BY_SYMBOL: CapabilityLimits()})
 
@@ -87,14 +87,13 @@ def test_custom_minute_provider_returns_1m_k(monkeypatch):
     mock_provider.get_minute = spy
     _setup_custom_provider(monkeypatch, mock_provider, has_dataset=True)
 
-    df, fallback = kline_sync._try_custom_minute(
+    df = kline_sync._try_custom_minute(
         ["600519.SH"],
         datetime(2026, 1, 15, 9, 25, 0),
         datetime(2026, 1, 15, 15, 5, 0),
         asset_type="stock",
     )
 
-    assert fallback is False
     assert df is not None
     assert not df.is_empty()
     # spy 收到 freq="1m" 和 asset_type="stock"
@@ -106,15 +105,13 @@ def test_custom_minute_provider_returns_1m_k(monkeypatch):
 
 # ---------- 测试 3: 自定义源失败时不跨源回退 ----------
 
-def test_unavailable_selected_provider_does_not_fall_back_to_tickflow(monkeypatch):
-    """保存的自定义源当前未加载时，也不能被偏好 getter 静默改成 TickFlow。"""
+def test_unavailable_selected_provider_does_not_fall_back_to_another_provider(monkeypatch):
+    """保存的自定义源当前未加载时，也不能被偏好 getter 静默改成 其他源。"""
     monkeypatch.setattr(
         kline_sync.preferences, "load", lambda: {"minute_data_provider": "missing_src"},
     )
-    monkeypatch.setattr(kline_sync.preferences, "get_minute_data_provider", lambda: "tickflow")
+    monkeypatch.setattr(kline_sync.preferences, "get_minute_data_provider", lambda: "missing_src")
     monkeypatch.setattr("app.data_providers.custom.names", lambda: set())
-    get_client_spy = MagicMock(name="get_client_spy")
-    monkeypatch.setattr(kline_sync, "get_client", get_client_spy)
 
     result = kline_sync.sync_minute_batch(
         ["600519.SH"], start_time=datetime(2026, 1, 15, 9, 25),
@@ -122,21 +119,19 @@ def test_unavailable_selected_provider_does_not_fall_back_to_tickflow(monkeypatc
     )
 
     assert result.is_empty()
-    get_client_spy.assert_not_called()
+    assert not hasattr(kline_sync, "get_client")
 
 
-def test_custom_provider_exception_does_not_fall_back_to_tickflow(monkeypatch):
-    """自定义分钟源已选中但请求失败时,不再悄悄改请求 TickFlow。"""
+def test_custom_provider_exception_does_not_fall_back_to_another_provider(monkeypatch):
+    """自定义分钟源已选中但请求失败时,不再悄悄改请求 其他源。"""
     mock_provider = MagicMock()
     mock_provider.get_minute.side_effect = httpx.TimeoutException("timeout")
     _setup_custom_provider(monkeypatch, mock_provider, has_dataset=True)
 
-    get_client_spy = MagicMock(name="get_client_spy")
-    monkeypatch.setattr(kline_sync, "get_client", get_client_spy)
 
     df_single = kline_sync.fetch_minute_single(
         "600519.SH", date(2026, 1, 15), asset_type="stock",
-        capset=_tickflow_minute_capset(),
+        capset=_minute_capset(),
     )
     df_batch = kline_sync.sync_minute_batch(
         ["600519.SH"],
@@ -147,21 +142,20 @@ def test_custom_provider_exception_does_not_fall_back_to_tickflow(monkeypatch):
 
     assert isinstance(df_single, pl.DataFrame) and df_single.is_empty()
     assert isinstance(df_batch, pl.DataFrame) and df_batch.is_empty()
-    get_client_spy.assert_not_called()
+    assert not hasattr(kline_sync, "get_client")
 
 
 # ---------- 测试 4: 未配 minute dataset 时不跨源 ----------
 
 def test_provider_without_minute_dataset_fails_closed(monkeypatch):
-    """当前源缺少 minute dataset 时不静默回退到 TickFlow。"""
+    """当前源缺少 minute dataset 时不静默回退到 其他源。"""
     mock_provider = MagicMock()
     _setup_custom_provider(monkeypatch, mock_provider, has_dataset=False)
 
-    df, fallback = kline_sync._try_custom_minute(
+    df = kline_sync._try_custom_minute(
         ["600519.SH"], None, None, asset_type="stock",
     )
 
-    assert fallback is False
     assert df is not None and df.is_empty()
     # provider.get_minute 不应被调用 (能力缺失直接 fail-closed)
     mock_provider.get_minute.assert_not_called()
@@ -193,27 +187,23 @@ def test_asset_type_threaded_to_provider(monkeypatch):
     assert received_assets == ["stock", "etf", "index"]
 
 
-# ---------- 测试 6: 自定义源成功时不调 TickFlow ----------
+# ---------- 测试 6: 自定义源成功时不调 其他源 ----------
 
-def test_custom_success_skips_tickflow(monkeypatch):
+def test_custom_success_uses_selected_provider(monkeypatch):
     """§4 测试 6: fetch_minute_single 自定义源成功 → 不调 get_client。"""
     expected_df = _mock_minute_df()
     mock_provider = MagicMock()
     mock_provider.get_minute.return_value = expected_df
     _setup_custom_provider(monkeypatch, mock_provider, has_dataset=True)
 
-    # get_client 设为 spy, 若被调说明路由失败
-    get_client_spy = MagicMock(name="get_client_spy")
-    monkeypatch.setattr(kline_sync, "get_client", get_client_spy)
 
     df = kline_sync.fetch_minute_single(
         "600519.SH", date(2026, 1, 15), asset_type="stock", capset=_empty_capset(),
     )
 
     # 规范化后保留 provider 的数据，不请求其他源。
-    assert_frame_equal(df, expected_df)
-    # TickFlow 路径未进入
-    get_client_spy.assert_not_called()
+    assert_frame_equal(df, expected_df.with_columns(source=pl.lit("mock_src")))
+    assert not hasattr(kline_sync, "get_client")
 
 
 # ---------- 测试 7: sync_minute_batch 自定义源成功直接返回 ----------
@@ -228,8 +218,6 @@ def test_sync_minute_batch_custom_success_returns_directly(monkeypatch):
     mock_provider.get_minute.return_value = expected_df
     _setup_custom_provider(monkeypatch, mock_provider, has_dataset=True)
 
-    get_client_spy = MagicMock(name="get_client_spy")
-    monkeypatch.setattr(kline_sync, "get_client", get_client_spy)
 
     df = kline_sync.sync_minute_batch(
         ["600519.SH"],
@@ -239,8 +227,8 @@ def test_sync_minute_batch_custom_success_returns_directly(monkeypatch):
     )
 
     # 返回 provider 数据，不走 segment。
-    assert_frame_equal(df, expected_df)
-    get_client_spy.assert_not_called()
+    assert_frame_equal(df, expected_df.with_columns(source=pl.lit("mock_src")))
+    assert not hasattr(kline_sync, "get_client")
 
 
 # ---------- 测试 8: on_chunk_done 包装 (2参 → 3参补 seg_label='custom') ----------
@@ -249,7 +237,7 @@ def test_on_chunk_done_wrapped_to_3_args(monkeypatch):
     """on_chunk_done 包装: provider 内部以 2 参 (cur, total) 调用 →
     上层 3 参 (cur, total, seg_label) spy 收到 seg_label='custom'。
 
-    设计文档 §2: 保证自定义源路径进度展示不降级 (与 TickFlow 路径 3 参回调对齐)。
+    设计文档 §2: 保证自定义源路径进度展示不降级。
     """
     upper_cb = MagicMock(name="upper_3arg_cb")
 
@@ -265,7 +253,7 @@ def test_on_chunk_done_wrapped_to_3_args(monkeypatch):
     mock_provider.get_minute.side_effect = provider_get_minute_side_effect
     _setup_custom_provider(monkeypatch, mock_provider, has_dataset=True)
 
-    df, fallback = kline_sync._try_custom_minute(
+    df = kline_sync._try_custom_minute(
         ["600519.SH"],
         datetime(2026, 1, 15, 9, 25, 0),
         datetime(2026, 1, 15, 15, 5, 0),
@@ -273,7 +261,6 @@ def test_on_chunk_done_wrapped_to_3_args(monkeypatch):
         on_chunk_done=upper_cb,
     )
 
-    assert fallback is False
     assert df is not None
     # 上层 3 参 spy 被调用一次, 收到 (1, 3, "custom")
     upper_cb.assert_called_once_with(1, 3, "custom")
@@ -288,6 +275,8 @@ def test_get_minute_batch_splits_stock_and_etf(monkeypatch):
     覆盖 kline.py get_minute_batch 的双调用拼接逻辑 (本次提交改动量最大的部分)。
     契约: 本端点只接受 stock/ETF, 故两分支覆盖全部 incomplete。
     """
+    monkeypatch.setattr("app.services.preferences.get_minute_data_provider", lambda: "fixture")
+    monkeypatch.setattr("app.services.kline_sync._resolve_minute_provider", lambda name: (object(), None))
     from app.api import kline as kline_api
 
     # mock sync_minute_batch: stock 返回 df_s, etf 返回 df_e (不同 symbol 便于 concat 后 filter 验证)
@@ -342,6 +331,8 @@ def _bars(symbol: str, dts: list) -> pl.DataFrame:
 
 def _endpoint_mocks(monkeypatch, local_df: pl.DataFrame, sync_ret: pl.DataFrame | None):
     """get_minute_batch 的最小 mock: repo/capset + sync/落盘 spy。返回 (捕获, 落盘, request)。"""
+    monkeypatch.setattr("app.services.preferences.get_minute_data_provider", lambda: "fixture")
+    monkeypatch.setattr("app.services.kline_sync._resolve_minute_provider", lambda name: (object(), None))
     from app.api import kline as kline_api
 
     captured: list[dict] = []
@@ -470,8 +461,6 @@ def test_sync_minute_batch_custom_calls_on_segment(monkeypatch):
     mock_provider.get_minute.return_value = expected_df
     _setup_custom_provider(monkeypatch, mock_provider, has_dataset=True)
 
-    get_client_spy = MagicMock(name="get_client_spy")
-    monkeypatch.setattr(kline_sync, "get_client", get_client_spy)
 
     on_segment_spy = MagicMock(name="on_segment_spy")
     df = kline_sync.sync_minute_batch(
@@ -483,16 +472,16 @@ def test_sync_minute_batch_custom_calls_on_segment(monkeypatch):
     )
 
     on_segment_spy.assert_called_once()
-    assert_frame_equal(on_segment_spy.call_args.args[0], expected_df)
+    assert_frame_equal(on_segment_spy.call_args.args[0], expected_df.with_columns(source=pl.lit("mock_src")))
     assert isinstance(df, pl.DataFrame)
     assert df.is_empty()
-    get_client_spy.assert_not_called()
+    assert not hasattr(kline_sync, "get_client")
 
 
 # ---------- 测试 11: 自定义源返回空 df 时不调 on_segment (Issue 1 边界) ----------
 
 def test_sync_minute_batch_custom_empty_df_skips_on_segment(monkeypatch):
-    """Issue 1 边界: 自定义源返回空 df → 不调 on_segment (与 TickFlow `if seg_out:` 对称)。
+    """Issue 1 边界: 自定义源返回空 df → 不调 on_segment。
     """
     mock_provider = MagicMock()
     mock_provider.get_minute.return_value = pl.DataFrame()
@@ -514,9 +503,9 @@ def test_sync_minute_batch_custom_empty_df_skips_on_segment(monkeypatch):
 
 # ---------- 测试 12: 同步落盘的自定义源失败路径 ----------
 
-def test_sync_and_persist_minute_custom_failure_does_not_call_tickflow(monkeypatch, tmp_path):
-    """自定义源失败时，免费档增补的分钟能力不能触发 TickFlow 回退。"""
-    from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
+def test_sync_and_persist_minute_custom_failure_does_not_call_another_provider(monkeypatch, tmp_path):
+    """自定义源失败时，缓存中的分钟能力不能触发跨源回退。"""
+    from app.data_providers.runtime import Cap, CapabilityLimits, CapabilitySet
 
     provider = MagicMock()
     provider.get_minute.side_effect = httpx.TimeoutException("timeout")
@@ -528,8 +517,6 @@ def test_sync_and_persist_minute_custom_failure_does_not_call_tickflow(monkeypat
     monkeypatch.setattr(kline_sync, "resolve_limit", lambda *a, **kw: MagicMock(batch=100, rpm=30))
     write_spy = MagicMock()
     monkeypatch.setattr(kline_sync, "_write_minute_partition", write_spy)
-    get_client_spy = MagicMock(name="get_client_spy")
-    monkeypatch.setattr(kline_sync, "get_client", get_client_spy)
 
     repo = MagicMock()
     repo.store.data_dir = tmp_path
@@ -540,7 +527,7 @@ def test_sync_and_persist_minute_custom_failure_does_not_call_tickflow(monkeypat
     with pytest.raises(ProviderRequestError, match="取数失败"):
         kline_sync.sync_and_persist_minute(["600519.SH"], repo, capset)
     write_spy.assert_not_called()
-    get_client_spy.assert_not_called()
+    assert not hasattr(kline_sync, "get_client")
 
 
 def test_sync_and_persist_minute_custom_persists(monkeypatch, tmp_path):
@@ -563,9 +550,6 @@ def test_sync_and_persist_minute_custom_persists(monkeypatch, tmp_path):
     write_spy = MagicMock(return_value=expected_df.height)
     monkeypatch.setattr(kline_sync, "_write_minute_partition", write_spy)
 
-    # get_client spy: 自定义源成功时不应走 TickFlow
-    get_client_spy = MagicMock(name="get_client_spy")
-    monkeypatch.setattr(kline_sync, "get_client", get_client_spy)
 
     # mock repo
     mock_repo = MagicMock()
@@ -582,7 +566,7 @@ def test_sync_and_persist_minute_custom_persists(monkeypatch, tmp_path):
     assert write_spy.called
     assert written == expected_df.height
     assert written > 0
-    get_client_spy.assert_not_called()
+    assert not hasattr(kline_sync, "get_client")
 
 
 def test_sync_and_persist_minute_holds_repository_write_lock(monkeypatch, tmp_path):
@@ -619,7 +603,7 @@ def test_sync_and_persist_minute_holds_repository_write_lock(monkeypatch, tmp_pa
 
 # ---------- 测试 13: get_provider 异常时 fail-closed ----------
 
-def test_get_provider_exception_does_not_fall_back_to_tickflow(monkeypatch):
+def test_get_provider_exception_does_not_fall_back_to_another_provider(monkeypatch):
     """选中的自定义源无法解析时 fail-closed,不向其他数据源回退。"""
     monkeypatch.setattr(
         kline_sync.preferences,
@@ -639,18 +623,17 @@ def test_get_provider_exception_does_not_fall_back_to_tickflow(monkeypatch):
         _raising_get_provider,
     )
 
-    df, fallback = kline_sync._try_custom_minute(
+    df = kline_sync._try_custom_minute(
         ["600519.SH"], None, None, asset_type="stock",
     )
 
-    assert fallback is False
     assert df is not None and df.is_empty()
 
 
 # ---------- 测试 14: provider_has_dataset 异常时 fail-closed ----------
 
 def test_provider_has_dataset_exception_does_not_fall_back(monkeypatch):
-    """自定义源注册信息异常时 fail-closed,不向 TickFlow 请求数据。"""
+    """自定义源注册信息异常时 fail-closed,不向 其他源 请求数据。"""
     monkeypatch.setattr(
         kline_sync.preferences,
         "get_minute_data_provider",
@@ -666,11 +649,10 @@ def test_provider_has_dataset_exception_does_not_fall_back(monkeypatch):
         _raising_has_dataset,
     )
 
-    df, fallback = kline_sync._try_custom_minute(
+    df = kline_sync._try_custom_minute(
         ["600519.SH"], None, None, asset_type="stock",
     )
 
-    assert fallback is False
     assert df is not None and df.is_empty()
 
 
@@ -781,12 +763,10 @@ def test_sync_and_persist_minute_resolver_exception_returns_zero(monkeypatch, tm
 
 # ---------- 测试 19: _resolve_minute_provider 单元测试 ----------
 
-def test_resolve_minute_provider_tickflow_returns_silent_fallback():
-    """provider_name == "tickflow" 时使用原生数据源。"""
-    provider, fallback, err = kline_sync._resolve_minute_provider("tickflow")
+def test_retired_minute_provider_is_unavailable():
+    provider, err = kline_sync._resolve_minute_provider("tickflow")
     assert provider is None
-    assert fallback is True
-    assert err is None
+    assert err is not None
 
 def test_resolve_minute_provider_no_dataset_fails_closed(monkeypatch):
     """选中的源没有 minute dataset 时明确停用，不静默切换来源。"""
@@ -798,9 +778,8 @@ def test_resolve_minute_provider_no_dataset_fails_closed(monkeypatch):
         "app.data_providers.custom.provider_has_dataset",
         lambda name, ds: False,  # 已注册但未配 minute
     )
-    provider, fallback, err = kline_sync._resolve_minute_provider("mock_src")
+    provider, err = kline_sync._resolve_minute_provider("mock_src")
     assert provider is None
-    assert fallback is False
     assert err is not None
     assert "does not configure minute" in err
 
@@ -811,10 +790,9 @@ def test_resolve_minute_provider_unloaded_during_resolution_returns_err(monkeypa
     monkeypatch.setattr("app.data_providers.custom.provider_has_dataset", lambda name, ds: False)
     monkeypatch.setattr("app.data_providers.custom.names", lambda: set())
 
-    provider, fallback, err = kline_sync._resolve_minute_provider("mock_src")
+    provider, err = kline_sync._resolve_minute_provider("mock_src")
 
     assert provider is None
-    assert fallback is False
     assert "not found or invalid" in err
 
 
@@ -826,9 +804,8 @@ def test_resolve_minute_provider_config_exception_returns_err(monkeypatch):
             raise RuntimeError("registry corrupted")
 
     monkeypatch.setattr("app.data_providers.custom.get_provider", lambda name: _BrokenProvider())
-    provider, fallback, err = kline_sync._resolve_minute_provider("mock_src")
+    provider, err = kline_sync._resolve_minute_provider("mock_src")
     assert provider is None
-    assert fallback is False
     assert err is not None
     assert "registry corrupted" in err
 
@@ -838,9 +815,8 @@ def test_resolve_minute_provider_get_provider_exception_returns_err(monkeypatch)
     def _raising_get(name):
         raise ValueError("not found")
     monkeypatch.setattr("app.data_providers.custom.get_provider", _raising_get)
-    provider, fallback, err = kline_sync._resolve_minute_provider("mock_src")
+    provider, err = kline_sync._resolve_minute_provider("mock_src")
     assert provider is None
-    assert fallback is False
     assert err is not None
     assert "not found" in err
 
@@ -857,16 +833,15 @@ def test_resolve_minute_provider_success_returns_provider(monkeypatch):
         "app.data_providers.custom.provider_has_dataset",
         lambda name, ds: True,
     )
-    provider, fallback, err = kline_sync._resolve_minute_provider("mock_src")
+    provider, err = kline_sync._resolve_minute_provider("mock_src")
     assert provider is mock_provider
-    assert fallback is False
     assert err is None
 
 
 def test_minute_allowed_resolver_exception_returns_false(monkeypatch):
     """权限入口复用安全 resolver, 插件注册异常不再穿透为 500。"""
     from app.api import kline as kline_api
-    from app.tickflow.capabilities import CapabilitySet
+    from app.data_providers.runtime import CapabilitySet
 
     monkeypatch.setattr(
         "app.services.preferences.get_minute_data_provider",
@@ -882,8 +857,8 @@ def test_minute_allowed_resolver_exception_returns_false(monkeypatch):
 
 
 def test_intraday_monitor_support_resolver_exception_fails_closed(monkeypatch):
-    """所选自定义源无法解析时，分时监控不误报为 TickFlow 可用。"""
-    from app.tickflow.capabilities import Cap, CapabilitySet
+    """所选自定义源无法解析时，分时监控不误报为 其他源 可用。"""
+    from app.data_providers.runtime import Cap, CapabilitySet
 
     monkeypatch.setattr(
         kline_sync.preferences,
@@ -904,15 +879,13 @@ def test_intraday_monitor_support_resolver_exception_fails_closed(monkeypatch):
     assert support["source"] is None
 
 
-def test_intraday_monitor_custom_failure_does_not_request_tickflow(monkeypatch):
-    """分时监控批量取数遇到自定义源故障时，不尝试请求 TickFlow。"""
-    from app.tickflow.capabilities import Cap, CapabilityLimits, CapabilitySet
+def test_intraday_monitor_custom_failure_does_not_request_another_provider(monkeypatch):
+    """分时监控批量取数遇到自定义源故障时，不尝试请求 其他源。"""
+    from app.data_providers.runtime import Cap, CapabilityLimits, CapabilitySet
 
     provider = MagicMock()
     provider.get_minute.side_effect = httpx.TimeoutException("timeout")
     _setup_custom_provider(monkeypatch, provider, has_dataset=True)
-    get_client_spy = MagicMock(name="get_client_spy")
-    monkeypatch.setattr(kline_sync, "get_client", get_client_spy)
     capset = CapabilitySet({Cap.KLINE_MINUTE_BATCH: CapabilityLimits()})
 
     result = kline_sync.fetch_intraday_monitor_batch(
@@ -920,7 +893,7 @@ def test_intraday_monitor_custom_failure_does_not_request_tickflow(monkeypatch):
     )
 
     assert result.is_empty()
-    get_client_spy.assert_not_called()
+    assert not hasattr(kline_sync, "get_client")
 
 
 # ---------- 测试 20: sync_minute_single 拒绝指数 symbol (防污染 kline_minute) ----------
@@ -960,6 +933,8 @@ def _mock_minute_rows(symbol: str, n: int) -> pl.DataFrame:
 
 def _healthy_svc(monkeypatch, healthy: bool):
     """mock app.state.minute_refresh (is_healthy 可控)。"""
+    monkeypatch.setattr("app.services.preferences.get_minute_data_provider", lambda: "fixture")
+    monkeypatch.setattr("app.services.kline_sync._resolve_minute_provider", lambda name: (object(), None))
     svc = MagicMock()
     svc.is_healthy.return_value = healthy
     return svc
@@ -1182,6 +1157,8 @@ def test_minute_refresh_is_healthy_requires_recent_round(monkeypatch):
     from app.services import minute_refresh as mr
 
     svc = mr.MinuteRefreshService(MagicMock())  # is_healthy 不触达 repo
+    monkeypatch.setattr("app.services.preferences.get_full_minute_data_provider", lambda: "fixture")
+    monkeypatch.setattr("app.services.kline_sync._resolve_full_minute_provider", lambda _: (object(), None))
 
     monkeypatch.setattr(mr.preferences, "get_minute_refresh_enabled", lambda: True)
     monkeypatch.setattr(mr.preferences, "get_minute_refresh_interval", lambda: 6)

@@ -371,11 +371,53 @@ def test_full_minute_dataset_survives_config_and_registration(tmp_path: Path, mo
     # 注册表: 真实 load_all 后 provider_has_dataset 必须为 True
     saved_providers = dict(custom_loader._PROVIDERS)
     saved_errors = list(custom_loader._LOAD_ERRORS)
-    monkeypatch.setattr(custom_loader, "_load_builtin_plugins", lambda: None)
+    monkeypatch.setattr(custom_loader, "_load_builtin_plugins", lambda **kwargs: None)
     try:
         custom_loader.load_all(tmp_path)
         assert not custom_loader._LOAD_ERRORS, custom_loader._LOAD_ERRORS
         assert custom_loader.provider_has_dataset("test_source", "full_minute")
+    finally:
+        custom_loader._PROVIDERS.clear()
+        custom_loader._PROVIDERS.update(saved_providers)
+        custom_loader._LOAD_ERRORS[:] = saved_errors
+
+
+def test_trade_detail_dataset_is_rejected_for_direct_yaml_source(tmp_path: Path, monkeypatch):
+    """L1 details require a Python provider method, not only an HTTP mapping."""
+    from app.data_providers.custom import loader as custom_loader
+
+    fields = (
+        "symbol",
+        "sequence",
+        "timestamp",
+        "price",
+        "volume_shares",
+        "cumulative_volume_shares",
+        "trade_count",
+        "sign",
+    )
+    path = tmp_path / "yaml_trade.yaml"
+    path.write_text(
+        "name: yaml_trade\n"
+        "datasets:\n"
+        "  trade_detail:\n"
+        "    url: https://example.test/trades\n"
+        "    field_map:\n"
+        + "".join(f"      {name}: {name}\n" for name in fields),
+        encoding="utf-8",
+    )
+
+    saved_providers = dict(custom_loader._PROVIDERS)
+    saved_errors = list(custom_loader._LOAD_ERRORS)
+    monkeypatch.setattr(custom_loader, "_load_builtin_plugins", lambda **kwargs: None)
+    try:
+        custom_loader.load_all(tmp_path)
+        assert not custom_loader.provider_has_dataset("yaml_trade", "trade_detail")
+        assert any(
+            "Python" in error
+            for item in custom_loader._LOAD_ERRORS
+            for error in item.get("errors", [])
+        )
     finally:
         custom_loader._PROVIDERS.clear()
         custom_loader._PROVIDERS.update(saved_providers)
@@ -458,7 +500,7 @@ def test_save_data_source_validates_before_write(monkeypatch, tmp_path):
     monkeypatch.setattr(loader, "data_sources_dir", lambda: tmp_path)
     saved_providers = dict(loader._PROVIDERS)
     saved_status = dict(loader._PLUGIN_STATUS)
-    monkeypatch.setattr(loader, "_load_builtin_plugins", lambda: None)
+    monkeypatch.setattr(loader, "_load_builtin_plugins", lambda **kwargs: None)
     try:
         # 合法: full_minute 缺 amount 映射 → 保存成功且源注册
         ok = CustomSourceIn(

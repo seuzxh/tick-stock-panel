@@ -9,8 +9,8 @@ from app.data_providers.base import ProviderRequestError
 from app.market_time import CN_TZ
 from app.services import kline_sync, minute_gaps
 from app.services.shared_work import WorkBusyError
-from app.tickflow.capabilities import Cap, CapabilitySet
-from app.tickflow.repository import DataStore, KlineRepository
+from app.data_providers.runtime import Cap, CapabilitySet
+from app.market_repository import DataStore, KlineRepository
 
 DAY = date(2026, 11, 2)
 SYM = "600000.SH"
@@ -46,7 +46,7 @@ def market(tmp_path, monkeypatch):
     caps = CapabilitySet()
     caps.grant(Cap.KLINE_MINUTE_BATCH)
     monkeypatch.setattr(kline_sync, "_selected_minute_provider_name", lambda: "test")
-    monkeypatch.setattr(kline_sync, "_resolve_minute_provider", lambda _: (object(), False, None))
+    monkeypatch.setattr(kline_sync, "_resolve_minute_provider", lambda _: (object(), None))
     monkeypatch.setattr(
         kline_sync, "cn_now", lambda: datetime(2026, 11, 9, 13, 10, 30, tzinfo=CN_TZ)
     )

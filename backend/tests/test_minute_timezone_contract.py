@@ -2,11 +2,11 @@
 
 契约 (CONTRIBUTING §3.3): kline_minute.datetime 必须是北京墙钟 naive。
 守卫 _enforce_minute_beijing_wallclock 在两个源头入口强制:
-- _normalize_minute (TickFlow 帧, timestamp 毫秒为 UTC 基准)
+- _normalize_minute (上游帧, timestamp 毫秒为 UTC 基准)
 - _try_custom_minute (插件/自定义源帧)
 
 覆盖: 显式转换 / 北京墙钟直通 / UTC 特征自愈 +8 / tz-aware 换算 /
-fail-closed 拒收 / 路由级契约违规回退 TickFlow。
+fail-closed 拒收 / 路由级契约违规时拒绝该帧。
 """
 from __future__ import annotations
 
@@ -42,9 +42,9 @@ def _beijing_day() -> list[datetime]:
     ]
 
 
-# ---------- TickFlow 路径: timestamp 毫秒 (UTC 基准) → 北京墙钟 ----------
+# ---------- 毫秒时间路径: timestamp 毫秒 (UTC 基准) → 北京墙钟 ----------
 
-def test_tickflow_timestamp_normalizes_to_beijing_wallclock():
+def test_epoch_timestamp_normalizes_to_beijing_wallclock():
     """09:30 北京 = 01:30 UTC; SDK 帧 timestamp 毫秒归一后必须回到 09:30。"""
     ts_ms = [
         int(datetime(2026, 1, 15, 1, 30, tzinfo=UTC).timestamp() * 1000),   # 09:30 北京
@@ -62,7 +62,7 @@ def test_tickflow_timestamp_normalizes_to_beijing_wallclock():
     assert out["datetime"].to_list() == _beijing_day()
 
 
-def test_tickflow_timestamp_partial_day_lunch_unaffected():
+def test_epoch_timestamp_partial_day_lunch_unaffected():
     """午间 11:30 (03:30 UTC) 同样正确归一, 不被误判为越界。"""
     df = pl.DataFrame({
         "symbol": ["000001.SZ"],
@@ -165,11 +165,10 @@ def test_custom_provider_utc_frame_selfhealed(monkeypatch):
         [datetime(2026, 1, 15, 1, 30), datetime(2026, 1, 15, 5, 0)]))
     _setup_custom_provider(monkeypatch, mock_provider)
 
-    df, fallback = kline_sync._try_custom_minute(
+    df = kline_sync._try_custom_minute(
         ["600519.SH"], datetime(2026, 1, 15, 9, 25), datetime(2026, 1, 15, 15, 5),
         asset_type="stock",
     )
-    assert fallback is False
     assert df["datetime"].to_list() == [datetime(2026, 1, 15, 9, 30), datetime(2026, 1, 15, 13, 0)]
 
 
@@ -181,11 +180,11 @@ def test_custom_provider_normalizes_column_order_and_price_types(monkeypatch):
     provider.get_minute.return_value = frame
     _setup_custom_provider(monkeypatch, provider)
 
-    df, fallback = kline_sync._try_custom_minute(
+    df = kline_sync._try_custom_minute(
         ["600519.SH"], datetime(2026, 1, 15, 9, 25), datetime(2026, 1, 15, 15, 5), asset_type="stock",
     )
-    assert fallback is False
-    assert df.columns == kline_sync.CANONICAL_MINUTE_COLS
+    assert df.columns == [*kline_sync.CANONICAL_MINUTE_COLS, "source"]
+    assert df["source"].to_list() == ["mock_src"]
     assert df.schema["volume"] == pl.Float64
 
 
@@ -196,9 +195,8 @@ def test_custom_provider_garbage_datetime_fails_closed(monkeypatch):
         [datetime(2026, 1, 15, 21, 30)]))
     _setup_custom_provider(monkeypatch, mock_provider)
 
-    df, fallback = kline_sync._try_custom_minute(
+    df = kline_sync._try_custom_minute(
         ["600519.SH"], datetime(2026, 1, 15, 9, 25), datetime(2026, 1, 15, 15, 5),
         asset_type="stock",
     )
-    assert fallback is False
     assert df is not None and df.is_empty()

@@ -12,8 +12,8 @@ import pytest
 from fastapi import HTTPException
 
 from app.services import preferences
-from app.tickflow.capabilities import Cap, CapabilitySet
-from app.tickflow.repository import DataStore, KlineRepository
+from app.data_providers.runtime import Cap, CapabilitySet
+from app.market_repository import DataStore, KlineRepository
 
 _BJ_DATE = _dt.date(2026, 10, 23)  # 周五交易日, 钉死不随跑测试当天漂移
 _BJ_NOW = _dt.datetime(2026, 10, 23, 11, 0)
@@ -88,6 +88,8 @@ def test_minute_batch_rejects_over_cap(repo, monkeypatch):
 
 
 def test_minute_batch_accepts_cap_boundary(repo, monkeypatch):
+    monkeypatch.setattr("app.services.preferences.get_minute_data_provider", lambda: "fixture")
+    monkeypatch.setattr("app.services.kline_sync._resolve_minute_provider", lambda name: (object(), None))
     from app.api import kline as kline_api
 
     monkeypatch.setattr(kline_api, "cn_today", lambda: _BJ_DATE)

@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from datetime import date
@@ -193,7 +194,7 @@ def _build_emotion_block(overview: dict) -> str:
 
 def _build_user_prompt(overview: dict, news: list[dict], focus: str, lhb_context: str = "",
                        bench_context: str = "") -> str:
-    """构建用户消息:复盘日期 + 市场数据精简切片 + 龙虎榜(可选) + 盘前风向标(可选) + 新闻 + 关注点。"""
+    """构建用户消息:复盘日期 + 市场数据精简切片 + 龙虎榜(可选) + 竞价扫描(可选) + 新闻 + 关注点。"""
     as_of = overview.get("as_of") or "今日"
 
     parts: list[str] = [
@@ -215,7 +216,7 @@ def _build_user_prompt(overview: dict, news: list[dict], focus: str, lhb_context
         _build_sector_block(overview.get("industry_rank"), "行业"),
     ]
 
-    # 龙虎榜资金动向 (fuyao 数据源, 摘要自带数据日期; 无数据源/失败时为空不占段)
+    # 龙虎榜资金动向：摘要带真实日期，缺少完整榜单时明确说明。
     if lhb_context:
         parts.extend([
             "",
@@ -223,11 +224,11 @@ def _build_user_prompt(overview: dict, news: list[dict], focus: str, lhb_context
             lhb_context,
         ])
 
-    # 盘前风向标 (fuyao 竞价筛选名单 + 当日实际表现对照; 失败为空不占段)
+    # 同日已验收竞价扫描；缺失或失败为空，不沿用旧名单语义。
     if bench_context:
         parts.extend([
             "",
-            "## 盘前风向标(竞价)",
+            "## 竞价扫描",
             bench_context,
         ])
 
@@ -327,17 +328,17 @@ async def recap_market_stream(
 
     # 3+4. 构建 prompt + 流式调用 LLM(整体 try-except,任何异常 yield error,避免前端卡死)
     try:
+        from app.services import auction_scan_context
+        from app.services import dragon_tiger as dragon_tiger_svc
         from app.services.ai_provider import stream_ai_text
 
-        # 龙虎榜摘要 (fuyao 专有): 拉取失败/未配置 → 空串, 复盘主流程不受影响
-        from app.services import dragon_tiger as dragon_tiger_svc
+        # 专题上下文必须与本次复盘日一致，不能悄悄使用最新日期。
+        target_day = date.fromisoformat(as_of_str)
+        # 龙虎榜可能调用阻塞的 SDK，竞价扫描需要校验分区，均离开事件循环。
+        lhb_ctx = await asyncio.to_thread(dragon_tiger_svc.build_recap_context, repo, target_day)
 
-        lhb_ctx = dragon_tiger_svc.build_recap_context(repo.store.data_dir)
-
-        # 盘前风向标摘要 (fuyao 专有): 失败/未配置 → 空串
-        from app.services import auction_benchmark as auction_benchmark_svc
-
-        bench_ctx = auction_benchmark_svc.build_recap_context(repo.store.data_dir)
+        # 只读通过完整性校验的同日竞价扫描；缺数据返回空串。
+        bench_ctx = await asyncio.to_thread(auction_scan_context.build_recap_context, repo.store.data_dir, target_day)
         user_prompt = _build_user_prompt(overview, news or [], focus, lhb_ctx, bench_ctx)
         got_content = False
         async for delta in stream_ai_text(

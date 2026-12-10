@@ -193,7 +193,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="tsp-hotpaths-") as temp:
         root = Path(temp)
         os.environ["DATA_DIR"] = str(root / "state")
-        os.environ["TICKFLOW_ENV_FILE"] = str(root / "absent.env")
+        os.environ["TSP_ENV_FILE"] = str(root / "absent.env")
         result = {"ext_query": ext_benchmark(root), "overview": overview_benchmark(),
                   "etf": etf_benchmark(root), "memory": memory_benchmark(root)}
         print(json.dumps(result, indent=2))

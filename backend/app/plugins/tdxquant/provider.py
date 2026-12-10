@@ -11,7 +11,7 @@
   - minute      分钟K(period=1m count 模式, 单标的 240 根/日, 原始价)
   - full_minute 全量分钟: 修复轮 get_intraday_batch(当日窗口) +
                 稳态增量 get_intraday_latest(每股最新 count 根)。
-未声明 financial → provider_has_dataset 为 False, 回退 tickflow。
+未声明 financial → provider_has_dataset 为 False。
 
 单位与口径 (CONTRIBUTING §3, 不可凭字段名推断; 2026-10 实测):
   - 快照 Volume 已是手, 直接透传; Amount 为万元 → ×10000 转元。
@@ -50,7 +50,7 @@ from app.plugins.tdxquant.client import (
 
 logger = logging.getLogger(__name__)
 
-# 只声明真实提供的数据集; 其余数据集 provider_has_dataset 返回 False → 回退 tickflow
+# 只声明真实提供的数据集; 其余数据集 provider_has_dataset 返回 False
 _DATASETS = ("realtime", "depth5", "daily", "adj_factor", "minute", "full_minute")
 
 API_KEY_ENV = "TDXQUANT_API_KEY"
@@ -1074,7 +1074,7 @@ class TdxQuantProvider:
                     "columns": ["symbol", "bid_prices", "bid_volumes", "ask_prices", "ask_volumes", "timestamp"],
                     "preview": [{"symbol": c, **d} for c, d in list(depths.items())[:5]]}
         return {"provider": self.name, "dataset": dataset, "rows": 0,
-                "error": f"tdx 插件未接入 {dataset} 数据集(自动回退 TickFlow)"}
+                "error": f"tdx 插件未接入 {dataset} 数据集"}
 
 
 __all__ = [

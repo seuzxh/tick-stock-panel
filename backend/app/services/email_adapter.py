@@ -65,7 +65,7 @@ def send_email(
         return False
 
     message = EmailMessage()
-    message["Subject"] = str(subject or "TickFlow 通知")
+    message["Subject"] = str(subject or "Tick Stock Panel 通知")
     message["From"] = sender
     message["To"] = ", ".join(recipients)
     message.set_content(str(body or ""))

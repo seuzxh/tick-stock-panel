@@ -27,12 +27,12 @@ def test_custom_webhook_settings_validate_url_and_store_secret(monkeypatch):
     )
 
     result = update_custom_webhook(CustomWebhookPrefsIn(
-        url="https://hooks.example.com/tickflow",
+        url="https://hooks.example.com/webhook",
         secret="shared-secret",
     ))
 
     assert saved == {
-        "url": "https://hooks.example.com/tickflow",
+        "url": "https://hooks.example.com/webhook",
         "secret": "shared-secret",
     }
     assert result["custom_webhook_secret_set"] is True

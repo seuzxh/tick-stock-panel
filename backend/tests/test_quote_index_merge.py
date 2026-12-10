@@ -3,7 +3,7 @@ from datetime import date
 
 import polars as pl
 
-from app.tickflow.repository import DataStore, KlineRepository
+from app.market_repository import DataStore, KlineRepository
 
 
 def _enriched_row(symbol: str, close: float, dt: date) -> dict:

@@ -251,8 +251,7 @@ def test_tdx_minute_window_flows_through_service_to_parquet(monkeypatch, tmp_pat
     ])}}
     provider = _provider(fake)
     monkeypatch.setattr(kline_sync, "_selected_minute_provider_name", lambda: "tdxquant")
-    monkeypatch.setattr(kline_sync, "_resolve_minute_provider", lambda name: (provider, False, None))
-    monkeypatch.setattr(kline_sync, "get_client", lambda: pytest.fail("不得跨源请求"))
+    monkeypatch.setattr(kline_sync, "_resolve_minute_provider", lambda name: (provider, None))
     kline_sync.sync_minute_batch(
         ["600519.SH"], datetime(2026, 10, 9, 9, 30, tzinfo=_BEIJING),
         datetime(2026, 10, 9, 9, 32, tzinfo=_BEIJING),
@@ -597,7 +596,7 @@ def test_datasets_declaration():
     assert set(p.config.datasets) == {"realtime", "depth5", "daily", "adj_factor", "minute", "full_minute"}
     assert p.name == "tdxquant" and p.config.builtin is True
     for absent in ("financial",):
-        assert absent not in p.config.datasets  # 未声明 → provider_has_dataset False → 回退 tickflow
+        assert absent not in p.config.datasets  # 未声明 → provider_has_dataset False
 
 
 # ---------------------------------------------------------------- minute / full_minute
@@ -828,7 +827,9 @@ def test_test_dataset_realtime(monkeypatch):
 
 def test_test_dataset_unsupported_dataset():
     out = _provider(_FakeClient()).test_dataset("financial")
-    assert "error" in out and "回退" in out["error"]
+    assert out["rows"] == 0
+    assert "未接入 financial" in out["error"]
+    assert "回退" not in out["error"]
 
 
 # ---------------------------------------------------------------- loader 集成

@@ -4,13 +4,13 @@
  * 实时数据走 SSE invalidation，无需前端轮询。
  * 只有管线进度等非 SSE 数据才用 refetchInterval。
  */
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, type QueryClient } from '@tanstack/react-query'
 import { api } from './api'
 import { QK } from './queryKeys'
 
 // ===== 全局共享 =====
 
-/** 能力检测 — Layout / Data / Keys 共用 */
+/** 能力检测 — Layout / Data 共用 */
 export function useCapabilities() {
   return useQuery({
     queryKey: QK.capabilities,
@@ -18,12 +18,13 @@ export function useCapabilities() {
   })
 }
 
-/** 能力路由矩阵 — 设置页与各页能力门控共用。
+export function invalidateMarketQueries(client: QueryClient) {
+  for (const queryKey of [QK.dataSources, QK.capabilityMatrix, QK.preferences, QK.capabilities, QK.quoteStatus]) {
+    void client.invalidateQueries({ queryKey })
+  }
+}
 
- * 区别于 useCapabilities 的 TickFlow 套餐视角: 矩阵按「生效源当前能否提供」
- * 判定 (usable), 路由到可用插件时同样可用。路由偏好 / 档位探测 / 插件装卸
- * 变化时由设置页失效, 各页共享同一缓存自动刷新。
- */
+/** 设置页与各消费页共享当前已选来源的能力矩阵。 */
 export function useCapabilityMatrix() {
   return useQuery({
     queryKey: QK.capabilityMatrix,
@@ -33,7 +34,7 @@ export function useCapabilityMatrix() {
   })
 }
 
-/** 设置状态 — Layout / Data / Keys 共用 */
+/** 设置状态 — Layout / Data 共用 */
 export function useSettings() {
   return useQuery({
     queryKey: QK.settings,

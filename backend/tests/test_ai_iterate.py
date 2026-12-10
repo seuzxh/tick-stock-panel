@@ -168,9 +168,9 @@ def test_execute_list_data_capabilities(monkeypatch):
         monkeypatch,
         "app.data_providers.capabilities",
         CAPABILITY_REGISTRY=[
-            {"id": "daily", "label": "日K", "desc": "d", "tf_tier": 0},
+            {"id": "daily", "label": "日K", "desc": "d"},
         ],
-        resolve_capability_sources=lambda tier: [
+        resolve_capability_sources=lambda: [
             {"id": "daily", "source": "demo", "usable": True},
         ],
     )

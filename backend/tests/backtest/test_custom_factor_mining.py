@@ -222,7 +222,9 @@ def test_custom_financial_dependency_keeps_announcement_gate(tmp_path, compact, 
         pl.DataFrame(
             {
                 "symbol": ["A", "B", "C"],
+                "period_end": [date(2023, 12, 31)] * 3,
                 "announce_date": [str(dates[0])] * 3,
+                "observed_at": [f"{dates[0]}T15:00:00+08:00"] * 3,
                 **{item["column"]: [2.0] * 3 for item in FUNDAMENTAL_FACTORS.values()},
             }
         ).write_parquet(root / "part.parquet")

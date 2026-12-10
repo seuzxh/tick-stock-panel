@@ -33,7 +33,6 @@ block_cipher = None
 # ── 资源路径基准: 项目根 (spec 文件在 packaging/ 下) ──────────────────
 ROOT = Path(SPECPATH).parent
 FRONTEND_DIST = str(ROOT / "frontend" / "dist")
-TIERS_YAML = str(ROOT / "tiers.yaml")
 RESEARCH_TEMPLATE = str(ROOT / "backend" / "app" / "strategy" / "research")
 # 内置策略种子目录 (strategy_seeds 按路径读文本, frozen 下需落盘, 同 research)
 # 图标按平台选: Windows 用 brand/icon.ico, macOS 用 brand/icon.icns —
@@ -47,7 +46,7 @@ datas = []
 binaries = []
 hiddenimports = []
 
-for pkg in ("polars", "pyarrow", "duckdb", "fastexcel"):
+for pkg in ("polars", "pyarrow", "duckdb", "fastexcel", "akshare", "baostock", "py_mini_racer"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
@@ -85,10 +84,23 @@ hiddenimports += collect_submodules("polars")
 # hiddenimports 把 provider/client 塞进 PYZ。
 # 注: 其他内置插件如需进桌面包, 仿照 fuyao 双声明添加。
 datas += [
+    (str(ROOT / "backend" / "app" / "plugins" / "akshare" / "plugin.yaml"), "app/plugins/akshare"),
+    (str(ROOT / "backend" / "app" / "plugins" / "baostock" / "plugin.yaml"), "app/plugins/baostock"),
+    (str(ROOT / "backend" / "app" / "plugins" / "gxquotes" / "plugin.yaml"), "app/plugins/gxquotes"),
     (str(ROOT / "backend" / "app" / "plugins" / "fuyao" / "plugin.yaml"), "app/plugins/fuyao"),
     (str(ROOT / "backend" / "app" / "plugins" / "tdxquant" / "plugin.yaml"), "app/plugins/tdxquant"),
 ]
 hiddenimports += [
+    "app.plugins.sdk_worker",
+    "app.plugins.akshare.provider",
+    "app.plugins.akshare.news",
+    "app.plugins.baostock.provider",
+    "app.plugins.gxquotes.gateway",
+    "app.plugins.gxquotes.provider",
+    "app.plugins.gxquotes.client",
+    "app.plugins.gxquotes.boards",
+    "app.plugins.gxquotes.normalize",
+    "app.plugins.gxquotes.universe",
     "app.plugins.fuyao.provider",
     "app.plugins.fuyao.client",
     "app.plugins.tdxquant.auth_breaker",
@@ -141,7 +153,7 @@ hiddenimports += [
 
 # ── fastapi / pydantic 元数据 (版本检测用) ───────────────────────────
 # 注意: 任何用 importlib.metadata.version() 读版本的包, 都必须 copy_metadata,
-# 否则 frozen 后报 PackageNotFoundError。tickflow 包内部就是这么读的。
+# 运行时通过 importlib.metadata 检查发行包版本。
 # 用容错写法: 不存在的包跳过, 避免不同环境 (有无装某依赖) 导致构建失败。
 def _safe_metadata(pkg):
     """收集包元数据, 包不存在时静默跳过。"""
@@ -152,7 +164,7 @@ def _safe_metadata(pkg):
 
 for pkg in (
     "fastapi", "pydantic", "pydantic_settings", "starlette", "anyio",
-    "tickflow",  # tickflow/__version__.py 用 importlib.metadata 读版本
+    "akshare", "baostock", "mini-racer",
     "uvicorn", "polars", "duckdb", "pyarrow", "httpx", "numpy", "pandas",
     "openai", "platformdirs", "winotify", "plyer", "apscheduler",
     "python-dotenv", "fastexcel", "tdxaidata",
@@ -193,8 +205,6 @@ datas += collect_data_files("tzdata")
 # ── 随包资源 (只读, 放进 _MEIPASS) ────────────────────────────────────
 # 前端 dist → static/ (config.py frozen 模式读 _MEIPASS/static)
 datas += [(FRONTEND_DIST, "static")]
-# tiers.yaml → 包根 (config.py frozen 模式读 _MEIPASS/tiers.yaml)
-datas += [(TIERS_YAML, ".")]
 # frontend/package.json → 包根 (app/__init__.py frozen 模式读 _MEIPASS/package.json,
 # __version__ 与安装包 AppVersion / 页面显示同源, 版本号只改 package.json 一处)
 datas += [(str(ROOT / "frontend" / "package.json"), ".")]

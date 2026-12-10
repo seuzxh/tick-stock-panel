@@ -1,28 +1,30 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { UseQueryResult } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { expect, it, vi } from 'vitest'
-import type { AuctionBenchmarkPayload } from '@/lib/api'
-import { BenchmarkCard } from './Page'
+import { AuctionView } from './Page'
 
-it.each([undefined, 'GXQuotes 竞价基准能力未核验，当前不可用。'])(
-  '竞价基准不可用时展示缺口，不引导启用旧源 (%s)', async message => {
-    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
-    const host = document.createElement('div')
-    const root = createRoot(host)
-    const q = {
-      data: { state: 'source_unavailable', message }, isLoading: false,
-    } as UseQueryResult<AuctionBenchmarkPayload, Error>
-    try {
-      await act(async () => root.render(<BenchmarkCard q={q} onOpenStock={vi.fn()} />))
-      expect(host.textContent).toContain('盘前风向标不可用')
-      expect(host.textContent).toContain('GXQuotes 竞价基准能力未核验')
-      expect(host.textContent).not.toContain('fuyao')
-      expect(host.textContent).not.toContain('配置数据源')
-      expect(host.querySelector('a')).toBeNull()
-    } finally {
-      await act(async () => root.unmount())
-    }
-  },
-)
+const benchmark = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/api', () => ({ api: { auctionBenchmark: benchmark } }))
+vi.mock('@/extensions/ExtensionSlot', () => ({
+  ExtensionSlot: ({ name }: { name: string }) => <div aria-label={name} />,
+}))
+
+it('竞价页保留竞价插槽，不再请求旧名单或显示旧收益结论', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  try {
+    await act(async () => root.render(
+      <QueryClientProvider client={client}><AuctionView onOpenStock={vi.fn()} /></QueryClientProvider>,
+    ))
+    expect(benchmark).not.toHaveBeenCalled()
+    expect(host.querySelector('[aria-label="abnormal.auction.extra"]')).not.toBeNull()
+    expect(host.textContent).not.toMatch(/同花顺|风向标|60 日回测|5~6|追高/)
+  } finally {
+    await act(async () => root.unmount())
+    client.clear()
+  }
+})

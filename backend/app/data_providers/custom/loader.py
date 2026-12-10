@@ -1,6 +1,7 @@
 """Load custom data source definitions from user data files."""
 from __future__ import annotations
 
+from app.services.legacy_market import RetiredSourceError, is_retired, is_retired_url
 import hashlib
 import importlib
 import json
@@ -32,6 +33,7 @@ from app.data_providers.custom.provider import (
     GenericHTTPProvider,
     _token_from_env,
 )
+from app.plugins.sdk_worker import PROCESS_NAME as SDK_PROCESS_NAME
 from app.services.engine_jobs import ENGINE_NODE_PROCESS_NAME
 from app.services.fs_utils import atomic_write_text
 
@@ -45,6 +47,7 @@ _LOAD_ERRORS: list[dict] = []
 _PLUGIN_STATUS: dict[str, dict] = {}
 
 _NAME_RE = re.compile(r"^[a-z0-9_]+$")
+_OPEN_DATA_PLUGINS = {"akshare", "baostock"}
 
 
 def plugins_dir() -> Path:
@@ -56,7 +59,7 @@ def data_sources_dir() -> Path:
     return settings.data_dir / "data_sources"
 
 
-def load_all(path: Path | None = None, *, include_plugins: bool = True) -> None:
+def load_all(path: Path | None = None, *, include_plugins: bool = True, discover_external: bool = True) -> None:
     """Load all custom provider YAML files into process memory."""
     global _PROVIDERS, _LOAD_ERRORS
     retained = {name: provider for name, provider in _PROVIDERS.items()
@@ -78,14 +81,17 @@ def load_all(path: Path | None = None, *, include_plugins: bool = True) -> None:
                 _LOAD_ERRORS.append({"path": str(file), "name": config.name, "errors": errors})
                 provider.close()
                 continue
+            old = _PROVIDERS.get(config.name)
             _PROVIDERS[config.name] = ManagedProvider(provider, builtin=False)
+            if old is not None:
+                old.close()
         except Exception as e:  # noqa: BLE001
             logger.warning("custom data source load failed %s: %s", file, e)
             _LOAD_ERRORS.append({"path": str(file), "errors": [str(e)]})
 
     # 内置可选插件 (plugins/ 目录)。与用户 YAML 源独立, 缺依赖只记状态不报错。
     if include_plugins:
-        _load_builtin_plugins()
+        _load_builtin_plugins(discover_external=discover_external)
 
 
 def list_sources() -> list[dict]:
@@ -110,7 +116,6 @@ def list_plugins() -> list[dict]:
 def _plugin_key_masked(name: str, api_key_env: str) -> str:
     """插件当前生效 Key 的脱敏串 (secrets.json 优先, .env 兜底), 未配置返回空。
 
-    与 TickFlow Key 的展示契约一致 (settings API 的 tickflow_api_key_masked):
     完整 Key 永不出后端, 只出 mask() 结果, 供设置页常驻显示。
     """
     env = str(api_key_env or "").strip()
@@ -125,7 +130,7 @@ def plugin_manifest(name: str) -> dict | None:
     if not _NAME_RE.fullmatch(name or ""):
         return None
     from . import packages
-    external = packages.manifest(name)
+    external = None if (plugins_dir() / name / "plugin.yaml").is_file() else packages.manifest(name)
     if external is not None:
         return external
     plugin_dir = plugins_dir() / name
@@ -342,6 +347,9 @@ def minute_config_fingerprint(name: str) -> bytes:
     if status is not None:
         env = status.get("api_key_env", "")
         key = secrets_store.get_env_backed_secret(f"{name}_api_key", env) if env else ""
+        if name == "gxquotes" and status.get("origin") == "builtin":
+            from app.plugins.gxquotes.gateway import configured_gateway
+            key = configured_gateway()
         config = ("plugin", status.get("version"), status.get("available"), "minute" in status["datasets"], key)
     else:
         source = provider.config
@@ -370,7 +378,7 @@ def is_custom_provider(name: str) -> bool:
 def provider_has_dataset(name: str, dataset: str) -> bool:
     """判断某个 custom 源是否配置了指定数据集。
 
-    用于主流程分流: 总开关选了 custom, 但某个数据集未启用时, 该数据集回退 TickFlow。
+    当前源未启用该数据集时，调用方应报告不可用并保留原路由。
     """
     provider = _PROVIDERS.get((name or "").lower())
     if provider is None:
@@ -428,7 +436,7 @@ def save_config(name: str, config: dict) -> Path:
     """把一份配置 dict 写成 data/data_sources/{name}.yaml, 返回写入路径。"""
     if name in _PLUGIN_STATUS:
         raise ValueError(f"'{name}' 是内置插件, 不可编辑")
-    if not _NAME_RE.match(name or ""):
+    if is_retired(name) or not _NAME_RE.match(name or ""):
         raise ValueError(f"invalid data source name: {name!r} (only lowercase a-z 0-9 _ allowed)")
     base = data_sources_dir()
     base.mkdir(parents=True, exist_ok=True)
@@ -458,7 +466,7 @@ def delete_config(name: str) -> bool:
     """删除 data/data_sources/{name}.yaml。返回是否真的删除了。"""
     if name in _PLUGIN_STATUS:
         raise ValueError(f"'{name}' 是内置插件, 不可删除")
-    if not _NAME_RE.match(name or ""):
+    if is_retired(name) or not _NAME_RE.match(name or ""):
         raise ValueError(f"invalid data source name: {name!r}")
     base = data_sources_dir().resolve()
     path = (base / f"{name}.yaml").resolve()
@@ -503,6 +511,8 @@ def _sanitize_for_yaml(config: dict) -> dict:
 def _sanitize_dataset(ds_name: str, ds_cfg: dict) -> dict:
     out: dict = {}
     url = str(ds_cfg.get("url", "") or "").strip()
+    if is_retired_url(url):
+        raise RetiredSourceError("不支持已停用的行情服务地址")
     if not url:
         return out
     out["url"] = url
@@ -599,7 +609,7 @@ def _sanitize_dataset(ds_name: str, ds_cfg: dict) -> dict:
 # 内置可选插件 (plugins/ 目录) 的发现与注册
 # ================================================================
 
-def _load_builtin_plugins() -> None:
+def _load_builtin_plugins(*, discover_external: bool = True) -> None:
     """扫描 plugins/ 目录下每个含 plugin.yaml 的子目录, 动态加载。
 
     缺依赖时记录 "不可用" 状态, 不抛异常, 不影响主流程。
@@ -612,8 +622,9 @@ def _load_builtin_plugins() -> None:
     for plugin_dir in sorted(pdir.iterdir()) if pdir.exists() else []:
         if plugin_dir.is_dir():
             load_bundled_manifest(plugin_dir.name)
-    from . import packages
-    packages.discover()
+    if discover_external:
+        from . import packages
+        packages.discover()
 
 
 def load_bundled_manifest(name: str) -> None:
@@ -662,7 +673,7 @@ def _manifest_status(manifest, available, reason, origin="builtin"):
 def _register_one_plugin(manifest: dict) -> None:
     """注册单个插件: 委托自检 → 可用则动态 import entry 注册进 _PROVIDERS。"""
     name = manifest.get("name")
-    if not name or not _NAME_RE.match(name):
+    if not name or is_retired(name) or not _NAME_RE.match(name):
         logger.warning("插件清单缺少合法 name: %r", name)
         return
     # hidden: 已加载但对 UI 隐藏 (功能未完成/暂不开放), 不注册不展示
@@ -671,7 +682,20 @@ def _register_one_plugin(manifest: dict) -> None:
         return
     runtime = str(manifest.get("runtime", "none")).lower()
     # 委托检测: 调用插件自己的 check 函数 (node 型/python 型各自实现)
-    available, reason = _call_check(manifest.get("check"))
+    blocked = ""
+    display_name = manifest.get("display_name", name)
+    if name == "gxquotes" or name in _OPEN_DATA_PLUGINS:
+        from . import packages
+        external_dir = packages.root() / name
+        if name == "gxquotes":
+            blocked = packages.gxquotes_block_reason()
+        elif external_dir.exists() or external_dir.is_symlink():
+            blocked = f"同名 {display_name} 外部插件冲突，请备份并移出旧插件目录后重试"
+        if (name in _PROVIDERS and not _PROVIDERS[name].builtin) or any(
+            (data_sources_dir() / f"{name}{suffix}").exists() for suffix in (".yaml", ".yml")
+        ):
+            blocked = f"同名 {display_name} HTTP 数据源冲突，请备份并移出旧配置"
+    available, reason = (False, blocked) if blocked else _call_check(manifest.get("check"))
     _PLUGIN_STATUS[name] = _manifest_status(manifest, available, reason)
     if not available:
         old = _PROVIDERS.pop(name, None)
@@ -692,6 +716,15 @@ def _register_one_plugin(manifest: dict) -> None:
     except Exception as e:  # noqa: BLE001
         # 声称可用但 import 失败 → 标记不可用, 避免启动崩溃
         _PLUGIN_STATUS[name]["available"] = False
+        if name == "gxquotes" or name in _OPEN_DATA_PLUGINS:
+            _PLUGIN_STATUS[name]["status"] = (
+                "GXQuotes 加载失败，请检查网关配置" if name == "gxquotes"
+                else f"{display_name} 加载失败，请检查 open-data 可选依赖"
+            )
+            old = _PROVIDERS.pop(name, None)
+            if old is not None:
+                old.close()
+            return
         _PLUGIN_STATUS[name]["status"] = f"加载失败: {e}"
         logger.warning("插件 %s provider 加载失败: %s", name, e)
 
@@ -791,6 +824,9 @@ def refresh_external_metadata(name):
 def refresh_plugin(name, *, manifest_doc=None, strict=False):
     """Refresh one plugin without closing other providers or in-flight requests."""
     from . import packages
+    if _NAME_RE.fullmatch(name or "") and (plugins_dir() / name / "plugin.yaml").is_file():
+        load_bundled_manifest(name)
+        return
     doc = manifest_doc or plugin_manifest(name)
     if doc is None:
         raise ValueError("插件不存在")
@@ -818,7 +854,8 @@ def refresh_plugin(name, *, manifest_doc=None, strict=False):
     publish_external(doc, provider, reason)
 
 
-# TSP exposes providers before startup. A spawned research node only loads its
-# locked inputs. Discovering TSP plugins here would also apply pending upgrades.
-if current_process().name not in {ENGINE_NODE_PROCESS_NAME, "tivelo-native-probe", "tivelo-data-provider"}:
+# Discovery applies pending upgrades and must only run in the host process.
+if current_process().name not in {
+    ENGINE_NODE_PROCESS_NAME, SDK_PROCESS_NAME, "tivelo-native-probe", "tivelo-data-provider",
+}:
     _load_builtin_plugins()

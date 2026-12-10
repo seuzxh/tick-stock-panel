@@ -47,6 +47,118 @@ def _provider_rows(*symbols: str) -> list[dict]:
     ]
 
 
+def test_instrument_catalog_routes_independently_from_daily(monkeypatch) -> None:
+    from app.data_providers import custom as custom_sources
+    from app.services import preferences
+
+    calls: list[str] = []
+    provider = type(
+        "CatalogProvider",
+        (),
+        {"get_instruments": lambda self, asset_type: calls.append(asset_type) or []},
+    )()
+    monkeypatch.setattr(preferences, "get_daily_data_provider", lambda: "other-daily-source")
+    monkeypatch.setattr(
+        preferences,
+        "configured_instruments_data_provider",
+        lambda: "gxquotes",
+        raising=False,
+    )
+    monkeypatch.setattr(custom_sources, "is_custom_provider", lambda name: name == "gxquotes")
+    monkeypatch.setattr(custom_sources, "provider_has_dataset", lambda name, ds: ds == "instruments")
+    monkeypatch.setattr(custom_sources, "get_provider", lambda name: provider)
+
+    assert isync._fetch_instruments_via_provider() == []
+    assert calls == ["stock"]
+
+
+def test_stock_catalog_requires_and_persists_exact_asset_type(monkeypatch) -> None:
+    from app.data_providers import custom as custom_sources
+    from app.services import preferences
+
+    provider = type(
+        "CatalogProvider",
+        (),
+        {
+            "get_instruments": lambda self, asset_type: [
+                {
+                    "symbol": "600000.SH",
+                    "name": "浦发银行",
+                    "code": "600000",
+                    "exchange": "SH",
+                    "asset_type": "stock",
+                }
+            ]
+        },
+    )()
+    monkeypatch.setattr(preferences, "configured_instruments_data_provider", lambda: "gxquotes")
+    monkeypatch.setattr(custom_sources, "is_custom_provider", lambda name: True)
+    monkeypatch.setattr(custom_sources, "provider_has_dataset", lambda name, ds: ds == "instruments")
+    monkeypatch.setattr(custom_sources, "get_provider", lambda name: provider)
+
+    rows = isync._fetch_instruments_via_provider()
+
+    assert rows is not None
+    assert rows[0]["type"] == "stock"
+
+
+def test_stock_catalog_rejects_missing_asset_type(monkeypatch) -> None:
+    from app.data_providers import custom as custom_sources
+    from app.services import preferences
+
+    provider = type(
+        "CatalogProvider",
+        (),
+        {
+            "get_instruments": lambda self, asset_type: [
+                {
+                    "symbol": "600000.SH",
+                    "name": "浦发银行",
+                    "code": "600000",
+                    "exchange": "SH",
+                }
+            ]
+        },
+    )()
+    monkeypatch.setattr(preferences, "configured_instruments_data_provider", lambda: "gxquotes")
+    monkeypatch.setattr(custom_sources, "is_custom_provider", lambda name: True)
+    monkeypatch.setattr(custom_sources, "provider_has_dataset", lambda name, ds: ds == "instruments")
+    monkeypatch.setattr(custom_sources, "get_provider", lambda name: provider)
+
+    assert isync._fetch_instruments_via_provider() == []
+
+
+def test_missing_selected_catalog_preserves_existing_table(monkeypatch, tmp_path) -> None:
+    from app.data_providers import custom as custom_sources
+    from app.services import preferences
+
+    monkeypatch.setattr(
+        preferences, "configured_instruments_data_provider", lambda: "missing-source"
+    )
+    monkeypatch.setattr(custom_sources, "is_custom_provider", lambda name: False)
+    _write_existing(tmp_path)
+    assert isync.sync_instruments(tmp_path) == 0
+    assert pl.read_parquet(tmp_path / "instruments/instruments.parquet")["float_shares"].to_list() == [2.9e10, 1.9e10]
+
+
+def test_stock_catalog_requires_declared_instruments_capability(monkeypatch) -> None:
+    from app.data_providers import custom as custom_sources
+    from app.services import preferences
+
+    monkeypatch.setattr(
+        preferences, "configured_instruments_data_provider", lambda: "gxquotes"
+    )
+    monkeypatch.setattr(custom_sources, "is_custom_provider", lambda name: True)
+    monkeypatch.setattr(custom_sources, "provider_has_dataset", lambda name, ds: False)
+    monkeypatch.setattr(
+        custom_sources,
+        "get_provider",
+        lambda name: (_ for _ in ()).throw(AssertionError("undeclared capability")),
+    )
+
+    assert isync._fetch_instruments_via_provider() == []
+
+
 def test_share_fields_restored_from_existing_table(tmp_path, monkeypatch) -> None:
     _write_existing(tmp_path)
     monkeypatch.setattr(
@@ -150,22 +262,19 @@ def test_daily_price_limits_are_not_inherited_from_old_metadata(tmp_path, monkey
     assert row["limit_down"] is None
 
 
-@pytest.mark.parametrize(("mode", "current_limits"), [("none", False), ("free", False), ("api_key", True)])
-def test_only_paid_metadata_can_supply_todays_price_limits(tmp_path, monkeypatch, mode, current_limits):
+def test_provider_limits_and_share_counts_are_not_rescaled(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    from app.tickflow import client
+    from app.data_providers import registry
+    from app.services import preferences
 
-    item = {"symbol": "002172.SZ", "name": "澳洋健康", "ext": {
-        "limit_up": 6.50, "limit_down": 5.32, "float_shares": 765140730.0,
-    }}
-    monkeypatch.setattr(isync, "_fetch_instruments_via_provider", lambda: None)
-    monkeypatch.setattr(isync, "get_client", lambda: SimpleNamespace(
-        exchanges=SimpleNamespace(get_instruments=lambda *args, **kwargs: [item]),
-    ))
-    monkeypatch.setattr(client, "current_mode", lambda: mode)
+    item = {"symbol": "002172.SZ", "name": "澳洋健康", "code": "002172",
+            "exchange": "SZ", "asset_type": "stock", "ext": {
+                "limit_up": 6.50, "limit_down": 5.32, "float_shares": 765140730.0,
+            }}
+    monkeypatch.setattr(preferences, "configured_instruments_data_provider", lambda: "gxquotes")
+    provider = SimpleNamespace(get_instruments=lambda asset_type: [item])
+    monkeypatch.setattr(registry, "require_provider", lambda dataset: provider)
     isync.sync_instruments(tmp_path)
     row = pl.read_parquet(tmp_path / "instruments/instruments.parquet").row(0, named=True)
-    assert row["limit_up"] == (6.50 if current_limits else None)
-    assert row["limit_down"] == (5.32 if current_limits else None)
-    assert row["float_shares"] == 765140730.0
+    assert (row["limit_up"], row["limit_down"], row["float_shares"]) == (6.50, 5.32, 765140730.0)

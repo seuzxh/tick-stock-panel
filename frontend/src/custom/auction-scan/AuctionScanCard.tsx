@@ -4,6 +4,7 @@ import {
   AlertTriangle, Calendar, Loader2, Play, Power, Radar, RefreshCw,
 } from 'lucide-react'
 import { api, type ExtDataConfig } from '@/lib/api'
+import { QK } from '@/lib/queryKeys'
 import { fmtPct, fmtPrice, fmtVolume, priceColorClass } from '@/lib/format'
 import { toNavItems, type NavItem } from '@/lib/listNav'
 import { boardTag } from '@/components/stock-table/primitives'
@@ -56,7 +57,7 @@ export function AuctionScanCard({
   const [actionError, setActionError] = useState<string | null>(null)
 
   const listQuery = useQuery({
-    queryKey: ['auction-scan', 'config'],
+    queryKey: QK.auctionScanConfig,
     queryFn: async () => {
       const res = await api.extDataList()
       return res.items.find(item => item.id === AUCTION_SCAN_CONFIG_ID) ?? null
@@ -68,16 +69,11 @@ export function AuctionScanCard({
   const config: ExtDataConfig | null = listQuery.data ?? null
   const pull = config?.pull ?? null
   const enabled = Boolean(pull?.enabled)
-  const hasHistory = Boolean(config?.date_range && config.date_range.length > 0)
 
   const rowsQuery = useQuery({
-    queryKey: ['auction-scan', 'rows', selectedDate || 'latest', pull?.last_run ?? ''],
-    queryFn: () =>
-      api.extDataRows(AUCTION_SCAN_CONFIG_ID, {
-        date: selectedDate || undefined,
-        limit: 500,
-      }),
-    enabled: Boolean(config) && (enabled || hasHistory),
+    queryKey: QK.auctionScan(selectedDate, pull?.last_run ?? ''),
+    queryFn: () => api.auctionScan(selectedDate || undefined),
+    enabled: Boolean(config),
     staleTime: 30_000,
   })
 
@@ -101,7 +97,7 @@ export function AuctionScanCard({
     },
     onSuccess: () => {
       setActionError(null)
-      void qc.invalidateQueries({ queryKey: ['auction-scan'] })
+      void qc.invalidateQueries({ queryKey: QK.auctionScanRoot })
     },
     onError: (err: Error) => {
       setActionError(err.message || '更新采集任务开关失败')
@@ -113,18 +109,18 @@ export function AuctionScanCard({
     onSuccess: () => {
       setActionError(null)
       setSelectedDate('')
-      void qc.invalidateQueries({ queryKey: ['auction-scan'] })
+      void qc.invalidateQueries({ queryKey: QK.auctionScanRoot })
     },
     onError: (err: Error) => {
       setActionError(err.message || '竞价扫描执行失败')
-      void qc.invalidateQueries({ queryKey: ['auction-scan', 'config'] })
+      void qc.invalidateQueries({ queryKey: QK.auctionScanConfig })
     },
   })
 
   const isCollecting = Boolean(config?.running) || runMutation.isPending
   const rowsData = rowsQuery.data
   const availableDates = rowsData?.dates ?? []
-  const activeDate = rowsData?.date ?? (selectedDate || null)
+  const activeDate = rowsData?.trade_date ?? (selectedDate || null)
 
   const rows: AuctionScanRow[] = useMemo(() => {
     const raw = rowsData?.rows ?? []
@@ -223,7 +219,7 @@ export function AuctionScanCard({
           )}
         </span>
 
-        <div className="min-w-0 flex-1 leading-tight">
+        <div className="min-w-0 flex-1 basis-[220px] leading-tight">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[13px] font-semibold text-foreground">全市场竞价扫描</span>
             {isCollecting ? (
@@ -247,12 +243,12 @@ export function AuctionScanCard({
             )}
           </div>
           <div className="mt-0.5 text-[10px] text-muted">
-            高开 ≥5% 且竞价量比 ≥10 · 仅从启用后首个成功 9:25 扫描日起按日积累，不补录历史
+            GXQuotes 09:25 · 参考价较昨收涨幅 ≥5% 且竞价量比 ≥10 · 竞价量×240/此前完整5日均量（手） · 命中数不固定，不补录历史
             {enabled && nextRunText && !isCollecting && ` · 下次预计 ${nextRunText}`}
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="ml-auto flex max-w-full flex-wrap items-center gap-1.5">
           {availableDates.length > 0 && (
             <label className="inline-flex items-center gap-1 rounded border border-border bg-base px-2 py-1 text-[11px] text-secondary">
               <Calendar className="h-3 w-3 text-muted" />
@@ -315,7 +311,7 @@ export function AuctionScanCard({
             {actionError
               ? actionError
               : lastStatus === 'partial'
-                ? `部分批次失败，已保留已成功结果：${lastMessage || '请检查数据源状态'}`
+                ? `部分批次失败，本次未发布；下方仅展示已验收历史：${lastMessage || '请检查数据源状态'}`
                 : `最近一次扫描失败：${lastMessage || '请检查实时行情数据源配置'}`}
           </div>
         </div>
@@ -327,18 +323,19 @@ export function AuctionScanCard({
         </div>
       )}
 
+      {rowsData?.metadata && (
+        <p className="mx-4 mb-2 text-[10px] text-muted">
+          验收范围：{Object.keys(rowsData.metadata.boards).join('、')} · 覆盖率 {(rowsData.metadata.coverage * 100).toFixed(1)}%
+        </p>
+      )}
+
       {/* 内容区：未启用 / 采集中 / 历史读取失败 / 无历史 / 无命中 / 命中列表 */}
       <div className="border-t border-border/60 px-4 py-3">
         {isCollecting ? (
           <div className="flex items-center gap-2 py-4 text-xs text-secondary">
             <Loader2 className="h-4 w-4 animate-spin text-accent" />
-            <span>正在扫描全市场竞价快照并计算高开幅度与竞价量比…</span>
+            <span>正在扫描全市场竞价快照并计算参考价涨幅与竞价量比…</span>
           </div>
-        ) : !enabled && !hasHistory ? (
-          <p className="py-1 text-[11px] leading-relaxed text-muted">
-            尚未开启 9:25 全市场竞价扫描。开启后，系统将在每个交易日 09:25–09:30 竞价终态窗口内自动扫描全市场
-            A 股，筛选高开 ≥5% 且竞价量比 ≥10 的标的并按交易日落盘；启用前不补录历史数据。
-          </p>
         ) : rowsQuery.isError ? (
           <div className="flex items-center gap-2 py-2 text-xs text-danger">
             <AlertTriangle className="h-4 w-4 shrink-0" />
@@ -354,13 +351,11 @@ export function AuctionScanCard({
           </div>
         ) : rowsQuery.isLoading ? (
           <div className="py-3 text-xs text-muted">正在加载历史竞价扫描结果…</div>
-        ) : !activeDate ? (
-          <p className="py-1 text-[11px] leading-relaxed text-muted">
-            自动扫描已开启，尚无已落盘的交易日记录。首个交易日 09:25 扫描完成后，结果将在此按日期倒序展示并逐日积累。
-          </p>
+        ) : rowsData?.state !== 'success' && rowsData?.state !== 'empty' ? (
+          <p className="py-1 text-[11px] leading-relaxed text-muted">{rowsData?.message || '尚无已验收扫描。'}</p>
         ) : rows.length === 0 ? (
           <div className="py-2 text-xs text-muted">
-            {activeDate} 竞价扫描已完成，当日无符合条件标的（高开 ≥5% 且竞价量比 ≥10）。
+            {activeDate} 竞价扫描已完成，当日无符合条件标的（09:25 参考价较昨收涨幅 ≥5% 且竞价量比 ≥10）。
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -373,13 +368,13 @@ export function AuctionScanCard({
                 <span>采集时间 {fmtTimeOnly(rows[0].collected_at)}</span>
               )}
             </div>
-            <table className="w-full border-collapse text-left text-xs tabular-nums">
+            <table className="w-full min-w-[520px] border-collapse text-left text-xs tabular-nums">
               <thead>
                 <tr className="border-b border-border/60 text-[10px] text-muted">
                   <th className="py-1.5 pr-3 font-medium">标的</th>
-                  <th className="py-1.5 px-2 text-right font-medium">高开幅度</th>
+                  <th className="py-1.5 px-2 text-right font-medium">09:25 参考价涨幅</th>
                   <th className="py-1.5 px-2 text-right font-medium">竞价量比</th>
-                  <th className="py-1.5 px-2 text-right font-medium">竞价价 / 昨收</th>
+                  <th className="py-1.5 px-2 text-right font-medium">09:25 参考价 / 昨收</th>
                   <th className="py-1.5 pl-2 text-right font-medium">竞价量(手)</th>
                 </tr>
               </thead>

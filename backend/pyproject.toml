@@ -1,6 +1,6 @@
 [project]
 name = "tick-stock-panel-backend"
-version = "0.4.4-2"
+version = "0.4.4-3"
 description = "A 股策略 + 监控 + 回测面板 — 多行情源适配"
 requires-python = ">=3.11"
 license = { text = "MIT" }

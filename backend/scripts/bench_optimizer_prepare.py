@@ -2,7 +2,7 @@
 
 对同一策略 + 同一参数网格跑 StrategyOptimizer.optimize, 记录准备/试算/总耗时。
 P2a (prepare-once 面板复用) 前后各跑一次同一脚本对比, 验收标准:
-调参循环提速 ≥2× (docs/ext-architecture-plan.md P2)。
+调参循环提速 ≥2× (docs/design/ext-architecture-plan.md P2)。
 
 用法:
   cd backend && uv run python scripts/bench_optimizer_prepare.py [--strategy ID]

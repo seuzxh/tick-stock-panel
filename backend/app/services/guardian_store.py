@@ -1,7 +1,7 @@
 """守护档案持久化: 每策略一份 JSON (基线 + 复验历史 + 状态)。
 
 目录: data/user_data/strategy_guardian/{strategy_id}.json
-设计见 docs/auto-strategy-lab-plan.md §3.1。档案文件由守护功能自身创建,
+设计见 docs/design/auto-strategy-lab-plan.md §3.1。档案文件由守护功能自身创建,
 drop 只删除本目录内的档案 (fail-closed 路径校验), 不触碰策略源码。
 """
 

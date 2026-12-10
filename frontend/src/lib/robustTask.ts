@@ -3,7 +3,7 @@ import { fetchRunningTask, reportTaskFinished, reportTaskRunning } from './taskR
 
 /**
  * 稳健优化任务管理 (SSE + 重连 + 跨设备接回)。镜像 optimizerTask, 端点为
- * /optimize-robust/stream, 结果为 K 段稳健分排名 (设计: docs/robust-optimizer-plan.md)。
+ * /optimize-robust/stream, 结果为 K 段稳健分排名 (设计: docs/design/robust-optimizer-plan.md)。
  */
 
 export interface RobustProgress {

@@ -1,7 +1,7 @@
 """P2b 基准: 自定义因子物化的热路径成本随因子数量的增长。
 
 场景: 同一帧上反复物化 K 个自定义 (DSL) 因子 — 回测/筛选/评分的每次运行
-都走 materialize_scoring_columns。验收 (docs/ext-architecture-plan.md P2):
+都走 materialize_scoring_columns。验收 (docs/design/ext-architecture-plan.md P2):
 新增 10 个自定义指标后热路径耗时不变 (内容寻址缓存命中时应近似平坦)。
 
 用法: cd backend && uv run python scripts/bench_factor_materialize.py [--json PATH]

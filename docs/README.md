@@ -1,80 +1,38 @@
 # TSP 文档导航
 
-[在线文档网站](https://seuzxh.github.io/tick-stock-panel/) · [网站维护与发布](./github-pages.md)
+[在线文档网站](https://seuzxh.github.io/tick-stock-panel/) · [网站维护与发布](operations/github-pages.md)
 
-这些入口以 `tsp-0.4.3` 候选工作区为准。安装器与公开镜像以 [Releases](https://github.com/shy3130/tick-stock-panel/releases) 中对应制品为准，本文提供当前源码的使用与扩展说明。
+文档按用途分类存放。产品文档说明如何使用，架构文档说明系统如何组织，技术方案记录如何改造，需求文档记录要解决的问题。需求和方案不代表功能已发布；部署能力以实际版本及对应说明为准。
 
-## Tivelo 引擎
+## 分类目录
 
-- [专题总览与目录](tivelo/README.md) · [组件关系与执行链路](tivelo/architecture.md)
-- 五个组件：[公共契约](tivelo/contracts.md) · [数据引擎](tivelo/data.md) · [中国市场规则](tivelo/market-cn.md) · [回测引擎](tivelo/backtest.md) · [扩展管理](tivelo/extensions.md)
-- [EXE 打包、部署方式、DuckDB 与缓存位置](tivelo/deployment.md)
+| 分类 | 内容 |
+| --- | --- |
+| [产品文档](product/README.md) | 面向使用者的功能说明、策略操作、资源导入和版本说明。 |
+| [需求文档](requirements/README.md) | 记录用户问题、已确认需求、业务场景和待确认事项；不表示功能已经实现。 |
+| [架构文档](architecture/README.md) | 说明当前系统结构、模块职责、数据链路和 Tivelo 组件关系。 |
+| [技术方案](design/README.md) | 保留设计取舍、技术方案、实施计划与阶段性设计记录；实现状态以各文档说明为准。 |
+| [开发文档](development/README.md) | 开发接入、API 与插件契约、扩展 SDK、接口参考和可运行示例。 |
+| [部署与运维](operations/README.md) | 安装部署、配置、访问控制、行情运行与故障处理、文档网站维护。 |
+| [调研与历史资料](research/README.md) | 调研结论、迁移前基线、探测记录和历史证据；旧路径与能力描述需结合记录时的版本理解。 |
+| [验证与验收](validation/README.md) | 验收清单、验证证据、功能交付状态和复核边界。 |
 
-## 源码目录与模块说明
+## 常用入口
 
-- [当前目录结构与阅读导航](code-guide/README.md)
-- [Data Providers](code-guide/data-providers.md) · [Services](code-guide/services.md) · [Tivelo Data](code-guide/tivelo-data.md)
-- [GXQuotes 默认配置、迁移与回退](gxquotes/usage-and-layout.md)
+- 使用工作台：[操作说明书](../操作说明书.md) · [功能手册](product/features.md) · [截图索引](../screenshots/README.md)。
+- 安装与配置：[部署指南](operations/deployment.md) · [环境和数据配置](operations/configuration.md) · [访问密码](operations/deploy-password.md)。
+- 策略与研究：[策略指南](product/strategy.md) · [因子与策略挖掘](product/mining.md) · [回测证据](validation/backtest-evidence.md)。
+- 个人策略匹配：[交易画像与独立影子账户需求](requirements/personal-strategy-shadow-account-requirements.md)（需求挖掘稿）。
+- 理解源码：[源码目录](architecture/code-guide/README.md) · [Tivelo 引擎](architecture/tivelo/README.md) · [行情架构](architecture/market-data-architecture.md)。
+- 行情接入：[接口清单](development/market-data-interface-catalog.md) · [GXQuotes 接口](development/gxquotes/README.md) · [默认路由与升级](operations/gxquotes-routing.md)。
+- 开发扩展：[AI 接入](development/ai-integration.md) · [二次开发指南](development/secondary-development.md) · [贡献规范](../CONTRIBUTING.md)。
 
-## 行情接入与运维
+## 文档归类规则
 
-- [行情接口清单](market-data-interface-catalog.md)和[当前架构](market-data-architecture.md)说明九项能力、来源、字段与覆盖边界。
-- [默认路由与升级](gxquotes-routing.md) · [GXQuotes 接口](gxquotes/README.md) · [研究采集与重放](gxquotes-engine-daily.md)
-- [实时行情](market-data-realtime-flow.md) · [日线与分钟](market-data-kline-flow.md) · [聚合分析](market-data-analysis-flow.md)
-- [验证记录](gxquotes/validation.md) · [交易日复验](gxquotes-trading-day.md)
-- [旧源接口与能力迁移日志](gxquotes/source-migration-log.md)
-- [迁移前接口核对与样本](gxquotes/pre-migration-audit-2026-12-06.md)
+1. 新文档先按用途放入上述分类，根目录只保留本导航。跨领域文档选择主要用途，其余分类通过链接引用，避免复制多份。
+2. 需求、技术方案、当前使用说明分别维护；方案落地后更新产品或开发文档，并保留方案的历史状态。
+3. Tivelo、GXQuotes、源码导读等专题作为分类下的子目录；截图、数据样例与验证脚本随所属专题存放。`sponsors/` 仅保存赞助资源。
+4. 新增或移动文档时同步更新分类索引、`mkdocs.yml` 和仓库引用。已发布页面迁移时维护 `scripts/docs/redirects.json`，保持旧网站地址可跳转。
+5. `zhihu/` 是已有私人目录，继续保持忽略，不加入版本控制或网站导航。
 
-### 历史调研（迁移前）
-
-[原始调研目录](market-data-research/README.md)保留当时的架构、字段血缘、存储、视图、缓存与接口样例。旧模块路径和未完成项只适用于文中标注的版本。
-
-## 使用工作台
-
-| 要完成的任务 | 文档 |
-| :--- | :--- |
-| 首次部署、升级、保留原数据 | [0.4.3 版本说明](./release-v0.4.3.md) · [部署指南](./deployment.md) · [访问密码](./deploy-password.md) · [环境和数据配置](./configuration.md) |
-| 使用自选、看板、监控、模拟盘等页面 | [操作说明书](../操作说明书.md) · [功能手册](./features.md) · [截图索引](../screenshots/README.md) |
-| 在个股详情配置字段、日 K 显示范围和指标 | [个股详情与自定义图表指标](./custom-chart-indicators.md) |
-| 自建策略、因子、信号或导入资源 | [策略指南](./strategy.md) · [导入与备份](./extension-packages.md) |
-| 分析市场阶段、挖掘因子与验证结果 | [市场环境](./market-phase.md) · [因子与策略挖掘](./mining.md) · [回测证据](./backtest-evidence.md) |
-| 选择前复权、后复权或动态复权，运行归档研究任务 | [策略回测](./features.md#-回测引擎backtest) · [动态复权](./engine-platform/workbench-research-jobs.md#动态复权扩展) · [引擎研究](./engine-platform/workbench-research-jobs.md) |
-
-## 让 AI 接入或开发
-
-| 要完成的任务 | 文档 |
-| :--- | :--- |
-| 选择内置助手、外部 MCP、REST 或扩展开发 | [AI 接入与二次开发](./ai-integration.md) |
-| 连接外部 AI 客户端、脚本或工具 | [MCP 客户端配置](../mcp-server/README.md) · [Open API 可运行示例](../examples/open-api/README.md) |
-| 让 AI 生成和迭代策略 | [策略写法](./strategy.md) · [迭代、台账与验证](./strategy-iteration.md) |
-| 让 AI 改源码、接入插槽或注册后端能力 | [AI 开发入口](../AGENTS.md) · [二次开发与任务模板](./secondary-development.md) · [贡献指南](../CONTRIBUTING.md) |
-| 查询官方源码依据、评审技术方案与架构 | [架构参考与评审 agent（Codex / Claude Code）](./architecture-reviewer.md) |
-| 设计新页面、统一组件视觉或按规范开发 | [前端视觉规范与 Figma 组件样例](./visual-guidelines.md) |
-
-## 扩展契约与示例
-
-| 扩展类型 | 开发与试装 |
-| :--- | :--- |
-| 评估和接入新的行情源 | [行情接口清单、覆盖矩阵与接入验收表](./market-data-interface-catalog.md) |
-| 行情架构、缓存与 gxquotes 接入调研 | [数据链路与架构图、数据库和缓存设计、接入边界](./market-data-architecture.md) |
-| GXQuotes 内置行情源 | [接口与改造文档](./gxquotes/README.md) · [接入计划](./gxquotes/integration-plan.md) · [实施与实测记录](./gxquotes/validation.md) · [网关和迁移](gxquotes/usage-and-layout.md) |
-| 行情服务的三类详细流程 | [实时行情与指标](./market-data-realtime-flow.md) · [日线与分钟 K 线](./market-data-kline-flow.md) · [关联与聚合分析](./market-data-analysis-flow.md) |
-| 自定义 HTTP 数据源 | [YAML 格式](./custom-data-source.md) · [示例与 mock 联调](./examples/custom-data-source/README.md) |
-| Python 数据源插件 | [Provider 契约](./plugin-development.md) · [ZIP 模板](../examples/data-source-plugin/README.md) · [外部 ZIP 安装](./external-data-source-packages.md) · [双端数据源示例](../examples/dual-host-data-source/README.md) |
-| 自定义数据表、页面与菜单 | [单表配置分享](./extension-packages.md#单个扩展数据配置分享) · [Page Pack SDK](./page-sdk.md) · [页面模板](../frontend/page-pack-template/README.md) · [源码页面目录](../frontend/src/custom/README.md) |
-| 后端能力、通知、仓位和模拟盘 | [后端注册入口](../backend/app/custom/README.md) · [外部扩展包](./extension-packages.md#后端--前后端完整包) · [模拟盘执行契约](../backend/app/custom/paper_execution/README.md) |
-| 指标公式与图表宿主 | [指标公式与适用范围](./custom-chart-indicators.md) · [模块边界与接入记录](./custom-chart-indicators-integration.md) |
-| 引擎数据、规则、扩展和更新 | [数据与市场契约](./engine-platform/data-and-market-contracts.md) · [发行、授权及回退](./engine-platform/extensions-and-releases.md) |
-| 独立组件接口 | [Tivelo Data](../packages/tivelo-data/README.md) · [Tivelo Backtest](../packages/tivelo-backtest/README.md) · [Contracts](../packages/tivelo-contracts/README.md) · [Extensions](../packages/tivelo-extensions/README.md) · [A 股规则](../packages/tivelo-market-cn/README.md) |
-| 维护品牌资源与应用图标 | [品牌资产](../brand/README.md) |
-
-## 设计和历史记录
-
-接口、UI 操作和安装步骤以上面的使用及开发文档为准。以下材料保留设计取舍和当时的验证条件。
-
-- [扩展分层设计](./ext-architecture-plan.md) · [开放接口路线图](./open-platform-plan.md)
-- [因子系统设计](./factor-system-design.md) · [因子平台规划](./factor-platform-plan.md) · [自动策略实验室](./auto-strategy-lab-plan.md) · [稳健优化设计](./robust-optimizer-plan.md)
-- [模拟盘设计](./paper-trading-plan.md) · [个股图表技术设计](./stock-detail-lightweight-charts-plan.md) · [后端性能计划](./backend-data-performance-plan.md)
-- [行情源选择与旧库迁移](gxquotes-routing.md) · [接口覆盖与数据口径](market-data-interface-catalog.md)
-
-应用运行时使用的策略提示词见 [策略模板与编写规范](../backend/app/strategy/prompts/strategy-guide.md)。它们随代码使用，外部 AI 任务从 [AI 接入指南](./ai-integration.md)开始。
+策略运行时提示词见[策略模板与编写规范](../backend/app/strategy/prompts/strategy-guide.md)。

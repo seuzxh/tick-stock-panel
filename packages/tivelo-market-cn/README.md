@@ -59,7 +59,7 @@ version = compile_calendar(
 calendar = CNCalendar(version)
 ```
 
-工作台用 `installed_calendar_presets()` 发现本机可选版本。它会核验随包文件与发行清单的摘要，按核验日期从新到旧返回预设。每项的 `contents.years` 给出已公告的交易所与年度。定时研究使用指定版本，在创建计划时保存所用日期和 UTC 派发时点。[交易日计划和请求示例](../../docs/engine-platform/workbench-research-jobs.md#按交易日派发)
+工作台用 `installed_calendar_presets()` 发现本机可选版本。它会核验随包文件与发行清单的摘要，按核验日期从新到旧返回预设。每项的 `contents.years` 给出已公告的交易所与年度。定时研究使用指定版本，在创建计划时保存所用日期和 UTC 派发时点。[交易日计划和请求示例](../../docs/development/engine-platform/workbench-research-jobs.md#按交易日派发)
 
 `load_calendar_preset` 可传 `expected_sha256=preset.version_id` 锁定内容；未知版本、`latest`、缺失/损坏文件或摘要不符明确失败。`compile_calendar` 只生成显式请求的闭区间，未核验场所/年度不作工作日推断。编译结果是既有 `CalendarVersion`，可直接作为 `CNMarketProfile.calendar` 保存，由原已安装工厂读取；已保存的完整配置不会因安装另一预设版本而变化。
 
@@ -359,6 +359,6 @@ v5 从申报时已可知的修订中，选择事件时点最新的一条原价�
 
 已安装规则入口组为 `tivelo.market_rules.v1`，入口 ID 为 `tivelo.market.cn.cash-equity`，工厂 `adapter.create_rules(*, configuration_json)` 返回同一 `CNTradingRules`。`adapter.CNMarketProfile` 的旧 v1 包含 `configuration: RuleConfiguration` 与 `calendar: CalendarVersion`；v2 还保存费用编译输入，v3 再保存价格编译输入。调用者把完整配置以 JSON 固定，工厂不推断缺失日历、费率或历史规格；这提供了独立回测 CLI 的真实加载入口，仍不是完整官方市场预设。
 
-库使用 `tivelo-contracts`、NumPy 和 Polars；只有兼容向量计算模块才导入后两者。独立 wheel 测试禁止宿主和两个引擎作为依赖。MIT 来源说明保留在 `LICENSE-MIT`，宿主选择规则与行情日期的说明见[数据与市场契约](../../docs/engine-platform/data-and-market-contracts.md)。
+库使用 `tivelo-contracts`、NumPy 和 Polars；只有兼容向量计算模块才导入后两者。独立 wheel 测试禁止宿主和两个引擎作为依赖。MIT 来源说明保留在 `LICENSE-MIT`，宿主选择规则与行情日期的说明见[数据与市场契约](../../docs/development/engine-platform/data-and-market-contracts.md)。
 
 P3 仍需完成：真实历史证券规格的解析与覆盖、完整费用及结算政策、更多历史年份/临时市场事件、完整市场预设及严格回测的真实数据调用链。当前不宣称港股、美股、期货或完整 A 股交易账户模型已支持。

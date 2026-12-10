@@ -35,10 +35,10 @@ FILES = (
     "CONTRIBUTING.md",
     "操作说明书.md",
     "docs/README.md",
-    "docs/configuration.md",
-    "docs/plugin-development.md",
-    "docs/market-data-interface-catalog.md",
-    "docs/gxquotes-routing.md",
+    "docs/operations/configuration.md",
+    "docs/development/plugin-development.md",
+    "docs/development/market-data-interface-catalog.md",
+    "docs/operations/gxquotes-routing.md",
     "assets/architecture.svg",
     "assets/readme/architecture-overview.svg",
 )
@@ -58,6 +58,21 @@ SKIP_DIRS = {
 FORBIDDEN = re.compile(r"tick[-_ ]?flow|tiers[._-]yaml", re.I)
 # Exact compatibility statements. Additional code even on these lines is rejected.
 ALLOWED = {
+    # Exact archived documentation references; runtime checks remain unchanged.
+    'mkdocs.yml': {
+        '- "工作台与发行版彻底移除 TickFlow Implementation Plan": design/superpowers/plans/2026-12-06-remove-tickflow.md',
+        '- "完整移除 TickFlow 的设计与验收范围": design/superpowers/specs/2026-12-06-remove-tickflow-design.md',
+        '- "TickFlow Pro Phase 1 probe": research/tickflow-pro-phase1-probe.md',
+        '- "TickFlow Pro 限频安全预算（进程内 + 跨产品错峰）": research/tickflow-pro-shared-rate-limit.md',
+        '- "TickFlow 默认源替换为 GXQuotes：逐项核对": research/gxquotes/pre-migration-audit-2026-12-06.md',
+        '- "TickFlow 行情接口与能力迁移日志": research/gxquotes/source-migration-log.md',
+    },
+    'scripts/docs/redirects.json': {
+        '"superpowers/plans/2026-12-06-remove-tickflow.md": "design/superpowers/plans/2026-12-06-remove-tickflow.md",',
+        '"superpowers/specs/2026-12-06-remove-tickflow-design.md": "design/superpowers/specs/2026-12-06-remove-tickflow-design.md",',
+        '"tickflow-pro-phase1-probe.md": "research/tickflow-pro-phase1-probe.md",',
+        '"tickflow-pro-shared-rate-limit.md": "research/tickflow-pro-shared-rate-limit.md",',
+    },
     "packaging/tsp.iss": {
         r'Type: files; Name: "{app}\_internal\tiers.yaml"',
         r'Type: filesandordirs; Name: "{app}\_internal\tickflow-*.dist-info"',

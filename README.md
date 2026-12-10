@@ -15,7 +15,7 @@
 
 [![TSP 工作台 MIT](https://img.shields.io/badge/TSP_Workbench-MIT-7C65A8?style=flat-square)](./LICENSE) [![Python 3.11+](https://img.shields.io/badge/Python-3.11+-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/) [![Node 20+](https://img.shields.io/badge/Node.js-20+-339933?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org/) [![React 18](https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/) [![Polars 1.44](https://img.shields.io/badge/Polars-1.44-6f42c1?style=flat-square)](./backend/pyproject.toml)
 
-[赞助支持](#sponsors)　 [为什么做 TSP](#why-tsp)　 [核心功能](#features)　 **[快速开始](#quick-start)**　 [界面预览](#screenshots)　 [整体架构](#architecture)　 [扩展与导入](#extensions)　 [AI 接入](./docs/ai-integration.md)　 [交流群](#community-group)
+[赞助支持](#sponsors)　 [为什么做 TSP](#why-tsp)　 [核心功能](#features)　 **[快速开始](#quick-start)**　 [界面预览](#screenshots)　 [整体架构](#architecture)　 [扩展与导入](#extensions)　 [AI 接入](docs/development/ai-integration.md)　 [交流群](#community-group)
 
 </div>
 
@@ -113,32 +113,32 @@
 
 ### 自由扩展
 
-日 K、分钟 K、实时行情和除权因子可分别选择数据源。扩展表支持定时拉取、历史回补和 API 写入，字段可供信号、因子及回测使用。在「设置 → 导入与备份」安装数据源和页面插件，导入策略、信号、因子与图表指标。扩展页面可以和内置页面一起分组、排序。[数据源配置](./docs/configuration.md) · [扩展与导入](#extensions)
+日 K、分钟 K、实时行情和除权因子可分别选择数据源。扩展表支持定时拉取、历史回补和 API 写入，字段可供信号、因子及回测使用。在「设置 → 导入与备份」安装数据源和页面插件，导入策略、信号、因子与图表指标。扩展页面可以和内置页面一起分组、排序。[数据源配置](docs/operations/configuration.md) · [扩展与导入](#extensions)
 
 ### 二次开发
 
-用 **Page Pack SDK** 开发自有页面，复用工作台的行情接口和公共个股详情，打包上传后刷新即可使用。源码扩展可注册路由和导航，在个股详情、自选页等已开放的插槽添加组件。后端支持注册独立接口、启动钩子和通知格式化器，也可以编写自定义仓位策略。[页面 SDK](./docs/page-sdk.md) · [二次开发指南](./docs/secondary-development.md)
+用 **Page Pack SDK** 开发自有页面，复用工作台的行情接口和公共个股详情，打包上传后刷新即可使用。源码扩展可注册路由和导航，在个股详情、自选页等已开放的插槽添加组件。后端支持注册独立接口、启动钩子和通知格式化器，也可以编写自定义仓位策略。[页面 SDK](docs/development/page-sdk.md) · [二次开发指南](docs/development/secondary-development.md)
 
-脚本和外部 AI 可通过 **Open API 或 MCP** 按权限读取行情、查询策略和提交回测。[AI 接入指南](./docs/ai-integration.md)
+脚本和外部 AI 可通过 **Open API 或 MCP** 按权限读取行情、查询策略和提交回测。[AI 接入指南](docs/development/ai-integration.md)
 
 源码内置 **架构参考与评审技能**，支持 Codex 与 Claude Code：查询官方源码依据，
-评审技术方案、数据契约与升级兼容性，随 clone 或源码 ZIP 一起分发。[使用说明](./docs/architecture-reviewer.md)
+评审技术方案、数据契约与升级兼容性，随 clone 或源码 ZIP 一起分发。[使用说明](docs/development/architecture-reviewer.md)
 
 ### 自研 Tivelo 引擎
 
 - **Tivelo Data** 负责采集、校验和发布数据版本，可把日 K 与复权因子固定为快照，供策略复跑和归档研究使用。[数据引擎](./packages/tivelo-data/README.md)
 - **Tivelo Backtest** 为工作台的日线、分钟策略和组合回测提供撮合与记账，按 A 股 T+1、涨跌停和交易费用等约束模拟成交。[回测引擎](./packages/tivelo-backtest/README.md)
 
-两个引擎都提供 Python 库和命令行入口。工作台普通回测支持前复权和后复权，启用并授权 Tivelo Pro 后，A 股日线策略还可直接选择动态复权。[快照回测](./docs/engine-platform/workbench-research-jobs.md#用本地日k生成快照并回测) · [动态复权](./docs/engine-platform/workbench-research-jobs.md#动态复权扩展)
+两个引擎都提供 Python 库和命令行入口。工作台普通回测支持前复权和后复权，启用并授权 Tivelo Pro 后，A 股日线策略还可直接选择动态复权。[快照回测](docs/development/engine-platform/workbench-research-jobs.md#用本地日k生成快照并回测) · [动态复权](docs/development/engine-platform/workbench-research-jobs.md#动态复权扩展)
 
 ### 策略研究与盘中使用
 
 | 功能 | 支持的操作 |
 | :--- | :--- |
-| **看板与个股分析** | 从榜单、连板梯队和板块成分打开个股，查看市场情绪与板块主线，配置日 K、分时指标和信息条。[市场阶段与主线](./docs/market-phase.md) · [图表指标](./docs/custom-chart-indicators.md) |
-| **因子与策略** | 自定义因子并做检验、组合和挖掘，用自定义信号与策略筛选股票池。[因子与策略挖掘](./docs/mining.md) · [策略指南](./docs/strategy.md) |
-| **回测验证** | 调整撮合费用、滑点和风控，进行参数筛选和滚动样本外验证，复核净值、成交和回测证据。[报告与证据](./docs/backtest-evidence.md) |
-| **监控与模拟盘** | 设置价格、信号和策略告警，把策略绑定到模拟账户，跟踪订单、持仓和成交。[监控规则](./docs/features.md#-监控中心monitor) · [模拟执行](./backend/app/custom/paper_execution/README.md) |
+| **看板与个股分析** | 从榜单、连板梯队和板块成分打开个股，查看市场情绪与板块主线，配置日 K、分时指标和信息条。[市场阶段与主线](docs/product/market-phase.md) · [图表指标](docs/product/custom-chart-indicators.md) |
+| **因子与策略** | 自定义因子并做检验、组合和挖掘，用自定义信号与策略筛选股票池。[因子与策略挖掘](docs/product/mining.md) · [策略指南](docs/product/strategy.md) |
+| **回测验证** | 调整撮合费用、滑点和风控，进行参数筛选和滚动样本外验证，复核净值、成交和回测证据。[报告与证据](docs/validation/backtest-evidence.md) |
+| **监控与模拟盘** | 设置价格、信号和策略告警，把策略绑定到模拟账户，跟踪订单、持仓和成交。[监控规则](docs/product/features.md#-监控中心monitor) · [模拟执行](./backend/app/custom/paper_execution/README.md) |
 | **工作台 AI 助手** | 在面板内查询本地行情、起草策略和运行回测。[助手与开放接口](#open-api) |
 
 <a id="quick-start"></a>
@@ -170,7 +170,7 @@ docker run -d --name tsp -p 3018:3018 \
 | Docker Compose | 在项目目录执行 `docker compose up --build`，按部署指南配置数据挂载 |
 | 源码运行 | 安装 Python 3.11+、Node.js 20+、uv 和 pnpm，再运行 `./dev.sh` 或 `.\dev.ps1` |
 
-[部署、升级与低配环境](./docs/deployment.md)　 [配置说明](./docs/configuration.md)　 [访问密码](./docs/deploy-password.md)
+[部署、升级与低配环境](docs/operations/deployment.md)　 [配置说明](docs/operations/configuration.md)　 [访问密码](docs/operations/deploy-password.md)
 
 <a id="install-ai"></a>
 
@@ -185,7 +185,7 @@ docker run -d --name tsp -p 3018:3018 \
 
 新工作台默认用 **GXQuotes** 获取证券目录、日 K、历史分钟、全量分钟、实时快照、五档和当日 L1 聚合成交。**AKShare** 提供财务五表，**BaoStock** 提供沪深 A 股复权因子。公告、个股新闻、市场快讯和研报索引默认关闭，可在扩展数据中按需启用。
 
-源码运行时执行 `uv sync --directory backend --extra open-data`。升级前先备份整个数据目录，进入设置核对九项路由并确认迁移。详见[配置、迁移与回退](./docs/gxquotes/usage-and-layout.md)和[接口清单](./docs/market-data-interface-catalog.md)。
+源码运行时执行 `uv sync --directory backend --extra open-data`。升级前先备份整个数据目录，进入设置核对九项路由并确认迁移。详见[配置、迁移与回退](docs/operations/gxquotes-usage-and-layout.md)和[接口清单](docs/development/market-data-interface-catalog.md)。
 
 1. 在「设置 → 数据源」验证并保存授权网关，或给后端设置 `KLINE_API_BASE_URL`。也可逐项选择其他行情源。
 2. 在「数据」同步日 K 和指标。需要分钟策略时，同步对应的分钟历史。
@@ -209,7 +209,7 @@ docker run -d --name tsp -p 3018:3018 \
 <a id="data-engine"></a>
 <a id="backtest-engine"></a>
 
-**Tivelo Data** 负责数据校验、版本发布和快照，**Tivelo Backtest** 负责应用交易规则、模拟撮合与账户记账。两者也可通过 Python 库或命令行独立使用。[数据与市场契约](./docs/engine-platform/data-and-market-contracts.md)
+**Tivelo Data** 负责数据校验、版本发布和快照，**Tivelo Backtest** 负责应用交易规则、模拟撮合与账户记账。两者也可通过 Python 库或命令行独立使用。[数据与市场契约](docs/development/engine-platform/data-and-market-contracts.md)
 
 <a id="architecture-flows"></a>
 
@@ -217,7 +217,7 @@ docker run -d --name tsp -p 3018:3018 \
 
 [![数据与执行流程图。历史行情同步到本地仓库，实时行情用于盘中监控。普通策略回测可以读取工作区行情或已发布的日 K 快照，归档研究需要匹配的快照和策略归档。两条回测路径均调用 Tivelo Backtest。](./assets/readme/architecture-flows.svg)](./assets/readme/architecture-flows.svg)
 
-普通策略回测使用工作区里的策略。A 股前复权日线回测可选用已发布的日 K 快照，启用回测过滤时会记录所用扩展数据版本。归档研究会先检查匹配的数据快照和策略归档，再提交任务。[用快照跑回测](./docs/engine-platform/workbench-research-jobs.md#用本地日k生成快照并回测)
+普通策略回测使用工作区里的策略。A 股前复权日线回测可选用已发布的日 K 快照，启用回测过滤时会记录所用扩展数据版本。归档研究会先检查匹配的数据快照和策略归档，再提交任务。[用快照跑回测](docs/development/engine-platform/workbench-research-jobs.md#用本地日k生成快照并回测)
 
 <a id="performance"></a>
 <a id="-性能"></a>
@@ -226,9 +226,9 @@ docker run -d --name tsp -p 3018:3018 \
 
 行情整理、指标与因子计算、回测面板准备使用 **Polars 1.44 的 Rust 列式内核**。在支持 Numba 的环境中，部分回测矩阵的滚动和递推算子使用 JIT 加速。
 
-同机、同策略的 **15 组参数网格 A/B 基准**中，逐组独立准备与共享行情面板、矩阵编码的总耗时分别为 **19.47 秒和 6.19 秒**。两组均计入数据准备，共享后的耗时减少约 **68%**，逐笔成交及统计结果一致。[基准记录](./docs/ext-architecture-plan.md#p2a-实测2026-10-26-本机-consolidation_limit_pullback-15-组参数网格)
+同机、同策略的 **15 组参数网格 A/B 基准**中，逐组独立准备与共享行情面板、矩阵编码的总耗时分别为 **19.47 秒和 6.19 秒**。两组均计入数据准备，共享后的耗时减少约 **68%**，逐笔成交及统计结果一致。[基准记录](docs/design/ext-architecture-plan.md#p2a-实测2026-10-26-本机-consolidation_limit_pullback-15-组参数网格)
 
-[技术栈与模块边界](./CONTRIBUTING.md#2-项目架构)　[引擎扩展与授权](./docs/engine-platform/extensions-and-releases.md)
+[技术栈与模块边界](./CONTRIBUTING.md#2-项目架构)　[引擎扩展与授权](docs/development/engine-platform/extensions-and-releases.md)
 
 <a id="extensions"></a>
 <a id="开发与导入扩展"></a>
@@ -239,17 +239,17 @@ docker run -d --name tsp -p 3018:3018 \
 
 | 要扩展什么 | 支持的接入方式 |
 | :--- | :--- |
-| [行情来源](./docs/plugin-development.md) | 声明 HTTP YAML，或安装根目录含 `plugin.yaml` 的 Provider ZIP |
-| [扩展数据](./docs/extension-packages.md#单个扩展数据配置分享) | 导入单表配置，接入自有字段、回补和更新规则 |
-| [策略、信号和因子](./docs/strategy.md#资源导入与批量导出) | 导入策略源码、定义 JSON 或带依赖的资源 ZIP |
-| [图表和信息条](./docs/custom-chart-indicators.md) | 导入 `tick-chart-indicators` JSON，用公式及扩展字段定义日 K、分时和信息条 |
-| [页面与菜单](./docs/page-sdk.md) | 配置分析页面或导入 `.js`／`.mjs`／`.tsx` 页面，再调整菜单分组、显隐和顺序 |
-| [后端插件和仓位规则](./docs/secondary-development.md#4-后端扩展规范) | 导入带 `extension.yaml` 的后端 ZIP 后重启，在「定义目录」管理仓位算法 |
-| [引擎扩展](./docs/engine-platform/extensions-and-releases.md) | 导入签名引擎 ZIP，在「已安装扩展」检查兼容性并启用 |
+| [行情来源](docs/development/plugin-development.md) | 声明 HTTP YAML，或安装根目录含 `plugin.yaml` 的 Provider ZIP |
+| [扩展数据](docs/product/extension-packages.md#单个扩展数据配置分享) | 导入单表配置，接入自有字段、回补和更新规则 |
+| [策略、信号和因子](docs/product/strategy.md#资源导入与批量导出) | 导入策略源码、定义 JSON 或带依赖的资源 ZIP |
+| [图表和信息条](docs/product/custom-chart-indicators.md) | 导入 `tick-chart-indicators` JSON，用公式及扩展字段定义日 K、分时和信息条 |
+| [页面与菜单](docs/development/page-sdk.md) | 配置分析页面或导入 `.js`／`.mjs`／`.tsx` 页面，再调整菜单分组、显隐和顺序 |
+| [后端插件和仓位规则](docs/development/secondary-development.md#4-后端扩展规范) | 导入带 `extension.yaml` 的后端 ZIP 后重启，在「定义目录」管理仓位算法 |
+| [引擎扩展](docs/development/engine-platform/extensions-and-releases.md) | 导入签名引擎 ZIP，在「已安装扩展」检查兼容性并启用 |
 
 配置备份可迁移策略、偏好和扩展表配置。外部插件和引擎扩展用 ZIP 管理。
 
-[导入格式与兼容性](./docs/extension-packages.md)　 [二次开发指南](./docs/secondary-development.md)
+[导入格式与兼容性](docs/product/extension-packages.md)　 [二次开发指南](docs/development/secondary-development.md)
 
 <a id="open-api"></a>
 <a id="-开放能力open-api--mcp"></a>
@@ -263,7 +263,7 @@ docker run -d --name tsp -p 3018:3018 \
 - **工作台助手。** 用 `⌘K`／`Ctrl+K` 打开，可取数、起草策略和运行回测。写入由确认设置控制。
 - **Open API 与 MCP。** 外部脚本和 AI 客户端可按权限访问行情、策略、扩展表与回测。
 
-[AI 接入指南](./docs/ai-integration.md)　 [Open API 示例](./examples/open-api/README.md)　 [MCP 配置](./mcp-server/README.md)　 [策略自动迭代](./docs/strategy-iteration.md)
+[AI 接入指南](docs/development/ai-integration.md)　 [Open API 示例](./examples/open-api/README.md)　 [MCP 配置](./mcp-server/README.md)　 [策略自动迭代](docs/product/strategy-iteration.md)
 
 <a id="documentation"></a>
 <a id="-完整文档"></a>
@@ -272,7 +272,7 @@ docker run -d --name tsp -p 3018:3018 \
 
 ## 文档与社区
 
-[操作说明书](./操作说明书.md)　 [功能手册](./docs/features.md)　 [完整文档索引](./docs/README.md)　 [0.4.3 版本说明](./docs/release-v0.4.3.md)　 [贡献指南](./CONTRIBUTING.md)　 [版本记录](https://github.com/shy3130/tick-stock-panel/releases)
+[操作说明书](./操作说明书.md)　 [功能手册](docs/product/features.md)　 [完整文档索引](./docs/README.md)　 [0.4.3 版本说明](docs/product/releases/release-v0.4.3.md)　 [贡献指南](./CONTRIBUTING.md)　 [版本记录](https://github.com/shy3130/tick-stock-panel/releases)
 
 <a id="community"></a>
 <a id="️-支持与交流"></a>

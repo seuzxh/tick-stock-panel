@@ -249,4 +249,4 @@ They do not certify provider data, exchange rules, the execution engine or
 professional licensing. See the repository's engine-platform implementation
 record for completed and outstanding work.
 
-When building a TSP extension, use the host contract for installation and routing. Select the Tivelo contracts only for portable data and research boundaries. In the TSP source tree, see the [extension guide](../../docs/secondary-development.md) and the [data and market contract](../../docs/engine-platform/data-and-market-contracts.md).
+When building a TSP extension, use the host contract for installation and routing. Select the Tivelo contracts only for portable data and research boundaries. In the TSP source tree, see the [extension guide](../../docs/development/secondary-development.md) and the [data and market contract](../../docs/development/engine-platform/data-and-market-contracts.md).

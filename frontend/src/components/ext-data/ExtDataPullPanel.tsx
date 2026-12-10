@@ -552,7 +552,7 @@ function ExtPullConfigDialog({ config, onSaved, onClose }: {
                 参数并发拉每个条目的成员，最后反转为「标的 → {fanout.value_col}」。接入自有源时在「新建扩展数据 → URL」填写第一级地址，配方存于表的
                 <span className="mx-0.5 rounded bg-elevated/70 px-1 py-px font-mono text-[10px]">config.json</span>
                 的 <span className="font-mono text-[10px]">pull.fanout</span> 字段；详见
-                <span className="mx-0.5 rounded bg-elevated/70 px-1 py-px font-mono text-[10px]">docs/custom-data-source.md</span>
+                <span className="mx-0.5 rounded bg-elevated/70 px-1 py-px font-mono text-[10px]">docs/development/custom-data-source.md</span>
               </p>
               <div className="mt-2 space-y-1 text-[10px] leading-relaxed">
                 {([

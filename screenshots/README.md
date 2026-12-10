@@ -1,6 +1,6 @@
 # 项目截图
 
-截图用于辨识主要页面。当前入口、可用能力与默认配置见[功能手册](../docs/features.md)和[操作说明书](../操作说明书.md)。需要核对个股详情新布局时，参见[图表指标与自定义信息条](../docs/custom-chart-indicators.md)。
+截图用于辨识主要页面。当前入口、可用能力与默认配置见[功能手册](../docs/product/features.md)和[操作说明书](../操作说明书.md)。需要核对个股详情新布局时，参见[图表指标与自定义信息条](../docs/product/custom-chart-indicators.md)。
 
 ### 看板 Dashboard
 

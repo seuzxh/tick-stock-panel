@@ -5,7 +5,7 @@
 
   - JsonDefinitionStore: 四处同型 JSON 持久化 (自定义信号/因子/监控规则/
     批次) 的单一实现 — 原子写 + 损坏跳过告警 + 目录 mtime 签名。
-    失效广播/文件锁按架构路线 (docs/ext-architecture-plan.md) 在 P2
+    失效广播/文件锁按架构路线 (docs/design/ext-architecture-plan.md) 在 P2
     物化阶段叠加, 此处不预建。
   - DefinitionKind + register_kind: 每种定义声明 id 规则/校验/依赖提取/
     存储; validate_definition / definition_dependencies 是统一分发入口。

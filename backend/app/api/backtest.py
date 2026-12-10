@@ -1149,7 +1149,7 @@ async def optimize_robust_stream(
 ):
     """SSE 流式稳健优化: 每组参数在 K 个互不重叠验证段上评估, 按稳健分排名。
 
-    设计: docs/robust-optimizer-plan.md。事件类型与 /optimize/stream 同形:
+    设计: docs/design/robust-optimizer-plan.md。事件类型与 /optimize/stream 同形:
       - job / progress(robust_optimizer_progress) / done / error
     """
     from app.backtest.robust_optimizer import RobustOptimizeConfig

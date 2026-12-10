@@ -20,4 +20,4 @@ tivelo-extensions --state ./installation describe-source --provider SOURCE_ID
 
 Linux 桌面宿主可安装 `tivelo-extensions[linux-desktop]`，通过当前登录会话的 Secret Service 保管专业设备密钥。TSP 的 Linux 桌面构建含此依赖。使用商业扩展时需要可用的 D-Bus 用户会话和已解锁的系统密钥集合。免费回测和签名社区数据源无需设备身份。独立服务端继续使用自己的受限安装目录。
 
-排查时先区分签名信任、版本兼容、是否已启用以及本机授权是否有效。独立进程测试可使用临时安装目录，工作台操作见[引擎扩展和更新](../../docs/engine-platform/extensions-and-releases.md)。
+排查时先区分签名信任、版本兼容、是否已启用以及本机授权是否有效。独立进程测试可使用临时安装目录，工作台操作见[引擎扩展和更新](../../docs/development/engine-platform/extensions-and-releases.md)。

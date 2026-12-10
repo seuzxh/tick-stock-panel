@@ -2,7 +2,7 @@
 
 与挖掘 (mining) 的分工: 挖掘用嵌套样本内/外验证选冠军; 守护只在"发布/入护
 基线之后的新数据"上复验, 结果绝不反馈进取参加权 (逐层 OOS 纪律, 设计见
-docs/auto-strategy-lab-plan.md 第三节)。本模块不做任何 IO, 判定全部为纯函数。
+docs/design/auto-strategy-lab-plan.md 第三节)。本模块不做任何 IO, 判定全部为纯函数。
 """
 
 from __future__ import annotations

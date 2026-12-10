@@ -4,9 +4,9 @@ This document applies to the entire repository and is shared by contributors, AI
 
 `CONTRIBUTING.md` is the project's contribution and review standard. It does not replace the user-facing documentation in `README.md` or the domain documentation under `docs/`. Every contributor and AI coding agent must read this document before modifying code, committing, or reviewing a PR.
 
-When doing secondary development, also follow [`docs/secondary-development.md`](docs/secondary-development.md). On the frontend, prefer real, existing controlled slots or registration entry points; on the backend, prefer small-grained strategy interfaces and dependency injection. When existing extension points cannot express a core behavior change, modifying the source directly is allowed, but the change must stay focused and must come with compatibility verification.
+When doing secondary development, also follow [`docs/development/secondary-development.md`](docs/development/secondary-development.md). On the frontend, prefer real, existing controlled slots or registration entry points; on the backend, prefer small-grained strategy interfaces and dependency injection. When existing extension points cannot express a core behavior change, modifying the source directly is allowed, but the change must stay focused and must come with compatibility verification.
 
-For current user and extension documentation, start from the [documentation index](docs/README.md). The [AI integration guide](docs/ai-integration.md) distinguishes the built-in assistant, public Open API and MCP, and source or package development.
+For current user and extension documentation, start from the [documentation index](docs/README.md). The [AI integration guide](docs/development/ai-integration.md) distinguishes the built-in assistant, public Open API and MCP, and source or package development.
 
 ## 1. Core Principles
 
@@ -133,7 +133,7 @@ Access market data through the selected provider and normalized datasets. Keep v
 - An unavailable provider must fail explicitly. Only a user selection can change the source.
 - When a provider lacks a capability, the system must clearly indicate it, skip the feature, or fail closed. Silently switching to wrong data or wrong semantics is forbidden.
 - Plugin load failures, missing fields, and empty data must have isolation tests. They must not cause application startup failure or make other data sources unavailable.
-- New data source adapters must update the corresponding contract in `docs/custom-data-source.md` or `docs/plugin-development.md`.
+- New data source adapters must update the corresponding contract in `docs/development/custom-data-source.md` or `docs/development/plugin-development.md`.
 
 ### Capability Routing Matrix Contract
 
@@ -440,9 +440,9 @@ The measure of following this guide is not how much documentation is written, bu
 
 `CONTRIBUTING.md` 是项目贡献与审查规范，不替代 `README.md`、`docs/` 中的用户文档和领域文档。所有贡献者和 AI 编码代理在修改代码、提交或审查 PR 前都应阅读本文档。
 
-涉及代码二次开发时，同时遵循 [`docs/secondary-development.md`](docs/secondary-development.md)。前端优先使用真实存在的受控插槽或注册入口，后端优先使用小粒度策略接口和依赖注入；现有扩展点无法表达核心行为变化时允许直接修改源码，但必须保持改动聚焦并补足兼容性验证。
+涉及代码二次开发时，同时遵循 [`docs/development/secondary-development.md`](docs/development/secondary-development.md)。前端优先使用真实存在的受控插槽或注册入口，后端优先使用小粒度策略接口和依赖注入；现有扩展点无法表达核心行为变化时允许直接修改源码，但必须保持改动聚焦并补足兼容性验证。
 
-当前使用说明和扩展契约从[文档索引](docs/README.md)进入。[AI 接入指南](docs/ai-integration.md)列出了内置助手、Open API、MCP 和扩展开发的适用入口。
+当前使用说明和扩展契约从[文档索引](docs/README.md)进入。[AI 接入指南](docs/development/ai-integration.md)列出了内置助手、Open API、MCP 和扩展开发的适用入口。
 
 ## 1. 基本原则
 
@@ -570,7 +570,7 @@ The measure of following this guide is not how much documentation is written, bu
 - 所选源不可用时明确报告原因。用户选择新源后才允许切换。
 - provider 缺少某项能力时，应明确提示、跳过该功能或 fail-closed；禁止静默换用错误数据或错误口径。
 - 插件加载失败、字段缺失和空数据必须有隔离测试，不能导致应用启动失败或其他数据源不可用。
-- 新增数据源适配应同步更新 `docs/custom-data-source.md` 或 `docs/plugin-development.md` 中对应契约。
+- 新增数据源适配应同步更新 `docs/development/custom-data-source.md` 或 `docs/development/plugin-development.md` 中对应契约。
 
 ### 能力路由矩阵契约
 

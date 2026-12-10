@@ -17,7 +17,7 @@ description: Use when researching Tick Stock Panel official source and best prac
 不要依赖固定用户名、绝对路径、相邻 checkout 或个人技能目录。
 
 先读 `AGENTS.md`、完整的 `CONTRIBUTING.md` 和 `docs/README.md`。
-涉及扩展、插件或升级，再读 `docs/secondary-development.md`。
+涉及扩展、插件或升级，再读 `docs/development/secondary-development.md`。
 遵循目标版本的真实契约，不把设计文档示例当作已经实现的 API。
 
 有 Git 时记录工作区状态、HEAD、remote URL 和待评审范围；不要假定 `origin`

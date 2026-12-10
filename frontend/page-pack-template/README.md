@@ -23,6 +23,6 @@ pnpm build        # → dist/extension.js
 - **禁止** import 宿主内部模块（`@/lib/...` 在产物构建中不可解析）；数据请求一律经 `ctx.api`。
 - 样式：宿主 Tailwind 按需编译，任意类名不保证存在——布局关键样式用内联样式，主题色用宿主 CSS 变量（如 `var(--accent)`）。
 
-完整契约（apiVersion、图标白名单、路由规则、安全边界）见 [`docs/page-sdk.md`](../../docs/page-sdk.md)。
+完整契约（apiVersion、图标白名单、路由规则、安全边界）见 [`docs/development/page-sdk.md`](../../docs/development/page-sdk.md)。
 
-将模板交给 AI 时说明目标页面和宿主版本。验收以实际生成的单文件、导入预览和刷新后的路由为准。[AI 开发与验收](../../docs/ai-integration.md#开发并导入扩展)
+将模板交给 AI 时说明目标页面和宿主版本。验收以实际生成的单文件、导入预览和刷新后的路由为准。[AI 开发与验收](../../docs/development/ai-integration.md#开发并导入扩展)

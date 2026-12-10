@@ -15,6 +15,6 @@ backend/.venv/bin/python examples/dual-host-data-source/build.py --output ./demo
 | 升级到 2.0.0 | 导入 `tsp-archive-2.0.0.zip`，重启生效后试拉。两天的最新收盘价均为 12 元，成交额变为 12,000 元。 | 暂存并启用 `example-2.0.0.zip`，分别提交保存的旧计划与新计划。旧计划仍采集 1.0.0。查询新快照时，2025-01-04 可见 10 元，2025-01-07 可见 12 元。 |
 | 回退 | 在该插件详情选择回退并重启，再次试拉应得到 10 元。 | 使用带预期代际的 `switch rollback` 恢复 1.0.0。已发布的两份快照仍可分别读取。 |
 
-TSP 使用 v1 日线契约展示每个交易日的最新修订。独立快照保留 `available_at`、修订和发行摘要，可按历史时点查询。开发真实供应商时，可以复用同一个客户端或规范化数据文件，每个入口分别声明自己的单位、能力、错误与凭据范围。[v1 插件开发文档](../../docs/external-data-source-packages.md) · [独立采集和版本锁定命令](../../packages/tivelo-data/examples/native-provider/README.md) · [AI 接入指南](../../docs/secondary-development.md#扩展数据与供应商接入)
+TSP 使用 v1 日线契约展示每个交易日的最新修订。独立快照保留 `available_at`、修订和发行摘要，可按历史时点查询。开发真实供应商时，可以复用同一个客户端或规范化数据文件，每个入口分别声明自己的单位、能力、错误与凭据范围。[v1 插件开发文档](../../docs/product/external-data-source-packages.md) · [独立采集和版本锁定命令](../../packages/tivelo-data/examples/native-provider/README.md) · [AI 接入指南](../../docs/development/secondary-development.md#扩展数据与供应商接入)
 
 让 AI 跑这个示例时，一起记录两份 ZIP 的目标宿主、样本单位、数据覆盖和版本号。工作台试拉最新修订，独立数据引擎用固定的可知时间重放快照。以同一个输入验证一侧更新、另一侧回退后仍能读取各自的结果。

@@ -11,110 +11,145 @@ hooks:
   - scripts/docs/site_hooks.py
 nav:
   - 文档首页: README.md
-  - Tivelo 引擎:
-      - tivelo/README.md
-      - 组件关系与执行链路: tivelo/architecture.md
-      - 组件用途:
-          - Contracts 公共契约: tivelo/contracts.md
-          - Data 数据引擎: tivelo/data.md
-          - Market CN 中国市场规则: tivelo/market-cn.md
-          - Backtest 回测引擎: tivelo/backtest.md
-          - Extensions 扩展管理: tivelo/extensions.md
-      - 打包、部署与存储: tivelo/deployment.md
-  - 行情接入:
-      - 行情架构概览: market-data-architecture.md
-      - 行情接口清单与接入对照: market-data-interface-catalog.md
-      - 默认路由与升级: gxquotes-routing.md
-      - 交易日复验: gxquotes-trading-day.md
-      - 研究采集与重放: gxquotes-engine-daily.md
-      - 实时行情与指标: market-data-realtime-flow.md
-      - 日线与分钟 K 线: market-data-kline-flow.md
-      - 关联与聚合分析: market-data-analysis-flow.md
-      - GXQuotes 接入:
-          - 接口与改造总览: gxquotes/README.md
-          - 早期接入计划: gxquotes/integration-plan.md
-          - 验证记录: gxquotes/validation.md
-          - 旧源接口与能力迁移日志: gxquotes/source-migration-log.md
-          - 迁移前接口核对（2026-12-06）: gxquotes/pre-migration-audit-2026-12-06.md
-          - 接口说明:
-              - 证券清单: gxquotes/instruments.md
-              - 日 K 线: gxquotes/daily-kline.md
-              - 分钟 K 线: gxquotes/minute-kline.md
-              - 实时快照: gxquotes/realtime-snapshot.md
-              - 完整分时: gxquotes/full-minute.md
-              - 五档盘口: gxquotes/depth5.md
-              - 分笔成交: gxquotes/trade-detail.md
-              - 板块目录: gxquotes/board-catalog.md
-              - 板块成员: gxquotes/board-members.md
-              - 股票板块关系: gxquotes/stock-board-relations.md
-      - 历史调研（迁移前）:
-          - 调研基线: market-data-research/README.md
-          - 调研清单: market-data-research-checklist.md
-          - 项目架构与字段血缘: market-data-research/architecture.md
-          - API 与前端消费: market-data-research/runtime-flows.md
-          - 物理存储与字段字典: market-data-research/storage.md
-          - DuckDB 视图与查询: market-data-research/views.md
-          - 研究引擎索引: market-data-research/research-index.md
-          - 原生结构与快照: market-data-research/research-contracts.md
-          - 缓存、版本与故障恢复: market-data-research/cache-consistency.md
-          - Provider 与字段转换: market-data-research/provider-contracts.md
-          - Archify 详细流程图: market-data-research/diagrams/README.md
-          - 数据样例与复现: market-data-research/examples.md
-          - 验收与运行观测: market-data-research/validation.md
-  - 工作台使用:
-      - 部署与配置:
-          - 部署指南: deployment.md
-          - 环境与数据配置: configuration.md
-          - 访问密码: deploy-password.md
-          - 版本说明: release-v0.4.1.md
-      - 功能与分析:
-          - 功能手册: features.md
-          - 自定义图表指标: custom-chart-indicators.md
-          - 市场阶段与主线: market-phase.md
-          - 因子与策略挖掘: mining.md
-      - 策略与回测:
-          - 策略指南: strategy.md
-          - AI 策略迭代: strategy-iteration.md
-          - 回测验证与证据: backtest-evidence.md
-          - 引擎研究任务: engine-platform/workbench-research-jobs.md
-  - 源码导读:
-      - 目录与阅读导航: code-guide/README.md
-      - Data Providers 行情入口: code-guide/data-providers.md
-      - Services 业务流程: code-guide/services.md
-      - Tivelo Data 独立引擎: code-guide/tivelo-data.md
-      - GXQuotes 使用与目录: gxquotes/usage-and-layout.md
-  - 开发与扩展:
-      - 前端视觉规范: visual-guidelines.md
-      - AI 与二次开发:
-          - AI 接入指南: ai-integration.md
-          - 二次开发与任务模板: secondary-development.md
-      - 行情源插件:
-          - 自定义 HTTP 数据源: custom-data-source.md
-          - Python 插件开发: plugin-development.md
-          - 外部数据源安装: external-data-source-packages.md
-          - Mock 联调示例: examples/custom-data-source/README.md
-      - 页面与扩展包:
-          - 页面插件 SDK: page-sdk.md
-          - 统一导入与扩展包: extension-packages.md
-          - 图表指标接入: custom-chart-indicators-integration.md
-      - 引擎契约:
-          - 数据与市场接入: engine-platform/data-and-market-contracts.md
-          - 扩展、发行与更新: engine-platform/extensions-and-releases.md
-  - 设计与历史:
-      - 扩展架构:
-          - 扩展分层设计: ext-architecture-plan.md
-          - 开放接口路线图: open-platform-plan.md
-      - 因子与策略:
-          - 因子系统设计: factor-system-design.md
-          - 因子平台规划: factor-platform-plan.md
-          - 自动策略实验室: auto-strategy-lab-plan.md
-          - 稳健优化设计: robust-optimizer-plan.md
-      - 行情与性能:
-          - 后端性能计划: backend-data-performance-plan.md
-      - 模拟盘与图表:
-          - 模拟盘设计: paper-trading-plan.md
-          - 个股图表技术设计: stock-detail-lightweight-charts-plan.md
-  - 网站维护: github-pages.md
+  - 产品文档:
+      - product/README.md
+      - "自定义图表指标": product/custom-chart-indicators.md
+      - "统一导入与外部后端扩展包": product/extension-packages.md
+      - "外部数据源插件安装": product/external-data-source-packages.md
+      - "功能手册": product/features.md
+      - "市场阶段（情绪周期）与主线识别": product/market-phase.md
+      - "因子与策略挖掘": product/mining.md
+      - "AI 策略迭代指南": product/strategy-iteration.md
+      - "策略指南": product/strategy.md
+      - "术语表": product/术语表.md
+      - 版本说明:
+          - "v0.4.1 版本说明": product/releases/release-v0.4.1.md
+          - "v0.4.2 版本说明": product/releases/release-v0.4.2.md
+          - "v0.4.3 版本说明": product/releases/release-v0.4.3.md
+  - 需求文档:
+      - requirements/README.md
+      - "个人交易画像、策略因子匹配与影子账户需求": requirements/personal-strategy-shadow-account-requirements.md
+  - 架构文档:
+      - architecture/README.md
+      - "关联与聚合分析处理流程": architecture/market-data-analysis-flow.md
+      - "行情数据架构与 gxquotes 接入": architecture/market-data-architecture.md
+      - "日线与分钟 K 线处理流程": architecture/market-data-kline-flow.md
+      - "实时行情与指标处理流程": architecture/market-data-realtime-flow.md
+      - 源码导读:
+          - architecture/code-guide/README.md
+          - "Data Providers 行情入口与能力路由": architecture/code-guide/data-providers.md
+          - "Services 业务编排与行情消费": architecture/code-guide/services.md
+          - "Tivelo Data 独立引擎与工作台兼容层": architecture/code-guide/tivelo-data.md
+      - Tivelo 引擎:
+          - architecture/tivelo/README.md
+          - "组件关系与执行链路": architecture/tivelo/architecture.md
+          - "Backtest：回测与研究计算": architecture/tivelo/backtest.md
+          - "Contracts：公共契约": architecture/tivelo/contracts.md
+          - "Data：版本化数据引擎": architecture/tivelo/data.md
+          - "打包、部署与存储": architecture/tivelo/deployment.md
+          - "Extensions：引擎扩展管理": architecture/tivelo/extensions.md
+          - "Market CN：中国股票市场规则": architecture/tivelo/market-cn.md
+  - 技术方案:
+      - design/README.md
+      - "自动策略实验室设计（挖掘 → 组合 → 持续验证闭环）": design/auto-strategy-lab-plan.md
+      - "后端数据获取与处理性能计划": design/backend-data-performance-plan.md
+      - "一切皆扩展 — 架构优化路线(P0–P4)": design/ext-architecture-plan.md
+      - "因子平台总体方案（研究线产品与架构设计 v1）": design/factor-platform-plan.md
+      - "因子体系专业化设计（提案）": design/factor-system-design.md
+      - "GXQuotes 行情源接入计划": design/gxquotes-integration-plan.md
+      - "核心能力开放与插件化改造设计方案": design/open-platform-plan.md
+      - "虚拟账户（模拟盘）设计方案": design/paper-trading-plan.md
+      - "稳健参数优化与滚动样本外检验 · 重设计方案": design/robust-optimizer-plan.md
+      - "个股详情图表迁移方案：TradingView Lightweight Charts": design/stock-detail-lightweight-charts-plan.md
+      - "TSP 前端视觉规范 v1": design/visual-guidelines.md
+      - 设计与实施记录:
+          - 实施计划:
+              - "GXQuotes Depth5 and Trade Detail Implementation Plan": design/superpowers/plans/2026-11-30-gxquotes-depth-trade-detail.md
+              - "Market Data Check Implementation Plan": design/superpowers/plans/2026-11-30-market-data-check.md
+              - "GXQuotes Interface Documentation Implementation Plan": design/superpowers/plans/2026-12-01-gxquotes-interface-docs.md
+              - "GXQuotes Sequential Integrations Implementation Plan": design/superpowers/plans/2026-12-01-gxquotes-sequential-integrations.md
+              - "架构评审技能分发实施计划": design/superpowers/plans/2026-12-04-architecture-reviewer.md
+              - "TSP 前端视觉规范实施计划": design/superpowers/plans/2026-12-05-visual-guidelines.md
+              - "免费基本面、资讯和低频数据 Implementation Plan": design/superpowers/plans/2026-12-06-open-fundamentals-and-news.md
+              - "工作台与发行版彻底移除 TickFlow Implementation Plan": design/superpowers/plans/2026-12-06-remove-tickflow.md
+              - "研究引擎行情替换 Implementation Plan": design/superpowers/plans/2026-12-06-research-provider-replacement.md
+              - "AKShare 龙虎榜与营业部榜 Implementation Plan": design/superpowers/plans/2026-12-07-akshare-dragon-tiger.md
+              - "GXQuotes 竞价扫描接线 Implementation Plan": design/superpowers/plans/2026-12-07-gxquotes-auction-scan.md
+              - "GXQuotes Index OHLC Sync Fix Implementation Plan": design/superpowers/plans/2026-12-10-gxquotes-index-ohlc.md
+          - 设计记录:
+              - "GXQuotes 五档与 L1 聚合成交明细设计": design/superpowers/specs/2026-11-30-gxquotes-depth-trade-detail-design.md
+              - "Market Data Check Design": design/superpowers/specs/2026-11-30-market-data-check-design.md
+              - "GXQuotes 接口文档整理设计": design/superpowers/specs/2026-12-01-gxquotes-interface-docs-design.md
+              - "完整移除 TickFlow 的设计与验收范围": design/superpowers/specs/2026-12-06-remove-tickflow-design.md
+              - "龙虎榜与竞价专题恢复设计": design/superpowers/specs/2026-12-07-market-special-data-recovery-design.md
+  - 开发文档:
+      - development/README.md
+      - "AI 接入与二次开发": development/ai-integration.md
+      - "架构参考与评审 agent": development/architecture-reviewer.md
+      - "TSP 自定义图表指标最小接入方案": development/custom-chart-indicators-integration.md
+      - "自定义数据源接入": development/custom-data-source.md
+      - "行情接口清单与新行情源接入对照": development/market-data-interface-catalog.md
+      - "页面插件开发指南 (Page Pack SDK v1)": development/page-sdk.md
+      - "数据源插件开发指南": development/plugin-development.md
+      - "代码二次开发与 AI 扩展指南": development/secondary-development.md
+      - 引擎平台契约与研究入口:
+          - "数据与市场接入": development/engine-platform/data-and-market-contracts.md
+          - "引擎扩展和更新": development/engine-platform/extensions-and-releases.md
+          - "引擎研究：使用和接入": development/engine-platform/workbench-research-jobs.md
+      - 示例:
+          - 自定义数据源示例:
+              - development/examples/custom-data-source/README.md
+      - GXQuotes 专题:
+          - development/gxquotes/README.md
+          - "板块目录接口": development/gxquotes/board-catalog.md
+          - "板块成分接口": development/gxquotes/board-members.md
+          - "日 K 接口": development/gxquotes/daily-kline.md
+          - "五档盘口接口": development/gxquotes/depth5.md
+          - "批量分钟接口": development/gxquotes/full-minute.md
+          - "证券目录接口": development/gxquotes/instruments.md
+          - "分钟 K 接口": development/gxquotes/minute-kline.md
+          - "实时快照接口": development/gxquotes/realtime-snapshot.md
+          - "个股板块关系接口": development/gxquotes/stock-board-relations.md
+          - "成交明细接口": development/gxquotes/trade-detail.md
+  - 部署与运维:
+      - operations/README.md
+      - "配置详解": operations/configuration.md
+      - "公网部署:如何设置访问密码": operations/deploy-password.md
+      - "部署指南": operations/deployment.md
+      - "文档网站维护": operations/github-pages.md
+      - "研究任务采集 GXQuotes 原价日 K 与 BaoStock 除权因子": operations/gxquotes-engine-daily.md
+      - "行情源路由、升级与故障处理": operations/gxquotes-routing.md
+      - "交易日历与盘中状态": operations/gxquotes-trading-day.md
+      - "GXQuotes 默认行情源与旧库迁移": operations/gxquotes-usage-and-layout.md
+  - 调研与历史资料:
+      - research/README.md
+      - "行情数据架构与 gxquotes 接入调研资料清单": research/market-data-research-checklist.md
+      - "TickFlow Pro Phase 1 probe": research/tickflow-pro-phase1-probe.md
+      - "TickFlow Pro 限频安全预算（进程内 + 跨产品错峰）": research/tickflow-pro-shared-rate-limit.md
+      - GXQuotes 专题:
+          - "TickFlow 默认源替换为 GXQuotes：逐项核对": research/gxquotes/pre-migration-audit-2026-12-06.md
+          - "TickFlow 行情接口与能力迁移日志": research/gxquotes/source-migration-log.md
+      - 迁移前行情调研:
+          - research/market-data-research/README.md
+          - "工作台行情架构与源码入口": research/market-data-research/architecture.md
+          - "缓存、版本、并发与发布恢复": research/market-data-research/cache-consistency.md
+          - "合成参考数据与复现说明": research/market-data-research/examples.md
+          - "Provider 契约与 gxquotes 转换交接": research/market-data-research/provider-contracts.md
+          - "独立研究引擎：原生数据、版本与快照": research/market-data-research/research-contracts.md
+          - "独立研究引擎 SQLite 索引结构补充": research/market-data-research/research-index.md
+          - "行情运行链路、API 与前端配对资料": research/market-data-research/runtime-flows.md
+          - "工作台存储目录、表结构与写入语义": research/market-data-research/storage.md
+          - "验收、运行观测与剩余外部验证": research/market-data-research/validation.md
+          - "DuckDB 视图目录、输出结构与生命周期": research/market-data-research/views.md
+          - 图表与验证记录:
+              - research/market-data-research/diagrams/README.md
+  - 验证与验收:
+      - validation/README.md
+      - "回测未来数据检查与版本记录": validation/backtest-evidence.md
+      - "GXQuotes 09:25 竞价扫描验收": validation/gxquotes-auction-scan-acceptance.md
+      - "GXQuotes 概念数据交付记录": validation/gxquotes-concept-data.md
+      - "龙虎榜与竞价专题状态": validation/gxquotes-market-recap.md
+      - "GXQuotes 实施与验证记录": validation/gxquotes-provider.md
 theme:
   name: material
   language: zh

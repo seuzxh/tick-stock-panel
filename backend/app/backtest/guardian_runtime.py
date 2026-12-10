@@ -4,7 +4,7 @@
 矩阵纪律镜像稳健优化器 — 全区间超集矩阵 + 每段只读视图复用; 与挖掘共用
 heavy 槽 (避免两份全市场矩阵并发)。
 
-数据流纪律 (docs/auto-strategy-lab-plan.md §二): 本运行时的任何结果都
+数据流纪律 (docs/design/auto-strategy-lab-plan.md §二): 本运行时的任何结果都
 不反馈进取参加权 — 复验只做验证与退役判定。
 """
 from __future__ import annotations

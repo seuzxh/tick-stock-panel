@@ -1,6 +1,6 @@
 """统一定义契约 (P1b) — Store 基类 + kind 注册表的契约测试。
 
-验收对象 (docs/ext-architecture-plan.md P1b):
+验收对象 (docs/design/ext-architecture-plan.md P1b):
   - JsonDefinitionStore 收口四处同型持久化 (信号/因子/监控规则/批次);
   - 新增一种 kind = 注册一个 DefinitionKind 描述器, 即复用同一
     校验/注册/依赖提取路径, 不再平行实现持久化与分发。

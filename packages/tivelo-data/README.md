@@ -8,7 +8,7 @@
 
 此前已按 MIT 许可授出的材料保留原有权利和版权声明，见 [MIT 许可](LICENSE-MIT)和[许可说明](NOTICE)。
 
-TSP 用户从工作台的数据源配置和能力路由接入。直接使用本包时，先准备独立 Provider、采集请求、时间口径及发布目录，再由调用方固定快照引用。[工作台数据与市场契约](../../docs/engine-platform/data-and-market-contracts.md)
+TSP 用户从工作台的数据源配置和能力路由接入。直接使用本包时，先准备独立 Provider、采集请求、时间口径及发布目录，再由调用方固定快照引用。[工作台数据与市场契约](../../docs/development/engine-platform/data-and-market-contracts.md)
 
 ## 库接口
 
@@ -370,7 +370,7 @@ with PortableSnapshotReader(bundle_dir) as reader:
 
 每个标的只检查所选文件对本次请求的覆盖。原始事件请求需要区间内实际有记录。累计请求需要该标的在区间结束前至少有一条有效归档记录，随后可以从固定基准计算期初值。早于基准日的无效比率跳过，且不作为覆盖依据。缺少有效记录标为 `missing`。同日相同事件去重，同日有效比率冲突使导入失败。基准日及之后继续校验原始比率。整个源文件的摘要会锁入计划。更新前保存的累计采集计划需要重新运行 `plan-repository`。
 
-导入 `event_ratio` 遇到超过 12 位小数或 26 位整数的原始比率时，CLI 错误与 TSP 尝试记录都会在 `source_issues` 中给出 `ex_factor`、除权日、证券代码、源文件 SHA-256 和从 1 开始的物理行号。先按摘要找到本次使用的 `adj_factor/all.parquet`，再核对该行的供应商记录。修订源文件后重新生成计划。按原定义定版的累计因子有独立的精度口径。[旧库对照与批量定位](../../docs/engine-platform/data-and-market-contracts.md#复核旧沪深股票因子归档)
+导入 `event_ratio` 遇到超过 12 位小数或 26 位整数的原始比率时，CLI 错误与 TSP 尝试记录都会在 `source_issues` 中给出 `ex_factor`、除权日、证券代码、源文件 SHA-256 和从 1 开始的物理行号。先按摘要找到本次使用的 `adj_factor/all.parquet`，再核对该行的供应商记录。修订源文件后重新生成计划。按原定义定版的累计因子有独立的精度口径。[旧库对照与批量定位](../../docs/development/engine-platform/data-and-market-contracts.md#复核旧沪深股票因子归档)
 
 第三方 Parquet 的 `ex_factor` 列若声明超过 38 位精度，引擎逐行读取原始十进制数字。能以 `decimal128(38,12)` 精确表示的原始事件可以导入，只有尾部零的额外小数位不会触发错误。同日两个比率即使转成浮点数后相等，只要原值不同，仍会返回 `DATA_CONFLICT`。这类宽十进制列的来源版本是 `2`。升级前已保存的此类采集计划需要重新运行 `plan-repository`，已发布快照可按原 ID 查询。复核旧版读取过的宽列时，请用新计划从源文件重新导入并比较两个快照。普通浮点归档和精度至多 38 位的十进制列沿用版本 `1`。
 
@@ -395,7 +395,7 @@ tivelo-data --root ./research-data import-http-factors --source source.yaml --ca
 
 HTTP 口径 `cn.equity.ex-factor.events.v1` 要求每次请求完整返回所给区间内的事件。响应中的每行映射为 `symbol`、北京时间 `trade_date`（`YYYY-MM-DD`）和正数 `ex_factor`（单次除权前价除以除权后价）。源直接给出这些值。供应商能确认某只股票在整个请求区间无事件时，可再映射 `event_status`，返回一行 `no_events` 并留空日期和比率。漏回标的、成功返回空数组都记为缺少来源证据。任何时间段漏回该股票，整只股票的累计基准均视为未知。HTTP 429 通过错误中的 `retry_after` 传递有效的等待时间。
 
-快照将这些结果记为 `latest_reconstruction`。因子从完成覆盖该股票的请求时起可见。再次采集供应商修订值会生成新版本，已发布的快照保留原观察。用严格历史策略重现当时决策时，需要提供带历史可知时间与修订记录的来源。[工作台组合快照](../../docs/engine-platform/workbench-research-jobs.md#分别选择日线和除权因子来源)
+快照将这些结果记为 `latest_reconstruction`。因子从完成覆盖该股票的请求时起可见。再次采集供应商修订值会生成新版本，已发布的快照保留原观察。用严格历史策略重现当时决策时，需要提供带历史可知时间与修订记录的来源。[工作台组合快照](../../docs/development/engine-platform/workbench-research-jobs.md#分别选择日线和除权因子来源)
 
 #### 从扶摇与通达信重建分红送配因子
 

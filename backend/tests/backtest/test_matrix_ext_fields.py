@@ -2,7 +2,7 @@
 
 背景: enriched parquet 只落 14 个存储列 (扩展列按设计不落盘), 扩展时序数值
 字段由引擎在矩阵加载后按 (日期, 标的) 骨架现场 join (attach_matrix_ext_fields),
-与财务因子 attach_matrix_fundamental_fields 同构。设计对齐 docs/features.md
+与财务因子 attach_matrix_fundamental_fields 同构。设计对齐 docs/product/features.md
 「第三方数据接入」与 strategy.py 叠加条件矩阵列的注入约定。
 """
 from __future__ import annotations

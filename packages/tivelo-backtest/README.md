@@ -1,6 +1,6 @@
 # Tivelo Backtest
 
-独立回测包（`0.1.0a1`）。共享矩阵、兼容撮合与统计实现从 TSP 提取，不导入 `app.*`、数据引擎、供应商 SDK 或市场包。历史数据与信号由调用方显式提供；分钟取数通过回调注入。TSP 宿主使用方式见[普通回测与引擎研究](../../docs/engine-platform/workbench-research-jobs.md)。
+独立回测包（`0.1.0a1`）。共享矩阵、兼容撮合与统计实现从 TSP 提取，不导入 `app.*`、数据引擎、供应商 SDK 或市场包。历史数据与信号由调用方显式提供；分钟取数通过回调注入。TSP 宿主使用方式见[普通回测与引擎研究](../../docs/development/engine-platform/workbench-research-jobs.md)。
 
 `legacy` 保留 `legacy.tsp.v1` 的成交、浮点数值、仓位回退及连续曲线记账口径。缺分钟数据时的旧降级、取消后的部分结果和期末处理仍属兼容行为，不能作为严格新任务的成功输出。新的精确账户内核位于 `account`，严格日线参考入口位于 `daily`；CLI、参数网格和滚动验证均调用同一入口。工作台普通策略回测使用兼容接口。严格研究通过已准备的数据快照与回测归档进入，对输入覆盖和价格口径单独预检。
 
@@ -424,7 +424,7 @@ remaining = replay.advance(at=last_report_at, require_complete=True)
 
 `tivelo-backtest prepare` 和 `run` 支持 `strict.continuous.v1`。在 `RunRequest.execution` 选择 `signal_at="scheduled"`、`fill_at="witnessed_trade"` 与 `order_expiry="confirmed_end_of_day"`，账户也选择相同的失效政策。用 `execution.continuous` 绑定盘口和逐笔数据集 ID，在 `sessions` 提供每个证券和交易日核对过的连续竞价序号清单与 `confirmed_through_at`。序号写成十进制字符串，以便在工作台和 CLI 间往返时保留整数精度。用 `observe_at` 和 `decide_at` 提供观察与策略调用时点。工作进程按这些时点、收盘及确认边界推进。
 
-快照需要沪深普通主板的历史标的、开盘观察及交易所参考价、原始策略行情、盘口、逐笔及公司行为覆盖。固定前复权和后复权还需可验证的历史因子和锚点。已密封的可信 Python 策略用 `context.price_scales` 取得当次签发的尺度，生成带 `limit_price` 和 `limit_quantity` 的 `Signal`。撮合始终用还原后的人民币原价。报告采用 `checkpoint_equity_decimal12_half_even`，在决策、收盘及最终确认时估值，盘后持仓估值采用收盘原价。真实逐笔来源覆盖、特殊账户和盘中历史参考价修订仍需另外验收。[工作台接入与真实工作进程用例](../../docs/engine-platform/workbench-research-jobs.md#逐笔策略回测)
+快照需要沪深普通主板的历史标的、开盘观察及交易所参考价、原始策略行情、盘口、逐笔及公司行为覆盖。固定前复权和后复权还需可验证的历史因子和锚点。已密封的可信 Python 策略用 `context.price_scales` 取得当次签发的尺度，生成带 `limit_price` 和 `limit_quantity` 的 `Signal`。撮合始终用还原后的人民币原价。报告采用 `checkpoint_equity_decimal12_half_even`，在决策、收盘及最终确认时估值，盘后持仓估值采用收盘原价。真实逐笔来源覆盖、特殊账户和盘中历史参考价修订仍需另外验收。[工作台接入与真实工作进程用例](../../docs/development/engine-platform/workbench-research-jobs.md#逐笔策略回测)
 
 ## 严格日线库入口
 
@@ -560,7 +560,7 @@ with loader.load_trusted_python(checked) as binding:
 
 安装态使用 `installed_tree_v1`，绑定实际源码、资源、原生库、依赖/入口元数据，以及包目录内新增但未列入 RECORD 的文件。忽略 `.pyc`、安装器记账与重定位生成的启动包装脚本；因此这不是 wheel 文件的 SHA。支持静态 `src` 布局的 editable 开发环境，额外绑定源码、pyproject 和已声明的项目元数据，标记 `source_tree_v1`；源依赖与已安装元数据不一致时要求重建环境，不按旧元数据放行。
 
-解释器、标准库/随附扩展、Python ABI 和平台进入环境引用。用 `verify_runtime(CapturedRuntime(lock.contents.packages, lock.contents.runtime), requirements)` 在运行前后核对；源或依赖文件变化时返回 `RUNTIME_MISMATCH`。这只证明声明的磁盘内容和环境属性，不是发行者认证，也不保证任意可信代码的外部状态可复现。长期存活进程中的旧模块不会因重新计算磁盘摘要自动更新；任务仍须在固定版本的工作进程中执行，不能热改环境。CLI 每次调用启动新进程。TSP 桌面工作台通过版本目录为主进程及其研究子进程选择同一套引擎。冻结分发的共享依赖使用 `frozen_image_v1`，其摘要覆盖实际交付的可执行文件与资源。单独更新的引擎保留各自的 `installed_tree_v1` 引用。[桌面组合选择与重放](../../docs/engine-platform/extensions-and-releases.md#回退与旧任务重放)
+解释器、标准库/随附扩展、Python ABI 和平台进入环境引用。用 `verify_runtime(CapturedRuntime(lock.contents.packages, lock.contents.runtime), requirements)` 在运行前后核对；源或依赖文件变化时返回 `RUNTIME_MISMATCH`。这只证明声明的磁盘内容和环境属性，不是发行者认证，也不保证任意可信代码的外部状态可复现。长期存活进程中的旧模块不会因重新计算磁盘摘要自动更新；任务仍须在固定版本的工作进程中执行，不能热改环境。CLI 每次调用启动新进程。TSP 桌面工作台通过版本目录为主进程及其研究子进程选择同一套引擎。冻结分发的共享依赖使用 `frozen_image_v1`，其摘要覆盖实际交付的可执行文件与资源。单独更新的引擎保留各自的 `installed_tree_v1` 引用。[桌面组合选择与重放](../../docs/development/engine-platform/extensions-and-releases.md#回退与旧任务重放)
 
 ## 独立命令行与市场适配
 

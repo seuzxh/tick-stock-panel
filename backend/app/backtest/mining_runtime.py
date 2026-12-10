@@ -96,7 +96,7 @@ _REGIME_FILTERS: dict[str, dict[str, list[str]]] = {
 _SNAPSHOT_MAX_ATTEMPTS = 3
 _SNAPSHOT_PUBLISH_WAIT_SECONDS = 5.0
 
-# ── P2b 冠军权重精调 (docs/auto-strategy-lab-plan.md §4.2) ──────────────
+# ── P2b 冠军权重精调 (docs/design/auto-strategy-lab-plan.md §4.2) ──────────────
 # 评分是截面百分位映射, 权重整体正缩放不改变排名 → 只搜比率: 固定首个因子 1.0,
 # 其余在档位网格上取值。矩阵复用挖掘 run 的超集矩阵, 每个变体只是纯模拟成本。
 _WEIGHT_RUNGS: tuple[float, ...] = (0.5, 1.0, 1.5, 2.0)

@@ -1,6 +1,6 @@
 """T2 表达式级 Python (P3) 契约测试。
 
-验收 (docs/ext-architecture-plan.md P3): SKDJ 类口径零 DSL 可表达 —
+验收 (docs/design/ext-architecture-plan.md P3): SKDJ 类口径零 DSL 可表达 —
 看板口径 SKDJ (9日RSV → EMA(α=0.5) 两级, 分母为 0 时 RSV 取 50) 与
 策略文件里的分阶段 Polars 实现**逐元素一致**。
 

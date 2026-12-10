@@ -170,7 +170,7 @@ class MiningJobManager:
     ) -> None:
         try:
             # 守护复验与挖掘共用 "mining" heavy 槽: 两者都是全市场级内存任务,
-            # 串行化避免双份大矩阵并发 (设计见 docs/auto-strategy-lab-plan.md §3.4)。
+            # 串行化避免双份大矩阵并发 (设计见 docs/design/auto-strategy-lab-plan.md §3.4)。
             with shared_heavy_job_limiter.slot("mining", cancel_event=cancel_event):
                 if not self._mark_running(run_id, cancel_event):
                     return

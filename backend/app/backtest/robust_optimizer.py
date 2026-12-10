@@ -1,6 +1,6 @@
 """稳健参数优化器: 多段互不重叠验证窗上的稳健分排名。
 
-设计: docs/robust-optimizer-plan.md 第三节。核心转变 — 排名对象从"样本内得分"
+设计: docs/design/robust-optimizer-plan.md 第三节。核心转变 — 排名对象从"样本内得分"
 改为"折外稳健分": R(p) = 0.6×median(oos₁…K) + 0.4×worst(oos₁…K), 一组参数只有在
 多个互不重叠的验证段上都表现好才有资格当冠军。
 

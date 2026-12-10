@@ -1,6 +1,6 @@
 """稳健优化器测试 — 切窗 / 稳健分 / 冠军收敛诊断 / 编排 (假 service)。
 
-被测 (设计见 docs/robust-optimizer-plan.md):
+被测 (设计见 docs/design/robust-optimizer-plan.md):
 - split_validation_windows: 区间等分为互不重叠验证段
 - robust_score: R = 0.6×median + 0.4×worst
 - champion_convergence: 各段冠军是否收敛于同一组参数

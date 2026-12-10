@@ -1,6 +1,6 @@
 """P2a 共享特征面板 (PreparedPanelBacktest) 契约测试。
 
-验收对象 (docs/ext-architecture-plan.md P2):
+验收对象 (docs/design/ext-architecture-plan.md P2):
   - polars_expr/python_history_legacy 参数网格 prepare-once — 全组依赖计划
     取并集, 一次加载, 每组复用 (load 只发生一次);
   - 结果与逐组独立加载完全一致 (stats 剔除计时字段后相等, 交易一致);

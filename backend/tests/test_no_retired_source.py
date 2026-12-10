@@ -39,6 +39,23 @@ def test_scan_detects_reintroduced_provider(tmp_path, text):
     assert result.returncode == 1
 
 
+@pytest.mark.parametrize("name", ["mkdocs.yml", "scripts/docs/redirects.json"])
+def test_scan_allows_archived_document_links_only(tmp_path, name):
+    target = tmp_path / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    content = (ROOT / name).read_text(encoding="utf-8")
+    target.write_text(content, encoding="utf-8")
+    scan = ROOT / "scripts/check_retired_market_source.py"
+    result = subprocess.run([sys.executable, str(scan), "--root", str(tmp_path)])
+    assert result.returncode == 0
+
+    # An archived page reference must not exempt additional retired endpoints.
+    line = next(line for line in content.splitlines() if "tickflow" in line.lower())
+    target.write_text(content.replace(line, line + " https://api.tickflow.org"), encoding="utf-8")
+    result = subprocess.run([sys.executable, str(scan), "--root", str(tmp_path)])
+    assert result.returncode == 1
+
+
 def test_start_and_redetect_are_offline(tmp_path):
     # Lifespan shutdown closes the process-wide notification and job executors.
     subprocess.run(

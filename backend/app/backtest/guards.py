@@ -1,7 +1,7 @@
 """优化/验证任务共享护栏: 主目标白名单与最小交易数门槛。
 
 一处定义, 稳健优化 (robust_optimizer) 与滚动样本外检验 (walkforward) 共用;
-optimizer.py 的 VALID_OBJECTIVES 已收敛到此 (P4)。设计见 docs/robust-optimizer-plan.md 第四节。
+optimizer.py 的 VALID_OBJECTIVES 已收敛到此 (P4)。设计见 docs/design/robust-optimizer-plan.md 第四节。
 """
 
 from __future__ import annotations

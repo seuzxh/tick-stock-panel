@@ -32,7 +32,7 @@
 
 脚本 01 使用本地行情。脚本 02 需要事先配置的扩展表，运行前核对表和必填字段。脚本 03 需要本机至少有一个有效策略及对应行情。旧信号组合对应 `POST /api/backtest/run`。
 
-普通策略回测默认 `qfq`，可在请求体中传 `"price_basis": "hfq"` 或 `"price_basis": "dynamic"`。动态复权要求服务端安装并授权兼容的 Tivelo Pro，同时使用 A 股日线策略和日线成交方式。[动态复权条件](../../docs/engine-platform/workbench-research-jobs.md#动态复权扩展)
+普通策略回测默认 `qfq`，可在请求体中传 `"price_basis": "hfq"` 或 `"price_basis": "dynamic"`。动态复权要求服务端安装并授权兼容的 Tivelo Pro，同时使用 A 股日线策略和日线成交方式。[动态复权条件](../../docs/development/engine-platform/workbench-research-jobs.md#动态复权扩展)
 
 ## 通用约定
 
@@ -40,7 +40,7 @@
 - 限流: 每 Token 默认 120 次/分钟, 响应头 `X-RateLimit-Remaining` 实时可见, 超限 429 + `Retry-After`
 - 错误语义: 401 Token 无效或已吊销 / 403 scope 不足或端点未开放 / 429 超限
 - 机器可读契约: `GET /api/openapi.json?tier=a` — 可直接导入 Postman / 生成客户端
-- 完整文档: [docs/features.md → 开放接口](../../docs/features.md#-开放接口open-api--tier-a)
+- 完整文档: [docs/product/features.md → 开放接口](../../docs/product/features.md#-开放接口open-api--tier-a)
 
 ## 注意
 
@@ -48,4 +48,4 @@
 - 写入的数据会进入策略信号 / 因子 / 回测的数据面, 谨慎授予该 scope
 - SSE 票据一次性且 60 秒过期, 断线重连需重新 `POST /api/events/ticket`
 
-默认端口 3018 对应后端。管理和插件安装通过面板会话完成。遇到 403 时优先对照导出的契约、Token scope 和网络门禁。[AI 接入与只读验证](../../docs/ai-integration.md#连接已有工作台)
+默认端口 3018 对应后端。管理和插件安装通过面板会话完成。遇到 403 时优先对照导出的契约、Token scope 和网络门禁。[AI 接入与只读验证](../../docs/development/ai-integration.md#连接已有工作台)

@@ -12,4 +12,4 @@ zip example-http.zip plugin.yaml provider.py client.py
 2. 安装后配置并验证自己的 Key，试拉少量测试行情。
 3. 核对返回的 `symbol`、价格、涨跌幅和成交字段，按需接管实时行情。后续版本更新清单版本号，再验证重启与回退。
 
-[Provider 开发契约](../../docs/plugin-development.md) · [外部包安装与版本规则](../../docs/external-data-source-packages.md)
+[Provider 开发契约](../../docs/development/plugin-development.md) · [外部包安装与版本规则](../../docs/product/external-data-source-packages.md)

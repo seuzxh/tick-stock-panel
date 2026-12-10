@@ -23,7 +23,7 @@ def test_shared_types_and_position_contract_have_one_identity():
 def test_host_delegates_execution_and_replays_fixed_numeric_baseline(monkeypatch):
     root = Path(__file__).resolve().parents[2]
     fixture = json.loads(
-        (root / "docs/engine-platform/evidence/legacy-numeric-baseline.json").read_text()
+        (root / "docs/development/engine-platform/evidence/legacy-numeric-baseline.json").read_text()
     )
     frame = pl.DataFrame(fixture["fixture"]["rows"]).with_columns(pl.col("date").str.to_date())
     prepared = build_market_matrix(

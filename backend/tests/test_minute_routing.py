@@ -1,6 +1,6 @@
 """自定义分钟数据源路由回归测试。
 
-对应设计文档 §4 测试矩阵 (docs/superpowers/specs/2026-07-18-minute-provider-unification-design.md)。
+对应设计文档 §4 测试矩阵 (docs/design/superpowers/specs/2026-07-18-minute-provider-unification-design.md)。
 
 覆盖的阻断问题 (历史回归):
 1. 自定义分钟源异常直接 500 (无 try/except)

@@ -1,5 +1,8 @@
 """Keep repository Markdown usable both on GitHub and on the docs site."""
 from pathlib import Path
+from html import escape
+import json
+import os
 import re
 from urllib.parse import quote, urlsplit
 
@@ -72,3 +75,37 @@ def on_page_markdown(markdown, page, config, **kwargs):
     for index in range(0, len(pieces), 2):
         pieces[index] = re.sub(r"(!?)\[([^\]]+)\]\(([^\s)]+)\)", replace, pieces[index])
     return "".join(pieces)
+
+
+def on_post_build(config, **kwargs):
+    """Keep published URLs working after source documents change categories."""
+    from mkdocs.structure.files import File
+
+    redirects = json.loads(Path(__file__).with_name("redirects.json").read_text(encoding="utf-8"))
+    site = Path(config["site_dir"]).resolve()
+    for old, new in redirects.items():
+        outputs = []
+        for source in (old, new):
+            path = Path(source)
+            if path.is_absolute() or ".." in path.parts or path.suffix != ".md":
+                raise ValueError(f"Invalid documentation redirect: {source}")
+            page = File(source, config["docs_dir"], config["site_dir"], config["use_directory_urls"])
+            outputs.append(site / page.dest_uri)
+        previous, current = outputs
+        if previous == current:
+            continue
+        if not current.is_file():
+            raise ValueError(f"Missing documentation redirect destination: {new}")
+        if previous.exists():
+            raise ValueError(f"Documentation redirect would overwrite a page: {old}")
+        url = quote(os.path.relpath(current, previous.parent).replace(os.sep, "/"), safe="/")
+        target = escape(url, quote=True)
+        previous.parent.mkdir(parents=True, exist_ok=True)
+        previous.write_text(
+            '<!doctype html><html lang="zh"><meta charset="utf-8">'
+            f'<script>location.replace({json.dumps(url)} + location.search + location.hash);</script>'
+            f'<meta http-equiv="refresh" content="0; url={target}">'
+            '<meta name="robots" content="noindex">'
+            f'<title>文档已迁移</title><p>文档已分类迁移，请访问<a href="{target}">新页面</a>。</p></html>',
+            encoding="utf-8",
+        )

@@ -25,6 +25,6 @@ tivelo-data --root ./demo-data import-provider --extension-state ./demo-state --
 
 两次调用分别返回快照 ID。两个交易日原始收盘价均为 10 元。新版增加一条后续修订到每个交易日，2025-01-06 08:00 UTC 可见。查询日设为 1 月 4 日时两个快照都是 10 元，设为 1 月 7 日时原快照仍是 10 元，新快照为 12 元。用 `tivelo-extensions --state ./demo-state list` 查看切换代际和可回退版本。TSP 的研究任务可把相同的 `capture.json` 对象放入 `nodes[].capture.datasets`，由工作进程生成可导出的快照。
 
-用于签名的演示私钥只在构建进程内生成并使用。生产部署由发行者管理长期密钥，部署者配置已审核的发行公钥和允许的能力。[数据与凭据契约](../../README.md#导入签名数据源包) · [扩展签名和启用](../../../../docs/engine-platform/extensions-and-releases.md)
+用于签名的演示私钥只在构建进程内生成并使用。生产部署由发行者管理长期密钥，部署者配置已审核的发行公钥和允许的能力。[数据与凭据契约](../../README.md#导入签名数据源包) · [扩展签名和启用](../../../../docs/development/engine-platform/extensions-and-releases.md)
 
 交给 AI 验证时，记录每代包的摘要和启用后的版本。用同一批合成样本检查采集、时点查询与回退。用于 TSP 工作台 v1 Provider 的 ZIP 参见[双端示例](../../../../examples/dual-host-data-source/README.md)。

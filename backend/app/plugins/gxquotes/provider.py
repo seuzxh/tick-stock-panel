@@ -92,6 +92,7 @@ def parameters(sym, kind):
 class Provider:
     name = "gxquotes"
     complete_instrument_types = ("stock", "etf", "index")
+    reports_index_daily_rejections = True
 
     def __init__(self, *, client=None, batch_size=100, strict_daily=False):
         from .universe import Universe
@@ -168,17 +169,19 @@ class Provider:
         except (GatewayError, DataError) as exc:
             raise ProviderRequestError(str(exc)) from None
 
-    def _page(self, sym, params, key, *, minute=False):
+    def _page(self, sym, params, key, *, minute=False, on_invalid_envelope=None):
         data = self._client.request(params)
         if identities(data) != [sym]:
             raise DataError("Unexpected security symbol in response")
         chunks = data.get(key)
         if not isinstance(chunks, list) or len(chunks) != 1:
             raise DataError("Missing K-line response column")
-        return bars(chunks[0], sym, minute=minute), data
+        return bars(chunks[0], sym, minute=minute,
+                    on_invalid_envelope=on_invalid_envelope), data
 
     def iter_daily(
-        self, symbols, start_time, end_time, asset_type="stock", on_chunk_done=None
+        self, symbols, start_time, end_time, asset_type="stock", on_chunk_done=None,
+        on_rejected=None,
     ):
         try:
             catalog = self._catalogs.get(asset_type)
@@ -194,10 +197,23 @@ class Provider:
             start = boundary(start_time).date() if start_time is not None else end
             if start > end:
                 raise DataError("Reversed date range")
+            def reject_index_bar(row):
+                logger.warning(
+                    "GXQuotes index daily rejected invalid OHLC: "
+                    "symbol=%s date=%s open=%s high=%s low=%s close=%s",
+                    row["symbol"], row["date"], row["open"], row["high"],
+                    row["low"], row["close"],
+                )
+                if on_rejected is not None:
+                    on_rejected(row)
+
+            # Strict research ingestion must still reject every malformed bar.
+            on_invalid = reject_index_bar if asset_type == "index" and not self.strict_daily else None
             for i, sym in enumerate(symbols):
                 if start_time is None:
                     frame, _ = self._page(
-                        sym, {**parameters(sym, "500"), "500.count": -1500}, "DayKLine"
+                        sym, {**parameters(sym, "500"), "500.count": -1500}, "DayKLine",
+                        on_invalid_envelope=on_invalid,
                     )
                     frame = frame.filter(pl.col("date") <= end)
                     if not frame.is_empty():
@@ -213,7 +229,9 @@ class Provider:
                         "begindate": day.strftime("%Y%m%d"),
                         "enddate": stop.strftime("%Y%m%d"),
                     }
-                    frame, raw = self._page(sym, params, "DayKLine")
+                    frame, raw = self._page(
+                        sym, params, "DayKLine", on_invalid_envelope=on_invalid,
+                    )
                     if frame.height > 365:
                         raise DataError("Unexpected daily window size")
                     # Research must reject rows that display-oriented deduplication or
@@ -230,10 +248,12 @@ class Provider:
             raise ProviderRequestError(str(exc)) from None
 
     def get_daily(
-        self, symbols, start_time, end_time, asset_type="stock", on_chunk_done=None
+        self, symbols, start_time, end_time, asset_type="stock", on_chunk_done=None,
+        on_rejected=None,
     ):
         frames = list(
-            self.iter_daily(symbols, start_time, end_time, asset_type, on_chunk_done)
+            self.iter_daily(symbols, start_time, end_time, asset_type,
+                            on_chunk_done, on_rejected)
         )
         return pl.concat(frames).sort(["symbol", "date"]) if frames else empty_bars()
 

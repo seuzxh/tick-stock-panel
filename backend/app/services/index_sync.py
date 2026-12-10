@@ -140,7 +140,8 @@ def sync_etf_instruments(repo: KlineRepository) -> int:
     return sync_index_instruments(repo, pull_index=False, pull_etf=True)
 
 
-def _iter_custom_daily_frames(provider, symbols, asset_type, start_time, end_time, on_chunk_done):
+def _iter_custom_daily_frames(provider, symbols, asset_type, start_time, end_time,
+                              on_chunk_done, on_rejected=None):
     """自定义源日K帧迭代器: iter_daily 流式优先, 仅实现 get_daily 的源包装为单帧。
 
     asset_type 按内部契约传 "index"/"etf"; 只服务股票的源 (fuyao/tdxquant/amber
@@ -148,6 +149,7 @@ def _iter_custom_daily_frames(provider, symbols, asset_type, start_time, end_tim
     yield from kline_sync.iter_custom_daily_frames(
         provider, symbols, asset_type=asset_type, start_time=start_time,
         end_time=end_time, on_chunk_done=on_chunk_done,
+        **({"on_rejected": on_rejected} if on_rejected is not None else {}),
     )
 
 
@@ -161,6 +163,7 @@ def _sync_custom_daily(
     end_time: datetime,
     on_chunk_done: Callable[[int, int], None] | None,
     persist_frame: Callable[[pl.DataFrame], int],
+    rejected_out: list[dict] | None = None,
 ) -> int:
     """指数和 ETF 仅使用选中的日 K 来源，缺数时保留本地数据。"""
     source = kline_sync.pin_history_source("daily")
@@ -172,6 +175,9 @@ def _sync_custom_daily(
     total_rows = 0
     for raw in _iter_custom_daily_frames(
         provider, symbols, asset_type, start_time, end_time, on_chunk_done,
+        on_rejected=(rejected_out.append if rejected_out is not None
+                     and getattr(provider, "reports_index_daily_rejections", False)
+                     else None),
     ):
         if raw is None or raw.is_empty():
             continue
@@ -183,6 +189,9 @@ def _sync_custom_daily(
     if total_rows > 0:
         repo.refresh_index_views()
         return total_rows
+    if rejected_out:
+        logger.warning("%s日K全部被数据校验拒绝: %d 条异常记录", asset_label, len(rejected_out))
+        return 0
     logger.warning(
         "自定义源 %s 未返回%s日K数据 (源仅服务股票时属预期), 保留本地数据",
         provider_name, asset_label,
@@ -198,6 +207,7 @@ def sync_and_persist_index_daily(
     end_date: datetime | None = None,
     symbols_override: list[str] | None = None,
     on_chunk_done: Callable[[int, int], None] | None = None,
+    rejected_out: list[dict] | None = None,
 ) -> int:
     """同步指数/ETF 日K到独立 parquet,并计算 enriched。
 
@@ -236,6 +246,7 @@ def sync_and_persist_index_daily(
         start_time=start_time, end_time=end_time,
         on_chunk_done=on_chunk_done,
         persist_frame=_persist_index_frame,
+        rejected_out=rejected_out,
     )
 
 

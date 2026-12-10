@@ -288,7 +288,7 @@ def empty_bars(minute=False) -> pl.DataFrame:
     )
 
 
-def bar_records(items: list, sym: str, *, minute=False) -> list[dict]:
+def bar_records(items: list, sym: str, *, minute=False, on_invalid_envelope=None) -> list[dict]:
     split_symbol(sym)
     if not isinstance(items, list):
         raise DataError("Invalid K-line array")
@@ -305,21 +305,32 @@ def bar_records(items: list, sym: str, *, minute=False) -> list[dict]:
             row[field] = number(item.get(key), 1e6)
             if row[field] < 0:
                 raise DataError("Negative K-line price")
-        if not (
-            row["low"] <= row["open"] <= row["high"]
-            and row["low"] <= row["close"] <= row["high"]
-        ):
-            raise DataError("K-line OHLC falls outside the high-low envelope")
         row["volume"] = number(item.get("PeriodVolume"), 100)
         row["amount"] = number(item.get("PeriodTurnover"), 1e4, optional=True)
         if row["volume"] < 0 or (row["amount"] is not None and row["amount"] < 0):
             raise DataError("Negative K-line volume or amount")
+        if row["low"] > row["high"]:
+            raise DataError(f"Inverted K-line high-low range: {sym} {stamp}")
+        if not (
+            row["low"] <= row["open"] <= row["high"]
+            and row["low"] <= row["close"] <= row["high"]
+        ):
+            if on_invalid_envelope is None:
+                raise DataError(
+                    "K-line OHLC falls outside the high-low envelope: "
+                    f"{sym} {row['datetime' if minute else 'date']} "
+                    f"open={row['open']} high={row['high']} "
+                    f"low={row['low']} close={row['close']}"
+                )
+            on_invalid_envelope(row)
+            continue
         out.append(row)
     return out
 
 
-def bars(items: list, sym: str, *, minute=False) -> pl.DataFrame:
-    out = bar_records(items, sym, minute=minute)
+def bars(items: list, sym: str, *, minute=False, on_invalid_envelope=None) -> pl.DataFrame:
+    out = bar_records(items, sym, minute=minute,
+                      on_invalid_envelope=on_invalid_envelope)
     key = "datetime" if minute else "date"
     return (
         pl.DataFrame(out, schema=empty_bars(minute).schema)

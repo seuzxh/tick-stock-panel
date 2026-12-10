@@ -194,6 +194,73 @@ def test_bar_rejects_ohlc_outside_high_low_envelope(gx):
         gx.normalize.bars([bad], "600519.SH", minute=True)
 
 
+def test_index_daily_skips_only_invalid_envelope_row(gx, caplog):
+    bad = bar(stamp=20251211000000)
+    bad.update(OpenPrice=302450000, HighPrice=302450000,
+               LowPrice=302440000, ClosePrice=302430000)
+    good = bar(stamp=20251212000000)
+
+    def handler(_request):
+        return httpx.Response(200, json=response(
+            [bad, good], key="DayKLine", code="000013", market=1,
+        ))
+
+    with make_client(gx, handler) as client:
+        provider = gx.provider.Provider(client=client)
+        allow_daily_symbols(provider, "000013.SH", asset_type="index")
+        rejected = []
+        frame = provider.get_daily(
+            ["000013.SH"], datetime(2025, 12, 11),
+            datetime(2025, 12, 12), asset_type="index",
+            on_rejected=rejected.append,
+        )
+
+    assert frame.height == 1
+    assert frame["date"].to_list()[0].isoformat() == "2025-12-12"
+    assert "000013.SH" in caplog.text
+    assert "2025-12-11" in caplog.text
+    assert "302.43" in caplog.text
+    assert len(rejected) == 1
+    assert rejected[0]["symbol"] == "000013.SH"
+
+
+@pytest.mark.parametrize("asset_type", ["stock", "etf"])
+def test_non_index_daily_still_rejects_invalid_envelope(gx, asset_type):
+    symbol = "600519.SH" if asset_type == "stock" else "510300.SH"
+    code = symbol[:6]
+    bad = bar(stamp=20251211000000, close=12_000_000)
+
+    with make_client(gx, lambda _request: httpx.Response(
+        200, json=response([bad], key="DayKLine", code=code, market=1),
+    )) as client:
+        provider = gx.provider.Provider(client=client)
+        allow_daily_symbols(provider, symbol, asset_type=asset_type)
+        with pytest.raises(gx.provider.ProviderRequestError, match="K-line OHLC falls outside"):
+            provider.get_daily(
+                [symbol], datetime(2025, 12, 11), datetime(2025, 12, 11),
+                asset_type=asset_type,
+            )
+
+
+@pytest.mark.parametrize("change", ["missing_volume", "inverted_range"])
+def test_index_daily_other_malformed_rows_still_fail(gx, change):
+    bad = bar(stamp=20251211000000)
+    if change == "missing_volume":
+        bad.update(LowPrice=10_600_000, PeriodVolume=None)
+    else:
+        bad.update(HighPrice=9_000_000, LowPrice=11_000_000)
+    with make_client(gx, lambda _request: httpx.Response(
+        200, json=response([bad], key="DayKLine", code="000013", market=1),
+    )) as client:
+        provider = gx.provider.Provider(client=client)
+        allow_daily_symbols(provider, "000013.SH", asset_type="index")
+        with pytest.raises(gx.provider.ProviderRequestError):
+            provider.get_daily(
+                ["000013.SH"], datetime(2025, 12, 11), datetime(2025, 12, 11),
+                asset_type="index",
+            )
+
+
 def test_transport_errors_are_redacted_and_missing_errorno_is_success(gx):
     with make_client(gx, lambda r: httpx.Response(200, json={"StockCode": []})) as client:
         assert client.request({"Action": 10000}) == {"StockCode": []}

@@ -143,6 +143,28 @@ def test_custom_provider_takes_over_index_daily(harness):
     assert all(name == "fake_src" for name in harness.opened)
 
 
+def test_index_sync_reports_provider_rejected_rows(harness):
+    class RejectingProvider(_FakeProvider):
+        reports_index_daily_rejections = True
+
+        def iter_daily(self, symbols, start_time=None, end_time=None,
+                       asset_type="stock", on_chunk_done=None, on_rejected=None):
+            assert asset_type == "index"
+            on_rejected({"symbol": "000013.SH", "date": "2025-12-11"})
+            yield _index_df()
+
+    _route(harness, RejectingProvider())
+    repo = _FakeRepo(harness.tmp_path)
+    rejected = []
+    rows = index_sync.sync_and_persist_index_daily(
+        repo, _Caps(ok=True), rejected_out=rejected,
+    )
+
+    assert rows == 2
+    assert rejected == [{"symbol": "000013.SH", "date": "2025-12-11"}]
+    assert repo.index_rows[0].height == 2
+
+
 def test_custom_index_daily_via_get_daily_only_provider(harness):
     """仅实现 get_daily (无 iter_daily) 的源: 包装为单帧, 同样接管。"""
     provider = _FakeProvider(frames=[_index_df()], use_get_daily=True)

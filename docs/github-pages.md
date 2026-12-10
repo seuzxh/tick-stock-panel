@@ -15,7 +15,7 @@ mkdocs serve
 
 ## 发布
 
-`seuzxh/tick-stock-panel` 仓库的 `docs/market-data-architecture` 分支更新文档或构建配置后，`Documentation Pages` 工作流自动构建并部署。仓库 Pages 的发布来源应选择 GitHub Actions。其他仓库不会自动执行该部署，避免影响上游。
+`seuzxh/tick-stock-panel` 仓库的 `feat/gxquotes-default` 分支更新文档或构建配置后，`Documentation Pages` 工作流自动构建并部署。仓库 Pages 的发布来源应选择 GitHub Actions。其他仓库不会自动执行该部署，避免影响上游。GXQuotes 开发分支合入 `main` 后，应同步将工作流触发分支和 `mkdocs.yml` 的编辑链接改为 `main`。
 
 部署前在本地检查构建结果；部署失败时检查 Actions 的 build 和 deploy 日志。站点回滚应通过源分支恢复相应文档提交并重新构建，不直接改生成产物。
 

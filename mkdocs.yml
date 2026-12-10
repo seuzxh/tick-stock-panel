@@ -2,7 +2,7 @@ site_name: Tick Stock Panel 文档
 site_description: 使用指南、Tivelo 引擎、行情架构、缓存设计与 gxquotes 接入调研
 site_url: https://seuzxh.github.io/tick-stock-panel/
 repo_url: https://github.com/seuzxh/tick-stock-panel
-edit_uri: edit/docs/market-data-architecture/docs/
+edit_uri: edit/feat/gxquotes-default/docs/
 docs_dir: docs
 site_dir: site
 exclude_docs: |

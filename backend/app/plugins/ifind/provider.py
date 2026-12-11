@@ -1,12 +1,15 @@
-"""iFinD China A-share session calendar, separate from quote datasets."""
+"""iFinD China A-share calendar and internal financial adapters."""
 
 from datetime import date, timedelta
 from types import SimpleNamespace
+
+import polars as pl
 
 from app.market_time import cn_today
 
 from .client import IFindClient, IFindError
 from .credentials import get_refresh_token
+from .financials import fetch_financials
 
 # This is the shared A-share calendar in TSP, not a cross-market calendar.
 _A_SHARE_MARKET = "212001"
@@ -42,6 +45,14 @@ class Provider:
 
     def close(self) -> None:
         self._client.close()
+
+    def get_financials(
+        self, table: str, symbols: list[str], latest_only: bool = True,
+    ) -> pl.DataFrame:
+        """Fetch statement data through the internal adapter."""
+        return fetch_financials(
+            self._client, table, symbols, latest_only=latest_only, as_of=cn_today(),
+        )
 
     def trading_days(self, start: date, end: date) -> set[date]:
         """Inclusive range. An explicit empty list means no open dates in it."""

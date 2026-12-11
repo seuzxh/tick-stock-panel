@@ -16,7 +16,10 @@ from .credentials import get_refresh_token
 
 _API = "https://quantapi.51ifind.com/api/v1"
 _TOKEN_URL = _API + "/get_access_token"
-_DATA_URLS = {"get_trade_dates": _API + "/get_trade_dates"}
+_DATA_URLS = {
+    "get_trade_dates": _API + "/get_trade_dates",
+    "basic_data_service": _API + "/basic_data_service",
+}
 _INVALID_ACCESS_TOKEN = -1302
 
 _ERROR_MESSAGES = {

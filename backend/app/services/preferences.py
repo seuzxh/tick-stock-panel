@@ -448,7 +448,7 @@ def get_trading_calendar_provider() -> str:
     if "trading_calendar_provider" not in saved:
         return "fuyao" if custom.is_custom_provider("fuyao") else "baostock"
     name = saved["trading_calendar_provider"]
-    return name if name in ("baostock", "fuyao") else ""
+    return name if name in ("baostock", "fuyao", "ifind") else ""
 
 
 def get_trade_detail_provider() -> str:

@@ -17,6 +17,13 @@ CN = timezone(timedelta(hours=8))
 def _clean_cache(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     monkeypatch.setattr(custom, "is_custom_provider", lambda name: name == "fuyao")
+
+    def bundled_provider(name):
+        if not custom.is_custom_provider(name):
+            raise ValueError("fixture provider unavailable")
+        return custom.get_provider(name)
+
+    monkeypatch.setattr(custom, "get_bundled_provider", bundled_provider)
     reset_cache()
     yield
     reset_cache()
@@ -203,6 +210,9 @@ def test_fuyao_provider_trading_days_conversion(monkeypatch):
     from app.plugins.fuyao.provider import FuyaoProvider
 
     class _CalClient:
+        def close(self):
+            pass
+
         def trading_days(self):
             # 上海零点戳按 provider 的 _ms_of_date 口径构造
             def _midnight_ms(d):
@@ -302,8 +312,10 @@ def test_unset_calendar_and_provider_change_invalidate_cached_verdict(monkeypatc
     assert is_trading_day(now) is True
 
 
-def test_explicit_unavailable_calendar_does_not_switch(monkeypatch):
-    preferences.save({"trading_calendar_provider": "baostock"})
+@pytest.mark.parametrize("name", ["baostock", "ifind"])
+def test_explicit_unavailable_calendar_does_not_switch(monkeypatch, name):
+    preferences.save({"trading_calendar_provider": name})
+    assert preferences.get_trading_calendar_provider() == name
     monkeypatch.setattr(custom, "get_provider", lambda name: pytest.fail("unexpected request"))
     monkeypatch.setattr(trading_day, "_probe_fuyao", lambda now: pytest.fail("unexpected fallback"))
     assert is_trading_day(datetime(2026, 9, 7, 10, tzinfo=CN)) is None
@@ -443,3 +455,194 @@ def test_quote_status_never_initiates_calendar_request(monkeypatch):
     assert service.status()["is_polling_window"] is False
     monkeypatch.setattr(trading_day, "cached_verdict", lambda: None)
     assert service.status()["is_polling_window"] is True
+
+
+def test_ifind_switch_is_independent_and_uses_exact_beijing_day(monkeypatch):
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api import settings as api
+
+    app = FastAPI()
+    app.include_router(api.router)
+    monkeypatch.setenv("IFIND_API_KEY", "fixture-key")
+    monkeypatch.setattr(custom, "is_custom_provider", lambda name: True)
+    days = []
+
+    def get_provider(name):
+        assert name == "ifind"
+        return SimpleNamespace(trading_day_on=lambda day: days.append(day) or False)
+
+    monkeypatch.setattr(custom, "get_provider", get_provider)
+    preferences.save({"trading_calendar_provider": "baostock"})
+    stamp = preferences.data_source_stamp()
+    field = "trading_calendar_provider"
+    with TestClient(app) as client:
+        response = client.put("/api/settings/preferences/trading-calendar", json={field: "ifind"})
+        assert response.json() == {field: "ifind"}
+        assert client.get("/api/settings/preferences").json()[field] == "ifind"
+    assert preferences.data_source_stamp() == stamp
+    assert is_trading_day(datetime(2026, 9, 6, 17, tzinfo=UTC)) is False
+    assert days == [date(2026, 9, 7)]
+
+
+def test_calendar_credential_change_expires_cached_verdict(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(custom, "is_custom_provider", lambda name: name == "ifind")
+    preferences.save({"trading_calendar_provider": "ifind"})
+    monkeypatch.setenv("IFIND_API_KEY", "first-fixture-key")
+    responses = iter([False, True])
+    monkeypatch.setattr(custom, "get_provider", lambda name: SimpleNamespace(
+        trading_day_on=lambda day: next(responses),
+    ))
+    now = datetime(2026, 9, 7, 10, tzinfo=CN)
+    assert is_trading_day(now) is False
+    assert trading_day.cached_verdict(now) is False
+    monkeypatch.setenv("IFIND_API_KEY", "second-fixture-key")
+    assert trading_day.cached_verdict(now) is None
+    assert is_trading_day(now) is True
+
+
+
+@pytest.mark.parametrize("stamp", ["malformed-fixture", False, 0, 1_788_537_601_000])
+def test_fuyao_malformed_row_cannot_render_an_interior_day_closed(monkeypatch, stamp):
+    import calendar
+
+    from app.plugins.fuyao import provider as fuyao
+
+    rows = [
+        {"date_ms": calendar.timegm(day.timetuple()) * 1000 - 28_800_000}
+        for day in (date(2026, 9, 4), date(2026, 9, 8))
+    ]
+    rows.insert(1, {"date_ms": stamp})
+    monkeypatch.setattr(fuyao, "get_api_key", lambda: "fixture-key")
+    monkeypatch.setattr(fuyao.fuyao_client, "FuyaoClient", lambda **kwargs: type(
+        "CalendarClient", (), {"trading_days": lambda self: rows, "close": lambda self: None}
+    )())
+    monkeypatch.setattr(custom, "get_provider", lambda name: fuyao.FuyaoProvider())
+
+    assert is_trading_day(datetime(2026, 9, 7, 10, tzinfo=CN)) is None
+
+
+def test_failed_calendar_preference_write_keeps_selection_and_verdict(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api import settings as api
+
+    field = "trading_calendar_provider"
+    preferences.save({field: "fuyao"})
+    monkeypatch.setattr(trading_day, "_probe_fuyao", lambda now: False)
+    now = datetime(2026, 9, 7, 10, tzinfo=CN)
+    assert is_trading_day(now) is False
+
+    def fail(*args, **kwargs):
+        raise OSError("fixture write failure")
+
+    monkeypatch.setattr(preferences, "atomic_write_text", fail)
+    app = FastAPI()
+    app.include_router(api.router)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        assert client.put("/api/settings/preferences/trading-calendar", json={field: "ifind"}).status_code == 500
+        assert client.get("/api/settings/preferences").json()[field] == "fuyao"
+    assert trading_day.cached_verdict(now) is False
+
+
+def test_corrupt_calendar_credential_store_is_unknown(monkeypatch):
+    from app import secrets_store
+
+    now = datetime(2026, 9, 7, 10, tzinfo=CN)
+    monkeypatch.setattr(custom, "is_custom_provider", lambda name: name == "ifind")
+    preferences.save({"trading_calendar_provider": "ifind"})
+    secrets_store.file_path().write_text("[]", encoding="utf-8")
+    monkeypatch.setattr(custom, "get_bundled_provider", lambda name: object())
+    monkeypatch.setattr(trading_day, "_probe_day", lambda *args: pytest.fail("unexpected request"))
+
+    assert trading_day.cached_verdict(now) is None
+    assert is_trading_day(now) is None
+    assert trading_day.trading_calendar(now.date(), now.date()) is None
+
+
+def test_ifind_availability_does_not_make_it_default(monkeypatch):
+    monkeypatch.setattr(custom, "is_custom_provider", lambda name: name == "ifind")
+    assert preferences.get_trading_calendar_provider() == "baostock"
+
+
+
+@pytest.mark.parametrize("in_flight", [False, True])
+def test_fuyao_calendar_rotation_reads_new_key_without_replacing_quote_client(monkeypatch, in_flight):
+    import calendar
+    import json
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from app import secrets_store
+    from app.plugins.fuyao import provider as fuyao
+
+    checked = date(2026, 9, 7)
+    now = datetime(2026, 9, 7, 10, tzinfo=CN)
+    first, second = "fuyao-first-fixture", "fuyao-second-fixture"
+    monkeypatch.delenv("FUYAO_API_KEY", raising=False)
+    secrets_store.save({"fuyao_api_key": first})
+    entered, release = Event(), Event()
+    keys = []
+    clients = []
+
+    class Client:
+        def __init__(self, *, api_key):
+            if not api_key:
+                raise fuyao.FuyaoError("未配置")
+            self.key = api_key
+            self.closed = False
+            clients.append(self)
+
+        def trading_days(self):
+            assert not self.closed
+            keys.append(self.key)
+            if self.key == first and in_flight:
+                entered.set()
+                assert release.wait(timeout=3)
+            days = [date(2026, 9, 4), date(2026, 9, 8)]
+            if self.key == second:
+                days.append(checked)
+            return [{"date_ms": calendar.timegm(day.timetuple()) * 1000 - 28_800_000} for day in days]
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(fuyao.fuyao_client, "FuyaoClient", Client)
+    provider = fuyao.FuyaoProvider()
+    quote_client = provider._get_client()
+    monkeypatch.setattr(custom, "get_provider", lambda name: provider)
+
+    def rotate():
+        secrets_store.file_path().write_text(json.dumps({"fuyao_api_key": second}), encoding="utf-8")
+
+    if in_flight:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(is_trading_day, now)
+            assert entered.wait(timeout=1)
+            try:
+                rotate()
+            finally:
+                release.set()
+            assert pending.result(timeout=1) is None
+    else:
+        assert is_trading_day(now) is False
+        rotate()
+
+    assert trading_day.cached_verdict(now) is None
+    assert is_trading_day(now) is True
+    date_range = trading_day.trading_calendar(checked, checked)
+    assert date_range is not None and date_range.verdict(checked) is True
+
+    secrets_store.clear("fuyao_api_key")
+    assert is_trading_day(now) is None
+    assert trading_day.trading_calendar(checked, checked) is None
+    assert keys == [first, second, second]
+    assert provider._get_client() is quote_client and not quote_client.closed
+    assert all(client.closed for client in clients[1:])
+    provider.close()

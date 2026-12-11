@@ -113,6 +113,21 @@ def list_plugins() -> list[dict]:
     return [dict(item) for item in _PLUGIN_STATUS.values()]
 
 
+def _ifind_name_conflict() -> str:
+    """The new bundled calendar must not take over a preexisting source identity."""
+    from . import packages
+
+    provider = _PROVIDERS.get("ifind")
+    if (provider is not None and not provider.builtin) or any(
+        (data_sources_dir() / f"ifind{suffix}").exists() for suffix in (".yaml", ".yml")
+    ):
+        return "内置 iFinD 交易日历与现有同名 HTTP 数据源冲突，已保留原数据源"
+    base = packages.root() / "ifind"
+    if base.exists() or base.is_symlink() or _PLUGIN_STATUS.get("ifind", {}).get("origin") == "external":
+        return "内置 iFinD 交易日历与同名外部插件冲突，已保留原插件文件和配置"
+    return ""
+
+
 def _plugin_key_masked(name: str, api_key_env: str) -> str:
     """插件当前生效 Key 的脱敏串 (secrets.json 优先, .env 兜底), 未配置返回空。
 
@@ -137,7 +152,11 @@ def plugin_manifest(name: str) -> dict | None:
     manifest_path = plugin_dir / "plugin.yaml"
     if not manifest_path.exists():
         return None
-    return yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}
+    if name == "ifind" and _ifind_name_conflict():
+        # Key management cannot share the same stored key with the previous source.
+        manifest = {**manifest, "api_key_env": ""}
+    return manifest
 
 
 def plugin_dir_of(name: str) -> Path:
@@ -151,6 +170,8 @@ def probe_plugin_key(name: str, api_key: str) -> tuple[bool, str]:
     约定: 声明了 api_key_env 的插件, 其 entry 模块提供模块级
     probe_api_key(key) -> (ok, reason)。未声明或未提供 → (False, 原因)。
     """
+    if name == "ifind" and (reason := _ifind_name_conflict()):
+        return False, reason
     manifest = plugin_manifest(name)
     if manifest is None:
         return False, f"插件 '{name}' 不存在"
@@ -328,13 +349,27 @@ def names() -> set[str]:
 
 
 def errors() -> list[dict]:
-    return list(_LOAD_ERRORS)
+    errors = list(_LOAD_ERRORS)
+    if "ifind" in _PROVIDERS and (reason := _ifind_name_conflict()):
+        # A live user source owns the row; show the blocked calendar as a
+        # diagnostic, not a duplicate settings card with the same name.
+        errors.append({"name": "ifind", "errors": [reason]})
+    return errors
 
 
 def get_provider(name: str) -> ManagedProvider:
     provider = _PROVIDERS.get((name or "").lower())
     if provider is None:
         raise ValueError(f"Custom data source not found or invalid: {name}")
+    return provider
+
+
+def get_bundled_provider(name: str) -> ManagedProvider:
+    """Resolve a shipped provider, excluding any preexisting same-name source."""
+    provider = get_provider(name)
+    status = _PLUGIN_STATUS.get(name, {})
+    if not provider.builtin or status.get("origin") != "builtin" or not status.get("available"):
+        raise ValueError(f"内置插件不可用: {name}")
     return provider
 
 
@@ -679,6 +714,22 @@ def _register_one_plugin(manifest: dict) -> None:
     # hidden: 已加载但对 UI 隐藏 (功能未完成/暂不开放), 不注册不展示
     if manifest.get("hidden"):
         logger.info("插件 %s 标记为 hidden, 跳过注册", name)
+        return
+    if name == "ifind" and (reason := _ifind_name_conflict()):
+        old = _PROVIDERS.get(name)
+        origin = _PLUGIN_STATUS.get(name, {}).get("origin")
+        if old is not None and not old.builtin:
+            # Keep the existing YAML source editable and active.
+            _PLUGIN_STATUS.pop(name, None)
+            return
+        if old is not None and origin == "external":
+            return
+        if old is not None:
+            _PROVIDERS.pop(name)
+            old.close()
+        _PLUGIN_STATUS[name] = _manifest_status(
+            {**manifest, "api_key_env": "", "install_hint": reason}, False, reason,
+        )
         return
     runtime = str(manifest.get("runtime", "none")).lower()
     # 委托检测: 调用插件自己的 check 函数 (node 型/python 型各自实现)

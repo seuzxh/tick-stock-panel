@@ -5,7 +5,6 @@ null); 历史交易日的 quote_ts 时刻 < 15:00 即盘中快照 → 坏。
 """
 from __future__ import annotations
 
-import time
 from datetime import date, datetime, time, timedelta, timezone
 from types import SimpleNamespace
 
@@ -15,13 +14,13 @@ import pytest
 import app.data_providers
 from app.market_time import CN_TZ, cn_today
 from app.services import data_integrity as di
+from app.services import preferences, trading_day
 from app.services.data_integrity import (
     AUTO_REPAIR_MAX_LAG_DAYS,
     IntegrityIssue,
     _candidate_days,
     _is_snapshot,
     _quote_ts_max_ms,
-    _trading_calendar,
     earliest_issue_day,
     prune_enriched_partitions,
     scan_recent_integrity,
@@ -679,41 +678,29 @@ _CAL_FAKE_2026_09 = {
 
 
 @pytest.fixture(autouse=True)
-def _no_trading_calendar_by_default():
-    """默认把模块级日历缓存置为「过期」: 既有用例维持周几近似语义 (CI 无
-    fuyao → 探测即回退, 零外部依赖); 日历相关用例自行写入 fake 日历。
-    (fetched_at=0.0 表示 TTL 已过, 不用 time.monotonic — 本文件顶部
-    `from datetime import time` 会遮蔽标准库 time。)"""
-    saved = di._CAL
-    di._CAL = (0.0, None)
+def _no_trading_calendar_by_default(monkeypatch):
+    """Legacy tests use weekday estimates without accessing upstream calendars."""
+    monkeypatch.setattr(preferences, "get_trading_calendar_provider", lambda: "")
+    monkeypatch.setattr(
+        app.data_providers.custom, "get_bundled_provider", lambda name: app.data_providers.custom.get_provider(name),
+    )
+    trading_day.reset_cache()
     yield
-    di._CAL = saved
+    trading_day.reset_cache()
 
 
 def _patch_fuyao_calendar(monkeypatch, days):
     fake = SimpleNamespace(
-        is_custom_provider=lambda name: True,
+        is_custom_provider=lambda name: name == "fuyao",
         get_provider=lambda name: SimpleNamespace(trading_days=lambda: set(days)),
     )
     monkeypatch.setattr(app.data_providers, "custom", fake)
-    di._CAL = (0.0, None)  # 清缓存, 强制本用例走自己的日历
+    monkeypatch.setattr(preferences, "get_trading_calendar_provider", lambda: "fuyao")
+    monkeypatch.setenv("FUYAO_API_KEY", "fuyao-fixture-key")
 
 
 def _recent_trading_day_before(day: date) -> date:
-    """严格早于 day 的最近交易日: 日历可用按日历, 否则周几近似。
-
-    取代旧的 `while d.weekday() >= 5` 探针 —— 节假日(如 2026 中秋 09-25)
-    后该探针会命中休市日, 而休市日在日历语义下不再是候选日。
-    """
-    cal = _trading_calendar()
-    d = day - timedelta(days=1)
-    while True:
-        if cal is not None:
-            if d in cal:
-                return d
-        elif d.weekday() < 5:
-            return d
-        d -= timedelta(days=1)
+    return next(reversed(_candidate_days(day, 10)))
 
 
 def test_candidate_days_excludes_market_holiday(monkeypatch):
@@ -730,7 +717,7 @@ def test_candidate_days_falls_back_to_weekday_without_calendar(monkeypatch):
     fake = SimpleNamespace(is_custom_provider=lambda name: False)
     monkeypatch.setattr(app.data_providers, "custom", fake)
     got = _candidate_days(date(2026, 9, 28), 7)
-    assert got == [
+    assert list(got) == [
         date(2026, 9, 21), date(2026, 9, 22), date(2026, 9, 23),
         date(2026, 9, 24), date(2026, 9, 25),
     ]
@@ -739,18 +726,22 @@ def test_candidate_days_falls_back_to_weekday_without_calendar(monkeypatch):
 def test_calendar_fetch_failure_serves_last_known(monkeypatch):
     """fuyao 抖动时沿用上次成功结果 (stale-while-error), 不退回周几近似。"""
     _patch_fuyao_calendar(monkeypatch, _CAL_FAKE_2026_09)
-    assert _trading_calendar() == _CAL_FAKE_2026_09
+    start, end = date(2026, 9, 21), date(2026, 9, 27)
+    fetched_at = 100.0
+    monkeypatch.setattr(trading_day.time, "monotonic", lambda: fetched_at)
+    expected = trading_day.CalendarRange(start, date(2026, 9, 28), frozenset(_CAL_FAKE_2026_09))
+    assert di.trading_calendar(start, end) == expected
 
     def _boom():
         raise RuntimeError("fuyao down")
 
     fake = SimpleNamespace(
-        is_custom_provider=lambda name: True,
+        is_custom_provider=lambda name: name == "fuyao",
         get_provider=lambda name: SimpleNamespace(trading_days=_boom),
     )
     monkeypatch.setattr(app.data_providers, "custom", fake)
-    di._CAL = (0.0, _CAL_FAKE_2026_09)  # fetched_at=0 → TTL 过期 → 重新探测失败
-    assert _trading_calendar() == _CAL_FAKE_2026_09
+    fetched_at += 1801
+    assert di.trading_calendar(start, end) == expected
 
 
 def test_scan_no_false_missing_when_etf_lags_over_holiday(tmp_path, monkeypatch):
@@ -759,3 +750,135 @@ def test_scan_no_false_missing_when_etf_lags_over_holiday(tmp_path, monkeypatch)
     for day in (date(2026, 9, 22), date(2026, 9, 23), date(2026, 9, 24)):
         _write_daily_partition(tmp_path, "kline_etf_daily", day, None)
     assert scan_recent_integrity(tmp_path, today=date(2026, 9, 28)) == []
+
+
+def test_ifind_range_empty_is_known_closed_not_weekday_approximation(monkeypatch):
+    calls = []
+
+    def get_provider(name):
+        assert name == "ifind"
+        return SimpleNamespace(trading_days=lambda start, end: calls.append((start, end)) or set())
+
+    monkeypatch.setattr(preferences, "get_trading_calendar_provider", lambda: "ifind")
+    monkeypatch.setenv("IFIND_API_KEY", "fixture-key")
+    monkeypatch.setattr(app.data_providers.custom, "is_custom_provider", lambda name: True)
+    monkeypatch.setattr(app.data_providers.custom, "get_provider", get_provider)
+
+    today = date(2026, 9, 28)
+    assert _candidate_days(today, 3) == {}
+    assert _candidate_days(today, 2) == {}
+    assert calls == [(date(2026, 9, 25), date(2026, 9, 27))]
+
+
+def test_integrity_stale_calendar_cannot_cross_source_or_key(monkeypatch):
+    selected = "ifind"
+    down = False
+    today = date(2026, 9, 28)
+    holiday = date(2026, 9, 25)
+    calls = []
+
+    def get_provider(name):
+        assert name == selected
+
+        def fetch(start, end):
+            calls.append(name)
+            if down:
+                raise TimeoutError("calendar unavailable")
+            return set()
+
+        return SimpleNamespace(trading_days=fetch)
+
+    monkeypatch.setattr(preferences, "get_trading_calendar_provider", lambda: selected)
+    monkeypatch.setenv("IFIND_API_KEY", "first-fixture-key")
+    monkeypatch.setattr(app.data_providers.custom, "is_custom_provider", lambda name: True)
+    monkeypatch.setattr(app.data_providers.custom, "get_provider", get_provider)
+
+    assert _candidate_days(today, 3) == {}
+    down = True
+    monkeypatch.setenv("IFIND_API_KEY", "second-fixture-key")
+    assert _candidate_days(today, 3) == {holiday: None}
+    selected = "baostock"
+    assert _candidate_days(today, 3) == {holiday: None}
+    assert calls == ["ifind", "ifind", "baostock"]
+
+
+def test_integrity_expired_calendar_never_applies_to_uncovered_dates(monkeypatch):
+    today = date(2026, 9, 28)
+    calls = []
+    elapsed = 100.0
+
+    def fetch(start, end):
+        calls.append((start, end))
+        if len(calls) > 1:
+            raise TimeoutError("calendar unavailable")
+        return set()
+
+    monkeypatch.setattr(preferences, "get_trading_calendar_provider", lambda: "ifind")
+    monkeypatch.setenv("IFIND_API_KEY", "fixture-key")
+    monkeypatch.setattr(app.data_providers.custom, "is_custom_provider", lambda name: True)
+    monkeypatch.setattr(app.data_providers.custom, "get_provider", lambda name: SimpleNamespace(trading_days=fetch))
+    monkeypatch.setattr(trading_day.time, "monotonic", lambda: elapsed)
+
+    assert _candidate_days(today, 3) == {}
+    elapsed += 1801
+    assert _candidate_days(today, 4) == {date(2026, 9, 24): None}
+    assert _candidate_days(today, 4) == {date(2026, 9, 24): None}
+    assert len(calls) == 2
+
+
+def test_calendar_range_single_flight(monkeypatch):
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    barrier = Barrier(8)
+    calls = []
+    today = date(2026, 9, 28)
+
+    def fetch(start, end):
+        calls.append((start, end))
+        time.sleep(0.04)
+        return {start}
+
+    def scan(_):
+        barrier.wait(timeout=3)
+        return _candidate_days(today, 3)
+
+    monkeypatch.setattr(preferences, "get_trading_calendar_provider", lambda: "ifind")
+    monkeypatch.setenv("IFIND_API_KEY", "fixture-key")
+    monkeypatch.setattr(app.data_providers.custom, "is_custom_provider", lambda name: name == "ifind")
+    monkeypatch.setattr(app.data_providers.custom, "get_provider", lambda name: SimpleNamespace(trading_days=fetch))
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        assert list(pool.map(scan, range(8))) == [{date(2026, 9, 25): True}] * 8
+    assert calls == [(date(2026, 9, 25), date(2026, 9, 27))]
+
+
+def test_calendar_range_drops_inflight_result_after_explicit_disable(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from app.config import settings
+
+    entered, release = Event(), Event()
+    start, end = date(2026, 9, 24), date(2026, 9, 27)
+
+    def fetch(_start, _end):
+        entered.set()
+        assert release.wait(timeout=3)
+        return {start}
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(preferences, "get_trading_calendar_provider", lambda: preferences.load()["trading_calendar_provider"])
+    monkeypatch.setenv("IFIND_API_KEY", "fixture-key")
+    monkeypatch.setattr(app.data_providers.custom, "is_custom_provider", lambda name: name == "ifind")
+    monkeypatch.setattr(app.data_providers.custom, "get_provider", lambda name: SimpleNamespace(trading_days=fetch))
+    preferences.save({"trading_calendar_provider": "ifind"})
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(trading_day.trading_calendar, start, end)
+        assert entered.wait(timeout=1)
+        try:
+            preferences.save({"trading_calendar_provider": ""})
+        finally:
+            release.set()
+        assert pending.result(timeout=1) is None
+    assert trading_day.trading_calendar(start, end) is None

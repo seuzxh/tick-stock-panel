@@ -192,7 +192,7 @@ def test_etf_repair_fills_missing_days_before_latest_enriched(
     monkeypatch.setattr(pipeline, "cn_today", lambda: today)
     monkeypatch.setattr(pipeline, "_resolve_universe", lambda *args: ["000001.SZ"])
     monkeypatch.setattr(pipeline, "run_pipeline", lambda **kwargs: 0)
-    monkeypatch.setattr(data_integrity, "_trading_calendar", lambda: None)
+    monkeypatch.setattr(data_integrity, "trading_calendar", lambda start, end: None)
     monkeypatch.setattr("app.data_providers.custom.provider_has_dataset", lambda name, ds: ds == "daily")
     monkeypatch.setattr(preferences, "load", lambda: {
         "pipeline_pull_a_share": False,

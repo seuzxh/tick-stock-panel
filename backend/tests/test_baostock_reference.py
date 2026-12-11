@@ -206,3 +206,23 @@ def test_share_scope_from_provider_through_publisher(tmp_path, monkeypatch, reas
     monkeypatch.setattr(custom, "get_provider", lambda name: Provider())
     monkeypatch.setattr(reference, "query", lambda *a, **kw: [SHARES])
     assert check_quarter_shares(tmp_path, "600519.SH", 2024, 4)["status"] == expected
+
+
+def test_calendar_range_reads_one_request_and_requires_complete_coverage(monkeypatch):
+    calls = []
+    start, end = date(2026, 9, 24), date(2026, 9, 25)
+    rows = [
+        {"calendar_date": start.isoformat(), "is_trading_day": "1"},
+        {"calendar_date": end.isoformat(), "is_trading_day": "0"},
+    ]
+
+    def query(method, **kwargs):
+        calls.append(method)
+        assert kwargs["start_date"] == start.isoformat() and kwargs["end_date"] == end.isoformat()
+        return rows
+
+    monkeypatch.setattr(reference, "query", query)
+    assert Provider().trading_days(start, end) == {start}
+    assert calls == ["query_trade_dates"]
+    rows.pop()
+    assert Provider().trading_days(start, end) is None

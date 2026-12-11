@@ -88,6 +88,7 @@ datas += [
     (str(ROOT / "backend" / "app" / "plugins" / "baostock" / "plugin.yaml"), "app/plugins/baostock"),
     (str(ROOT / "backend" / "app" / "plugins" / "gxquotes" / "plugin.yaml"), "app/plugins/gxquotes"),
     (str(ROOT / "backend" / "app" / "plugins" / "fuyao" / "plugin.yaml"), "app/plugins/fuyao"),
+    (str(ROOT / "backend" / "app" / "plugins" / "ifind" / "plugin.yaml"), "app/plugins/ifind"),
     (str(ROOT / "backend" / "app" / "plugins" / "tdxquant" / "plugin.yaml"), "app/plugins/tdxquant"),
 ]
 hiddenimports += [
@@ -103,6 +104,7 @@ hiddenimports += [
     "app.plugins.gxquotes.universe",
     "app.plugins.fuyao.provider",
     "app.plugins.fuyao.client",
+    "app.plugins.ifind.provider",
     "app.plugins.tdxquant.auth_breaker",
     "app.plugins.tdxquant.provider",
     "app.plugins.tdxquant.client",

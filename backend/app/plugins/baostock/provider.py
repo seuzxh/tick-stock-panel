@@ -45,6 +45,11 @@ class Provider:
 
         return trading_day_on(day, cancel=self._closed)
 
+    def trading_days(self, start: date, end: date) -> set[date] | None:
+        from .reference import trading_days
+
+        return trading_days(start, end, cancel=self._closed)
+
     def constituents(self, pool_id: str, day: date) -> list[str]:
         from .reference import constituents
 

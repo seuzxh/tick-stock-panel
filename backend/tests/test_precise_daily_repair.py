@@ -7,9 +7,10 @@ from types import SimpleNamespace
 import polars as pl
 import pytest
 
+from app.market_repository import DataStore, KlineRepository
 from app.market_time import CN_TZ
 from app.services import data_integrity, integrity_check, kline_sync
-from app.market_repository import DataStore, KlineRepository
+from app.services.trading_day import CalendarRange
 
 A, B = "600001.SH", "600002.SH"
 TODAY = date(2026, 10, 30)
@@ -32,9 +33,9 @@ def env(tmp_path, monkeypatch):
     from app.services import preferences
 
     monkeypatch.setattr(integrity_check, "cn_today", lambda: TODAY)
-    monkeypatch.setattr(data_integrity, "_trading_calendar", lambda: {
-        date(2026, 10, d) for d in (26, 27, 28, 29, 30)
-    })
+    monkeypatch.setattr(data_integrity, "trading_calendar", lambda start, end: CalendarRange(
+        start, end, frozenset(date(2026, 10, d) for d in (26, 27, 28, 29, 30)),
+    ))
     monkeypatch.setattr(preferences, "load", lambda: {})
     def full_pipeline(*a, **kw):
         raise AssertionError("精准修补不应调用整条盘后管道")
@@ -482,7 +483,9 @@ def test_recompute_uses_full_raw_history_and_preserves_prior_dates_and_other_sto
     shares = pl.DataFrame({"symbol": [A], "period_end": [days[0]], "announce_date": [days[20]], "float_shares": [800000.0]})
     shares.write_parquet(env.root / "financials/shares/part.parquet")
     monkeypatch.setattr(env.repo, "get_instruments_asset", lambda asset: instruments)
-    monkeypatch.setattr(data_integrity, "_trading_calendar", lambda: set(days) | {BAD_DAY + timedelta(days=n) for n in range(4)})
+    monkeypatch.setattr(data_integrity, "trading_calendar", lambda start, end: CalendarRange(
+        start, end, frozenset(days) | {BAD_DAY + timedelta(days=n) for n in range(4)},
+    ))
     raw = pl.concat([pl.read_parquet(p) for p in (env.root / "kline_daily").rglob("*.parquet")]).sort("symbol", "date")
     correct = raw.with_columns(pl.when((pl.col("symbol") == A) & (pl.col("date") == BAD_DAY))
                                .then(pl.lit(10.0)).otherwise(pl.col("close")).alias("close"))

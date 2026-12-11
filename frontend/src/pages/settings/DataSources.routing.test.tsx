@@ -143,7 +143,8 @@ test('calendar selection persists separately, keeps unavailable selection visibl
   api.preferences.mockResolvedValue({ trading_calendar_provider: 'fuyao' })
   api.dataSources.mockResolvedValue({ builtin: [], plugins: [
     { name: 'fuyao', display_name: 'Fuyao', datasets: [], available: false },
-    { name: 'baostock', display_name: 'BaoStock', datasets: [], available: true },
+    { name: 'baostock', display_name: 'BaoStock', datasets: ['adj_factor'], available: true },
+    { name: 'ifind', display_name: 'iFinD', datasets: [], available: true, runtime: 'none', api_key_env: 'IFIND_API_KEY' },
   ], custom: [], errors: [] })
   api.capabilityMatrix.mockResolvedValue({ capabilities: [] })
   api.updateTradingCalendar.mockRejectedValueOnce(new Error('无权限')).mockImplementation(async provider => {
@@ -164,11 +165,17 @@ test('calendar selection persists separately, keeps unavailable selection visibl
     await vi.waitFor(() => expect(select()?.value).toBe('fuyao'))
     expect(select().selectedOptions[0].textContent).toContain('不可用')
     expect(api.updateTradingCalendar).not.toHaveBeenCalled()
+    expect([...node.querySelectorAll('button')].filter(button => button.textContent === '套用')).toHaveLength(1)
+    const ifindCard = [...node.querySelectorAll('span')].find(span => span.textContent === 'iFinD')
+    await act(async () => ifindCard?.click())
+    expect(node.querySelector('input[aria-label="iFinD Refresh Token"]')).not.toBeNull()
     await change('baostock')
     await vi.waitFor(() => expect(node.textContent).toContain('无权限'))
     expect(select().value).toBe('fuyao')
-    await change('baostock')
-    await vi.waitFor(() => expect(select().value).toBe('baostock'))
+    expect(select().querySelector<HTMLOptionElement>('option[value="ifind"]')?.disabled).toBe(false)
+    await change('ifind')
+    await vi.waitFor(() => expect(select().value).toBe('ifind'))
+    expect(api.updateTradingCalendar).toHaveBeenLastCalledWith('ifind')
     await change('')
     await vi.waitFor(() => expect(select().value).toBe(''))
     expect(api.updateTradingCalendar).toHaveBeenLastCalledWith('')

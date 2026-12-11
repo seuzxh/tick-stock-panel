@@ -1068,14 +1068,25 @@ class FuyaoProvider:
         # statements 同修, #458)
         return pl.DataFrame(rows_out, infer_schema_length=None) if rows_out else pl.DataFrame()
 
-    def trading_days(self) -> set:
+    def trading_days(self) -> set[date]:
         """近一年交易日集合 (供交易日探针)。失败抛 FuyaoError, 由探针兜为未知。"""
-        rows = self._get_client().trading_days()
-        return {
-            d
-            for d in (_date_of_ms(r.get("date_ms")) for r in rows)
-            if d is not None
-        }
+        # The calendar cache is keyed by the effective credential. Use it for
+        # this probe without rotating or closing the shared quote client.
+        with contextlib.closing(fuyao_client.FuyaoClient(api_key=get_api_key())) as client:
+            rows = client.trading_days()
+        days = set()
+        for row in rows:
+            value = row.get("date_ms") if isinstance(row, dict) else None
+            try:
+                stamp = int(value) if type(value) in (int, str) else 0
+                day = _date_of_ms(stamp) if stamp > 0 else None
+            except (ValueError, OSError, OverflowError):
+                day = None
+            if day is None or stamp != _ms_of_date(day):
+                # Silently dropping one invalid row can turn an open day into a holiday.
+                raise FuyaoError("交易日历包含无效日期")
+            days.add(day)
+        return days
 
     def dragon_tiger(self, board_type: str = "all", date: str | None = None) -> dict:
         """龙虎榜单榜 (复盘页卡片 + AI 复盘上下文)。返回原始 data 容器。

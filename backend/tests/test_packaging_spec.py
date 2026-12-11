@@ -10,8 +10,11 @@ app/extensions/loader.py 用 importlib.import_module + pkgutil.iter_modules 在
 """
 
 import re
+from importlib import import_module
 from pathlib import Path
 from xml.etree import ElementTree
+
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SPEC_TEXT = (REPO_ROOT / "packaging" / "tsp.spec").read_text(encoding="utf-8")
@@ -111,3 +114,15 @@ def test_replacement_sources_are_checked_in_distribution():
     assert 'subprocess.run([executable, "--check-market-sources"]' in release
     docker = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
     assert ".venv/bin/python -m app.market_install_check" in docker
+
+
+
+def test_spec_carries_ifind_manifest_and_its_dynamic_entry():
+    relative = Path("app/plugins/ifind")
+    manifest_path = Path("backend") / relative / "plugin.yaml"
+    manifest = yaml.safe_load((REPO_ROOT / manifest_path).read_text(encoding="utf-8"))
+    source = " / ".join(f'"{part}"' for part in manifest_path.parts)
+    assert f'(str(ROOT / {source}), "{relative.as_posix()}")' in SPEC_CODE
+    module, entry = manifest["entry"].split(":")
+    assert f'"{module}"' in SPEC_CODE
+    assert callable(getattr(import_module(module), entry))

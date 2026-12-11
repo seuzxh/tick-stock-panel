@@ -27,6 +27,28 @@ def trading_day_on(day: date, *, cancel: Event | None = None) -> bool | None:
     return None
 
 
+def trading_days(start: date, end: date, *, cancel: Event | None = None) -> set[date] | None:
+    """Inclusive open days, only when BaoStock accounts for every requested date."""
+    try:
+        rows = query(
+            "query_trade_dates", start_date=start.isoformat(), end_date=end.isoformat(), cancel=cancel,
+        )
+        flags = {}
+        for row in rows:
+            stamp, flag = row.get("calendar_date"), row.get("is_trading_day")
+            day = date.fromisoformat(stamp)
+            if stamp != day.isoformat() or not start <= day <= end or flag not in ("0", "1"):
+                return None
+            if day in flags and flags[day] != flag:
+                return None
+            flags[day] = flag
+    except (ProviderRequestError, OSError, AttributeError, TypeError, ValueError):
+        return None
+    if len(flags) != (end - start).days + 1:
+        return None
+    return {day for day, flag in flags.items() if flag == "1"}
+
+
 def constituents(pool_id: str, day: date, *, cancel: Event | None = None) -> list[str]:
     if pool_id not in _POOLS:
         raise ValueError("不支持的指数成分池")

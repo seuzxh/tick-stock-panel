@@ -2276,7 +2276,7 @@ export interface PluginDataSourceItem {
   register_url?: string    // 插件详情中的「注册」链接
 }
 
-export type TradingCalendarProvider = 'baostock' | 'fuyao' | ''
+export type TradingCalendarProvider = 'baostock' | 'fuyao' | 'ifind' | ''
 
 /** 数据源路由偏好字段 (每个能力一个, 与后端能力注册表一一对应) */
 export type ProviderField =

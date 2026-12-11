@@ -376,6 +376,8 @@ function CapabilityRoutingSection() {
  *  先探后存: 后端用候选 Key 实探一次, 无效不落盘; secrets.json 优先于 .env。 */
 export function PluginKeyConfig({ plugin }: { plugin: PluginDataSourceItem }) {
   const qc = useQueryClient()
+  const isIfind = plugin.name === 'ifind'
+  const credentialLabel = isIfind ? 'Refresh Token' : 'API Key'
   const [keyInput, setKeyInput] = useState('')
   const [revealing, setRevealing] = useState(false)
   const [saved, setSaved] = useState(false)
@@ -415,13 +417,14 @@ export function PluginKeyConfig({ plugin }: { plugin: PluginDataSourceItem }) {
     <div>
       <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1">
         <KeyRound className="h-3.5 w-3.5 text-secondary" />
-        <h4 className="text-xs font-medium text-foreground">API Key</h4>
+        <h4 className="text-xs font-medium text-foreground">{credentialLabel}</h4>
         <span className="break-all font-mono text-[11px] text-secondary">{plugin.api_key_env}</span>
       </div>
 
       <p className="text-xs text-secondary leading-relaxed mb-4">
-        向该数据源官方申请 API Key。
-        Key 保存在本地，验证和取数时发送给该数据源用于认证。环境变量可作为后备配置。
+        {isIfind
+          ? '填写 iFinD 官方提供的 Refresh Token，应用会换取临时令牌查询交易日历。环境变量可作为后备配置。'
+          : '向该数据源官方申请 API Key。Key 保存在本地，验证和取数时发送给该数据源用于认证。环境变量可作为后备配置。'}
       </p>
 
       {/* 积分计费警示框 (manifest billing/billing_note 声明) */}
@@ -478,9 +481,9 @@ export function PluginKeyConfig({ plugin }: { plugin: PluginDataSourceItem }) {
       >
         <div className="relative">
           <input
-            aria-label={`${plugin.display_name} API Key`}
+            aria-label={`${plugin.display_name} ${credentialLabel}`}
             type={revealing ? 'text' : 'password'}
-            placeholder={plugin.available ? '粘贴新 Key 替换当前' : `粘贴 ${plugin.display_name} API Key`}
+            placeholder={plugin.available ? '粘贴新 Key 替换当前' : `粘贴 ${plugin.display_name} ${credentialLabel}`}
             value={keyInput}
             onChange={(e) => { setKeyInput(e.target.value); if (saved) setSaved(false) }}
             autoComplete="off"
@@ -697,11 +700,11 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
             value={prefs.data?.trading_calendar_provider ?? ''}
             onChange={e => calendar.mutate(e.target.value as TradingCalendarProvider)}
           >
-            {(['baostock', 'fuyao'] as const).map(name => {
+            {([['baostock', 'BaoStock'], ['fuyao', 'Fuyao'], ['ifind', 'iFinD']] as const).map(([name, label]) => {
               const available = pluginMap.get(name)?.available
               return (
                 <option key={name} value={name} disabled={!available}>
-                  {name === 'baostock' ? 'BaoStock' : 'Fuyao'}{!available && '（不可用）'}
+                  {label}{!available && '（不可用）'}
                 </option>
               )
             })}
@@ -839,13 +842,15 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
                       )
                     ) : (
                       <>
-                        <button
-                          onClick={(e) => { e.stopPropagation(); switchProvider.reset(); setConfirmApply(item.name) }}
-                          disabled={switchProvider.isPending || matrix.data?.migration?.pending}
-                          className="rounded px-1.5 py-0.5 text-[10px] font-medium bg-accent/10 text-accent hover:bg-accent/20 transition-colors disabled:opacity-50"
-                        >
-                          套用
-                        </button>
+                        {declared.size > 0 && (
+                          <button
+                            onClick={(e) => { e.stopPropagation(); switchProvider.reset(); setConfirmApply(item.name) }}
+                            disabled={switchProvider.isPending || matrix.data?.migration?.pending}
+                            className="rounded px-1.5 py-0.5 text-[10px] font-medium bg-accent/10 text-accent hover:bg-accent/20 transition-colors disabled:opacity-50"
+                          >
+                            套用
+                          </button>
+                        )}
                         {plugin && plugin?.origin !== 'external' && plugin?.runtime !== 'none' && !plugin?.api_key_env && (
                           uninstalling ? (
                             <RefreshCw className="h-2.5 w-2.5 animate-spin text-muted" />

@@ -1,0 +1,75 @@
+"""iFinD China A-share session calendar, separate from quote datasets."""
+
+from datetime import date, timedelta
+from types import SimpleNamespace
+
+from app.market_time import cn_today
+
+from .client import IFindClient, IFindError
+from .credentials import get_refresh_token
+
+# This is the shared A-share calendar in TSP, not a cross-market calendar.
+_A_SHARE_MARKET = "212001"
+
+
+def availability() -> tuple[bool, str]:
+    """Registration is a local configuration check, never a network probe."""
+    if get_refresh_token():
+        return True, "ok"
+    return False, "缺少 iFinD refresh token（可直接填写或配置 IFIND_API_KEY）"
+
+
+def probe_api_key(api_key: str) -> tuple[bool, str]:
+    """Test the candidate refresh token and calendar permission without saving it."""
+    # A small recent window spans holidays without assuming any weekday is open.
+    end = cn_today() - timedelta(days=1)
+    start = end - timedelta(days=29)
+    try:
+        with IFindClient(refresh_token=api_key) as client:
+            if Provider(client=client).trading_days(start, end):
+                return True, "ok"
+    except IFindError as error:
+        return False, str(error)
+    return False, "iFinD 交易日历未返回预期的交易日"
+
+
+class Provider:
+    name = "ifind"
+
+    def __init__(self, *, client: IFindClient | None = None):
+        self.config = SimpleNamespace(datasets={})
+        self._client = client if client is not None else IFindClient()
+
+    def close(self) -> None:
+        self._client.close()
+
+    def trading_days(self, start: date, end: date) -> set[date]:
+        """Inclusive range. An explicit empty list means no open dates in it."""
+        if type(start) is not date or type(end) is not date or end < start:
+            raise ValueError("无效的交易日历查询区间")
+        payload = self._client.request("get_trade_dates", {
+            "marketcode": _A_SHARE_MARKET,
+            "startdate": start.isoformat(),
+            "enddate": end.isoformat(),
+            "functionpara": {"mode": "1", "dateType": "0", "period": "D", "dateFormat": "0"},
+        })
+        tables = payload.get("tables")
+        values = tables.get("time") if isinstance(tables, dict) else None
+        if not isinstance(values, list):
+            raise IFindError("response")
+        days = set()
+        for value in values:
+            try:
+                day = date.fromisoformat(value)
+            except (TypeError, ValueError):
+                day = None
+            if day is None or value != day.isoformat() or not start <= day <= end or day in days:
+                raise IFindError("response")
+            days.add(day)
+        return days
+
+    def trading_day_on(self, day: date) -> bool | None:
+        try:
+            return day in self.trading_days(day, day)
+        except IFindError:
+            return None

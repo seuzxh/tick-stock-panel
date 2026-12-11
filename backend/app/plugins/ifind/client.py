@@ -130,7 +130,12 @@ def _decode_object(response: httpx.Response) -> dict | None:
 class IFindClient:
     """Reuse one instance per provider to share connection pooling and auth state."""
 
-    def __init__(self, *, transport: httpx.BaseTransport | None = None):
+    def __init__(
+        self, *, transport: httpx.BaseTransport | None = None, refresh_token: str | None = None
+    ):
+        # An explicit candidate belongs only to this short-lived client. Runtime
+        # requests keep reading the TSP credential store for rotation.
+        self._refresh_token = refresh_token
         self._http = httpx.Client(
             timeout=30,
             transport=transport,
@@ -175,7 +180,8 @@ class IFindClient:
         # Read under the same lock as the cache lookup so an older observation cannot
         # overwrite a newer one. The credential store already caches file contents.
         try:
-            refresh_token = _token_value(get_refresh_token())
+            value = self._refresh_token if self._refresh_token is not None else get_refresh_token()
+            refresh_token = _token_value(value)
         except (AttributeError, OSError, ValueError):
             refresh_token = None
         if refresh_token is None:

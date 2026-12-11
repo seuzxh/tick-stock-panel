@@ -404,7 +404,7 @@ class DataProvidersIn(BaseModel):
 
 
 class TradingCalendarIn(BaseModel):
-    trading_calendar_provider: Literal["baostock", "fuyao", ""]
+    trading_calendar_provider: Literal["baostock", "fuyao", "ifind", ""]
 
 
 class PluginKeyIn(BaseModel):

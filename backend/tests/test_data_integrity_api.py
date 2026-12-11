@@ -18,6 +18,7 @@ from app.services import (
     pipeline_jobs,
     preferences,
 )
+from app.services.trading_day import CalendarRange
 
 
 @pytest.fixture
@@ -35,7 +36,7 @@ def app_env(tmp_path, monkeypatch):
     monkeypatch.setattr("app.data_providers.custom.get_provider", lambda name: daily_provider)
     monkeypatch.setattr(preferences, "load", lambda: {"daily_data_provider": "gxquotes"})
     monkeypatch.setattr(integrity_check, "cn_today", lambda: date(2026, 10, 30))
-    monkeypatch.setattr(data_integrity, "_trading_calendar", lambda: {date(2026, 10, 29)})
+    monkeypatch.setattr(data_integrity, "trading_calendar", lambda start, end: CalendarRange(start, end, frozenset({date(2026, 10, 29)})))
     paused = []
 
     @contextmanager
@@ -107,7 +108,7 @@ def test_api_repair_reports_old_history_and_next_attempt_repairs_it(app_env, mon
     app, store, root, paused = app_env
     old, recent = date(2026, 8, 31), date(2026, 10, 29)
     symbol = "600001.SH"
-    monkeypatch.setattr(data_integrity, "_trading_calendar", lambda: {old, recent})
+    monkeypatch.setattr(data_integrity, "trading_calendar", lambda start, end: CalendarRange(start, end, frozenset({old, recent})))
 
     def frame(day, bad=False):
         return pl.DataFrame({

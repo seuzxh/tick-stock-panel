@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import io
+import shutil
 import threading
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -12,12 +14,15 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app import secrets_store
+from app.api import settings as settings_api
 from app.api.settings import PluginKeyIn, save_plugin_key
 from app.custom.source_packages.routes import router
 from app.data_providers.base import ProviderRequestError
 from app.data_providers.custom import loader, packages
 from app.data_providers.custom.managed import ManagedProvider
-from app.services import preferences
+from app.services import preferences, trading_day
+
+_IFIND_BUILTIN_MANIFEST = loader.plugins_dir() / "ifind" / "plugin.yaml"
 
 CODE = '''from types import SimpleNamespace
 from .client import price
@@ -94,6 +99,112 @@ def test_install_routes_and_reload_keeps_instance(isolated):
     loader.load_all()
     assert loader.get_provider("demo_source") is provider
     assert loader.list_plugins()[0]["origin"] == "external"
+
+
+def test_existing_ifind_package_keeps_daily_route_keys_and_management_after_upgrade(isolated, monkeypatch):
+    code = """import polars as pl
+from types import SimpleNamespace
+from .client import price
+
+def probe_api_key(key):
+    return key == "valid-key", "fixture key result"
+
+class Provider:
+    name = "ifind"
+    config = SimpleNamespace(datasets={"daily": {}})
+
+    def get_daily(self, symbols, start_time, end_time, asset_type="stock"):
+        assert start_time == end_time and asset_type == "stock"
+        return pl.DataFrame({
+            "symbol": symbols, "date": [start_time.date()], "open": [float(price)],
+            "high": [float(price)], "low": [float(price)], "close": [float(price)],
+            "volume": [100.0], "amount": [100.0 * price],
+        })
+
+    def close(self):
+        pass
+"""
+    monkeypatch.delenv("LEGACY_IFIND_KEY", raising=False)
+    secrets_store.save({"ifind_api_key": "original-external-key"})
+    install(bundle(name="ifind", display_name="Legacy Quotes", datasets=["daily"],
+                   api_key_env="LEGACY_IFIND_KEY", code=code))
+    preferences.save({"daily_data_provider": "ifind", "trading_calendar_provider": "ifind"})
+
+    shipped = loader.plugins_dir() / "ifind"
+    shipped.mkdir(parents=True)
+    shutil.copyfile(_IFIND_BUILTIN_MANIFEST, shipped / "plugin.yaml")
+
+    def discover_cold():
+        for name in loader.names():
+            loader.get_provider(name).close()
+        loader._PROVIDERS.clear()
+        loader._PLUGIN_STATUS.clear()
+        packages._started.clear()
+        loader.load_all()
+
+    def status():
+        return next(p for p in loader.list_plugins() if p["name"] == "ifind")
+
+    def quote():
+        query_time = datetime(2026, 9, 24)
+        active = preferences.get_daily_data_provider()
+        assert active == "ifind"
+        return loader.get_provider(active).get_daily(["600000.SH"], query_time, query_time).row(0, named=True)
+
+    discover_cold()
+    assert status()["origin"] == "external" and status()["available"]
+    assert quote() == {"symbol": "600000.SH", "date": date(2026, 9, 24), "open": 1.0,
+                       "high": 1.0, "low": 1.0, "close": 1.0, "volume": 100.0, "amount": 100.0}
+    assert trading_day.is_trading_day(datetime(2026, 9, 24, 10)) is None
+    assert trading_day.trading_calendar(date(2026, 9, 24), date(2026, 9, 25)) is None
+    handle = loader.get_provider("ifind")
+    loader.load_all()
+    assert loader.get_provider("ifind") is handle
+
+    app = FastAPI()
+    app.include_router(settings_api.router)
+    with TestClient(app) as client:
+        key = {"plugin": "ifind", "api_key": "invalid-key"}
+        assert client.post("/api/settings/plugin-key", json=key).json()["ok"] is False
+        assert secrets_store.load()["ifind_api_key"] == "original-external-key"
+        key["api_key"] = "valid-key"
+        result = client.post("/api/settings/plugin-key", json=key).json()
+        assert result["ok"] and result["plugin"]["origin"] == "external"
+        assert secrets_store.load()["ifind_api_key"] == "valid-key"
+        result = client.delete("/api/settings/plugin-key/ifind").json()
+        assert result["ok"] and result["plugin_available"] is False
+        assert "ifind_api_key" not in secrets_store.load()
+        assert client.post("/api/settings/plugin-key", json=key).json()["ok"]
+
+    install(bundle("2.0.0", name="ifind", datasets=["daily"], api_key_env="LEGACY_IFIND_KEY", code=code))
+    loader.load_all()
+    assert quote()["close"] == 1 and status()["pending_version"] == "2.0.0"
+    discover_cold()
+    assert quote()["close"] == 2 and status()["previous_version"] == "1.0.0"
+    packages.manage("ifind", "rollback")
+    discover_cold()
+    assert quote()["close"] == 1
+    with pytest.raises(ValueError, match="先切换"):
+        packages.manage("ifind", "disable")
+    preferences.save({"daily_data_provider": "gxquotes"})
+    packages.manage("ifind", "disable")
+    discover_cold()
+    assert status()["origin"] == "external" and not status()["available"]
+    assert "ifind_api_key" in secrets_store.load()
+    with pytest.raises(ValueError, match="内置插件不可用"):
+        loader.get_bundled_provider("ifind")
+    assert loader.probe_plugin_key("ifind", "valid-key")[0] is False
+    packages.manage("ifind", "enable")
+    preferences.save({"daily_data_provider": "ifind"})
+    assert quote()["close"] == 1
+    packages.manage("ifind", "remove", reset_routes=True)
+    retired = packages.read_state("ifind")
+    discover_cold()
+    assert retired["remove"] and packages.read_state("ifind") == retired
+    assert not loader.is_custom_provider("ifind")
+    assert not status()["available"] and "外部插件冲突" in status()["status"]
+    assert preferences.get_daily_data_provider() != "ifind"
+    assert secrets_store.load()["ifind_api_key"] == "valid-key"
 
 
 def test_plugin_link_labels_and_markdown_survive_install_and_restart(isolated):

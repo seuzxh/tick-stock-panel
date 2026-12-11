@@ -144,7 +144,7 @@ test('calendar selection persists separately, keeps unavailable selection visibl
   api.dataSources.mockResolvedValue({ builtin: [], plugins: [
     { name: 'fuyao', display_name: 'Fuyao', datasets: [], available: false },
     { name: 'baostock', display_name: 'BaoStock', datasets: ['adj_factor'], available: true },
-    { name: 'ifind', display_name: 'iFinD', datasets: [], available: true, runtime: 'none', api_key_env: 'IFIND_API_KEY' },
+    { name: 'ifind', origin: 'builtin', display_name: 'iFinD', datasets: [], available: true, runtime: 'none', api_key_env: 'IFIND_API_KEY' },
   ], custom: [], errors: [] })
   api.capabilityMatrix.mockResolvedValue({ capabilities: [] })
   api.updateTradingCalendar.mockRejectedValueOnce(new Error('无权限')).mockImplementation(async provider => {
@@ -180,6 +180,35 @@ test('calendar selection persists separately, keeps unavailable selection visibl
     await vi.waitFor(() => expect(select().value).toBe(''))
     expect(api.updateTradingCalendar).toHaveBeenLastCalledWith('')
     expect(api.updateDataProviders).not.toHaveBeenCalled()
+  } finally {
+    await act(async () => root.unmount())
+    client.clear()
+  }
+})
+
+test('same-name external iFinD stays a quote plugin and uses its own key label', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  vi.clearAllMocks()
+  api.preferences.mockResolvedValue({ trading_calendar_provider: 'ifind' })
+  api.dataSources.mockResolvedValue({ builtin: [], plugins: [
+    { name: 'ifind', origin: 'external', display_name: '旧版行情插件', datasets: ['daily'],
+      available: true, runtime: 'none', api_key_env: 'LEGACY_IFIND_KEY' },
+  ], custom: [], errors: [] })
+  api.capabilityMatrix.mockResolvedValue({ capabilities: [] })
+  const node = document.createElement('div')
+  const root = createRoot(node)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const option = () => node.querySelector<HTMLOptionElement>('select[aria-label="交易日历来源"] option[value="ifind"]')
+  const card = () => [...node.querySelectorAll('span')].find(span => span.textContent === '旧版行情插件')
+  try {
+    await act(async () => root.render(<QueryClientProvider client={client}><SettingsDataSourcesPanel /></QueryClientProvider>))
+    await vi.waitFor(() => expect(card()).toBeTruthy())
+    await act(async () => card()?.click())
+    expect(option()?.selected).toBe(true)
+    expect(option()?.disabled).toBe(true)
+    expect(option()?.textContent).toContain('不可用')
+    expect(node.querySelector('input[aria-label="旧版行情插件 API Key"]')).not.toBeNull()
+    expect(node.querySelector('input[aria-label$="Refresh Token"]')).toBeNull()
   } finally {
     await act(async () => root.unmount())
     client.clear()

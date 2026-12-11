@@ -12,6 +12,7 @@ import polars as pl
 import pytest
 
 import app.data_providers
+import app.data_providers.custom
 from app.market_time import CN_TZ, cn_today
 from app.services import data_integrity as di
 from app.services import preferences, trading_day
@@ -851,6 +852,74 @@ def test_calendar_range_single_flight(monkeypatch):
     with ThreadPoolExecutor(max_workers=8) as pool:
         assert list(pool.map(scan, range(8))) == [{date(2026, 9, 25): True}] * 8
     assert calls == [(date(2026, 9, 25), date(2026, 9, 27))]
+
+
+@pytest.mark.parametrize("change", [None, "cold", "uncovered", "credentials", "source", "reset"])
+def test_slow_calendar_refresh_reuses_only_current_holiday_evidence(tmp_path, monkeypatch, change):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from app.config import settings
+    from app.services.shared_work import workload
+
+    started, waiting, release = Event(), Event(), Event()
+    open_day, holiday, today = date(2026, 9, 24), date(2026, 9, 25), date(2026, 9, 28)
+    selected = "ifind"
+    elapsed = 100.0
+    slow = False
+
+    def fetch(start, end):
+        assert start <= open_day <= end
+        if slow:
+            started.set()
+            assert release.wait(timeout=5)
+        return {open_day}
+
+    record = workload.record
+
+    def record_work(group, event, **kwargs):
+        if group == "market.calendar" and event == "shared":
+            waiting.set()
+        return record(group, event, **kwargs)
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(preferences, "get_trading_calendar_provider", lambda: selected)
+    monkeypatch.setenv("IFIND_API_KEY", "fixture-key")
+    monkeypatch.setattr(trading_day, "time", SimpleNamespace(monotonic=lambda: elapsed))
+    monkeypatch.setattr(app.data_providers.custom, "get_provider", lambda name: SimpleNamespace(trading_days=fetch))
+    monkeypatch.setattr(workload, "record", record_work)
+    _write_daily_partition(tmp_path, "kline_daily", open_day, None)
+
+    def scan():
+        return scan_recent_integrity(tmp_path, today=today, lookback_days=4, tables=["kline_daily"])
+
+    if change == "uncovered":
+        assert trading_day.trading_calendar(open_day, open_day).verdict(open_day) is True
+    elif change != "cold":
+        assert scan() == []
+    elapsed += 1801
+    slow = True
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        leader = pool.submit(scan)
+        try:
+            assert started.wait(timeout=2)
+            follower = pool.submit(scan)
+            assert waiting.wait(timeout=2)
+            if change == "credentials":
+                monkeypatch.delenv("IFIND_API_KEY")
+            elif change == "source":
+                selected = ""
+            elif change == "reset":
+                trading_day.reset_cache()
+            issues = follower.result(timeout=2)
+        finally:
+            release.set()
+        leader_issues = leader.result(timeout=2)
+
+    expected = [(holiday, "missing")] if change else []
+    assert [(issue.day, issue.kind) for issue in issues] == expected
+    leader_expected = [] if change in ("cold", "uncovered") else expected
+    assert [(issue.day, issue.kind) for issue in leader_issues] == leader_expected
 
 
 def test_calendar_range_drops_inflight_result_after_explicit_disable(tmp_path, monkeypatch):

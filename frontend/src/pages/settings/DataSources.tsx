@@ -376,7 +376,7 @@ function CapabilityRoutingSection() {
  *  先探后存: 后端用候选 Key 实探一次, 无效不落盘; secrets.json 优先于 .env。 */
 export function PluginKeyConfig({ plugin }: { plugin: PluginDataSourceItem }) {
   const qc = useQueryClient()
-  const isIfind = plugin.name === 'ifind'
+  const isIfind = plugin.name === 'ifind' && plugin.origin === 'builtin'
   const credentialLabel = isIfind ? 'Refresh Token' : 'API Key'
   const [keyInput, setKeyInput] = useState('')
   const [revealing, setRevealing] = useState(false)
@@ -701,7 +701,8 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
             onChange={e => calendar.mutate(e.target.value as TradingCalendarProvider)}
           >
             {([['baostock', 'BaoStock'], ['fuyao', 'Fuyao'], ['ifind', 'iFinD']] as const).map(([name, label]) => {
-              const available = pluginMap.get(name)?.available
+              const plugin = pluginMap.get(name)
+              const available = plugin?.available && (name !== 'ifind' || plugin.origin === 'builtin')
               return (
                 <option key={name} value={name} disabled={!available}>
                   {label}{!available && '（不可用）'}

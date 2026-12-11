@@ -26,8 +26,8 @@ _RANGE_TTL_S = 1800.0
 
 _CACHE_LOCK = threading.Lock()
 _CACHE_EPOCH = 0
-# Followers degrade to the documented "unknown" state quickly while a slow
-# oracle finishes; they must not occupy the whole HTTP thread pool or probe again.
+# Followers wait briefly for a slow oracle without occupying the HTTP
+# thread pool for the duration of the upstream request.
 _PROBES = SharedWork("market.calendar", max_pending=8, wait_timeout_s=0.25)
 
 
@@ -284,4 +284,11 @@ def trading_calendar(start: date, end: date) -> CalendarRange | None:
     try:
         return _PROBES.run((start, end, source, epoch), probe)
     except WorkBusyError:
+        if _active_source() != source:
+            return None
+        with _CACHE_LOCK:
+            if epoch == _CACHE_EPOCH and _RANGE_CACHE is not None and _RANGE_CACHE.source == source:
+                previous = _RANGE_CACHE.range
+                if previous is not None and previous.start <= end and start <= previous.end:
+                    return previous
         return None

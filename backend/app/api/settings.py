@@ -614,7 +614,7 @@ def save_plugin_key(req: PluginKeyIn) -> dict:
     from contextlib import nullcontext
 
     from app.data_providers.custom import packages
-    external = packages.read_state(name) is not None
+    external = (packages.existing_ifind_manifest() if name == "ifind" else packages.read_state(name)) is not None
     with packages.mutation() if external else nullcontext():
         ok, message = custom_sources.probe_plugin_key(name, key)
         if not ok:

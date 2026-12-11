@@ -10,6 +10,8 @@
 - [架构参考与评审 agent](architecture-reviewer.md)
 - [TSP 自定义图表指标最小接入方案](custom-chart-indicators-integration.md)
 - [自定义数据源接入](custom-data-source.md)
+- [iFinD 最小替换任务清单](ifind-minimal-replacement.md)
+- [iFinD A 股除权事件核验](ifind-factor-evidence.md)
 - [数据与市场接入](engine-platform/data-and-market-contracts.md)
 - [引擎扩展和更新](engine-platform/extensions-and-releases.md)
 - [引擎研究：使用和接入](engine-platform/workbench-research-jobs.md)

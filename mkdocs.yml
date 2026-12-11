@@ -90,6 +90,7 @@ nav:
       - "自定义数据源接入": development/custom-data-source.md
       - "iFinD 最小替换任务清单": development/ifind-minimal-replacement.md
       - "iFinD A 股除权事件核验": development/ifind-factor-evidence.md
+      - "iFinD A 股财务字段核验": development/ifind-financial-mapping.md
       - "行情接口清单与新行情源接入对照": development/market-data-interface-catalog.md
       - "页面插件开发指南 (Page Pack SDK v1)": development/page-sdk.md
       - "数据源插件开发指南": development/plugin-development.md

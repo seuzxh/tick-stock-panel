@@ -1,6 +1,7 @@
-"""iFinD China A-share calendar and internal financial adapters."""
+"""iFinD China A-share calendar, price factors, and internal financial adapters."""
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from threading import Event
 from types import SimpleNamespace
 
 import polars as pl
@@ -9,6 +10,7 @@ from app.market_time import cn_today
 
 from .client import IFindClient, IFindError
 from .credentials import get_refresh_token
+from .factors import fetch_adj_factors, supports_adj_factor
 from .financials import fetch_financials
 
 # This is the shared A-share calendar in TSP, not a cross-market calendar.
@@ -39,12 +41,25 @@ def probe_api_key(api_key: str) -> tuple[bool, str]:
 class Provider:
     name = "ifind"
 
-    def __init__(self, *, client: IFindClient | None = None):
-        self.config = SimpleNamespace(datasets={})
+    def __init__(self, *, client: IFindClient | None = None, cancel: Event | None = None):
+        self.config = SimpleNamespace(datasets={"adj_factor": None})
         self._client = client if client is not None else IFindClient()
+        self._cancel = cancel
 
     def close(self) -> None:
         self._client.close()
+
+    supports_adj_factor = staticmethod(supports_adj_factor)
+
+    def get_adj_factors(
+        self, symbols: list[str], start_time: date | datetime | None = None,
+        end_time: date | datetime | None = None, asset_type: str = "stock", on_chunk_done=None,
+    ) -> pl.DataFrame:
+        """Fetch dated price changes, not cash or share adjustment events."""
+        return fetch_adj_factors(
+            self._client, self.trading_days, symbols, start_time, end_time,
+            asset_type=asset_type, as_of=cn_today(), on_chunk_done=on_chunk_done, cancel=self._cancel,
+        )
 
     def get_financials(
         self, table: str, symbols: list[str], latest_only: bool = True,

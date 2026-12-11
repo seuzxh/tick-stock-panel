@@ -39,14 +39,14 @@ def _write_daily(tmp_path, rows: list[tuple[date, float, float]]) -> None:
     repo.append_daily(df)
 
 
-def _write_factor(tmp_path, day: date, factor: float, asset_type: str = "stock") -> None:
+def _write_factor(tmp_path, day: date, factor: float, asset_type: str = "stock", *, provider="test") -> None:
     sub = "adj_factor_etf" if asset_type == "etf" else "adj_factor"
     out = tmp_path / sub / "all.parquet"
     out.parent.mkdir(parents=True, exist_ok=True)
     pl.DataFrame(
         {"symbol": [SYM], "trade_date": [day], "ex_factor": [factor]},
         schema={"symbol": pl.String, "trade_date": pl.Date, "ex_factor": pl.Float64},
-    ).write_parquet(out, metadata={"tsp.factor_provider": "test"})
+    ).write_parquet(out, metadata={"tsp.factor_provider": provider})
 
 
 # ── 纯函数口径 ──────────────────────────────────────────
@@ -321,8 +321,31 @@ def test_paper_ignores_foreign_adjustment_source(tmp_path, monkeypatch):
     assert paper._factor_on(tmp_path, SYM, "stock", day.isoformat()) is None
 
 
-def test_corporate_action_adjusts_position_and_idempotent(tmp_path, monkeypatch):
-    monkeypatch.setattr("app.services.preferences.get_adj_factor_provider", lambda: "test")
+def test_settlement_does_not_change_holdings_from_ifind_price_factors(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.services.preferences.get_adj_factor_provider", lambda: "ifind")
+    monkeypatch.setattr("app.data_providers.custom.is_builtin", lambda _: True)
+    day = date(2026, 9, 24)
+    previous = day - timedelta(days=1)
+    _cap_account(tmp_path)
+    _write_daily(tmp_path, [(previous, 10.0, 10.0), (day, 8.0, 8.0)])
+    paper.create_order(tmp_path, SYM, "buy", qty=1000, order_type="close", ref_price=10.0)
+    paper.settle_day(tmp_path, previous.isoformat())
+    assert paper.load_positions(tmp_path)[SYM]["qty"] == 1000
+    replay_before = paper.replay_positions(tmp_path)
+
+    _write_factor(tmp_path, day, 1.25, provider="ifind:af2-price.v1")
+    result = paper.settle_day(tmp_path, day.isoformat())
+    assert result["corp_actions"] == 0
+    assert paper.settle_day(tmp_path, day.isoformat())["corp_actions"] == 0
+    assert paper.load_positions(tmp_path)[SYM]["qty"] == 1000
+    assert not [fill for fill in paper.load_fills(tmp_path) if fill.get("kind") == "corp_action"]
+    assert paper.replay_positions(tmp_path) == replay_before
+
+
+@pytest.mark.parametrize("factor_source", ["test", "ifind"])
+def test_corporate_action_adjusts_position_and_idempotent(tmp_path, monkeypatch, factor_source):
+    monkeypatch.setattr("app.services.preferences.get_adj_factor_provider", lambda: factor_source)
+    monkeypatch.setattr("app.data_providers.custom.is_builtin", lambda _: False)
     day = date(2026, 9, 24)
     _cap_account(tmp_path)
     _write_daily(tmp_path, [
@@ -333,7 +356,7 @@ def test_corporate_action_adjusts_position_and_idempotent(tmp_path, monkeypatch)
     paper.settle_day(tmp_path, (day - timedelta(days=1)).isoformat())
     assert paper.load_positions(tmp_path)[SYM]["qty"] == 1000
 
-    _write_factor(tmp_path, day, 1.25)
+    _write_factor(tmp_path, day, 1.25, provider=factor_source)
     paper.settle_day(tmp_path, day.isoformat())
     pos = paper.load_positions(tmp_path)[SYM]
     assert pos["qty"] == pytest.approx(1250)

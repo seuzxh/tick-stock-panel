@@ -48,6 +48,7 @@ from app.backtest.matrix import (
     build_market_matrix as build_market_matrix,
 )
 from app.backtest.price_basis import BacktestPriceBasis, BackwardAdjustment
+from app.services.adj_factor_store import provider_identity
 from app.config import settings
 from app.enriched_generation import EnrichedGenerationUnavailableError
 from app.parquet import parquet_glob, scan_enriched_parquet
@@ -388,7 +389,7 @@ class BacktestEngine:
             if price_basis == "dynamic":
                 df = current_replay().continuous_panel(df, self.repo.store.data_dir, asset_type)
         if self.snapshot is None and price_basis == "hfq":
-            df = BackwardAdjustment(self.repo.store.data_dir, asset_type).panel(df)
+            df = BackwardAdjustment(self.repo.store.data_dir, asset_type, provider=provider_identity()).panel(df)
             self.assert_data_generation(asset_type, generation)
 
         from app.backtest.fundamentals import (
@@ -601,7 +602,7 @@ class BacktestEngine:
                     cancel_event=cancel_event,
                 )
                 if price_basis == "hfq":
-                    market = BackwardAdjustment(self.repo.store.data_dir, asset_type).matrix(market)
+                    market = BackwardAdjustment(self.repo.store.data_dir, asset_type, provider=provider_identity()).matrix(market)
                 self.assert_data_generation(asset_type, source_generation)
                 return self._attach_market_fields(market, feature_plan, ext_wanted)
             except EnrichedGenerationUnavailableError:

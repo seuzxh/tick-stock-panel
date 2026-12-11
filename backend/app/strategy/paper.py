@@ -905,22 +905,27 @@ def _index_close(data_dir: Path, day: str) -> float | None:
 
 def _factor_on(data_dir: Path, symbol: str, asset_type: str, day: str) -> float | None:
     """symbol 在 day 的除权因子 (无因子文件/无当日事件返回 None)。"""
-    from app.services import adj_factor_store, preferences
+    from app.services import adj_factor_store
 
     sub = "adj_factor_etf" if asset_type == "etf" else "adj_factor"
     p = data_dir / sub / "all.parquet"
-    provider = preferences.get_adj_factor_provider()
+    provider = adj_factor_store.provider_identity()
     # A price ratio includes cash dividends. It cannot establish a change in
-    # shares held. BaoStock does not supply a verified split multiplier here.
-    if provider == "baostock" or not adj_factor_store.matches_provider(p, provider):
+    # shares held. BaoStock and iFinD do not supply verified split multipliers here.
+    if not provider or provider in {"baostock", adj_factor_store.IFIND_PRICE_ID}:
         return None
     try:
-        df = (
-            pl.scan_parquet(p.as_posix(), glob=False)
-            .filter((pl.col("symbol") == symbol) & (pl.col("trade_date") == _date.fromisoformat(day)))
-            .select("ex_factor")
-            .collect()
-        )
+        # Validate and filter the same open file across atomic publication.
+        with p.open("rb") as stream:
+            if pl.read_parquet_metadata(stream).get(adj_factor_store.PROVIDER_KEY) != provider:
+                return None
+            stream.seek(0)
+            df = (
+                pl.scan_parquet(stream, glob=False)
+                .filter((pl.col("symbol") == symbol) & (pl.col("trade_date") == _date.fromisoformat(day)))
+                .select("ex_factor")
+                .collect()
+            )
     except Exception as e:
         logger.warning("paper factor read failed %s: %s", symbol, e)
         return None

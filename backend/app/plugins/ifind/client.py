@@ -7,6 +7,7 @@ import re
 from concurrent.futures import Future
 from contextlib import contextmanager
 from dataclasses import dataclass
+from decimal import Decimal, DecimalException
 from threading import Lock, local
 from typing import Any, Self
 
@@ -19,6 +20,7 @@ _TOKEN_URL = _API + "/get_access_token"
 _DATA_URLS = {
     "get_trade_dates": _API + "/get_trade_dates",
     "basic_data_service": _API + "/basic_data_service",
+    "date_sequence": _API + "/date_sequence",
 }
 _INVALID_ACCESS_TOKEN = -1302
 
@@ -122,10 +124,10 @@ def _error_code(value: Any) -> int | None:
     return None
 
 
-def _decode_object(response: httpx.Response) -> dict | None:
+def _decode_object(response: httpx.Response, *, decimal_numbers: bool = False) -> dict | None:
     try:
-        payload = response.json()
-    except (ValueError, RecursionError):
+        payload = response.json(parse_float=Decimal) if decimal_numbers else response.json()
+    except (ValueError, RecursionError, DecimalException):
         return None
     return payload if isinstance(payload, dict) else None
 
@@ -274,7 +276,7 @@ class IFindClient:
                 raise IFindError("business", error_code=_INVALID_ACCESS_TOKEN)
         if not response.is_success:
             raise IFindError("http", status_code=response.status_code)
-        payload = _decode_object(response)
+        payload = _decode_object(response, decimal_numbers=url == _DATA_URLS["date_sequence"])
         if payload is None:
             raise IFindError("response")
         if url == _TOKEN_URL and "errorcode" not in payload:

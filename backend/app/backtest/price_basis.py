@@ -26,8 +26,8 @@ class BackwardAdjustment:
     factor lets the existing matcher work in exchange prices for lots and fills.
     """
 
-    def __init__(self, root: Path, asset_type: str):
-        self.cumulative, self.totals = _load_factor_frames(root, asset_type, positive_only=True)
+    def __init__(self, root: Path, asset_type: str, *, provider: str | None = None):
+        self.cumulative, self.totals = _load_factor_frames(root, asset_type, positive_only=True, provider=provider)
         if not self.cumulative.is_empty() and self.cumulative.filter(
             ~pl.col("cum").is_finite() | (pl.col("cum") <= 0)
         ).height:

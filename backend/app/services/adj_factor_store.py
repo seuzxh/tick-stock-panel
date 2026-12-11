@@ -9,9 +9,20 @@ from app.services import preferences
 
 logger = logging.getLogger(__name__)
 PROVIDER_KEY = "tsp.factor_provider"
+# A colon cannot occur in a registered provider name. Historical `ifind` stores
+# belong to external/HTTP providers, never to the built-in af2 price chain.
+IFIND_PRICE_ID = "ifind:af2-price.v1"
+
+
+def provider_identity(provider: str | None = None) -> str:
+    from app.data_providers import custom
+
+    name = preferences.get_adj_factor_provider() if provider is None else provider
+    return IFIND_PRICE_ID if name == "ifind" and custom.is_builtin(name) else name
 
 
 def matches_provider(path: Path, provider: str) -> bool:
+    provider = provider_identity(provider)
     if not provider or not path.is_file():
         return False
     try:
@@ -22,8 +33,7 @@ def matches_provider(path: Path, provider: str) -> bool:
 
 
 def load_selected_factors(path: Path, provider: str | None = None) -> pl.DataFrame:
-    if provider is None:
-        provider = preferences.get_adj_factor_provider()
+    provider = provider_identity(provider)
     if not provider or not path.is_file():
         return pl.DataFrame()
     try:

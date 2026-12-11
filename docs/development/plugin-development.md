@@ -484,6 +484,10 @@ uv run --extra dev python -m ruff check app/plugins/<your_plugin>/ tests/test_<y
 
 ## 现有插件参考
 
+- **`backend/app/plugins/ifind/`** — 同花顺 iFinD 正式 HTTP API，无需额外运行时。只声明 `adj_factor`，另保留独立的 A 股日历，不声明行情或财务数据集。设置页 Key 探测校验日历权限，因子权限与历史覆盖在同步时校验。
+  - 沪深股票提供价格复权，不提供 ETF、指数、北交所或现金和股份变动。直接请求含不支持标的时整批拒绝。调度使用 `supports_adj_factor` 报告未覆盖标的，其他证券仍按已选来源同步。
+  - 以 `ths_listed_date_stock` 验证上市边界，日历取得交易日及前锚，仅将 `ths_af2_stock` 相邻累计值变化换成三列事件比。上市前明确不适用或完整稳定序列可以为空；上市后的覆盖或权限不足明确失败，`start_time=None` 不缩成最近五年。所有批次通过后才返回供既有同步层一次发布。
+  - 价格因子不能用于模拟盘股数变更。旧源可空明细不继承，新源因子合并不能自动撤销已消失的旧事件，不代表历史版本。接口、数值、来源边界见 [iFinD 价格复权证据](ifind-factor-evidence.md)。
 - **`backend/app/plugins/fuyao/`** — 同花顺官方 REST 数据源(runtime: none, 纯 HTTP 零依赖)
   - 提供 `realtime`(A 股全市场快照, 分页拉取)、`daily`(股票原始日K: ≤10 只优先批量历史接口; 更大范围近端走 daily-k-10d dump, 深窗口走 daily-k 10 年全量 dump(缓存复用、10d 补尾); dump 缺口或不可用时走批量接口, 每组最多10只、按10年自动分片; 漏组或批量失败回退旧单只接口)、`adj_factor`(事件 dump + 前收盘价从本地日K dump 一次取齐、缺价标的回退单标的接口, 按交易所公式推导单事件比值, 涨跌停自检; 全市场配价从逐标的 ~13 分钟降为秒级); Key 在设置页卡片直接配置(先探后存), 或 `.env` 配 `FUYAO_API_KEY`
   - `client.py` — httpx 客户端(X-api-key 认证 + 统一信封解包 + 分页 + 页间隔限频 + 单只/批量日K + dump 预签名下载, S3 下载不带 Key 头)

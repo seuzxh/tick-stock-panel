@@ -67,6 +67,7 @@ from app.indicators.pipeline import (
     LIMIT_SIGNAL_OUTPUTS,
     get_signal_dependencies,
 )
+from app.services.adj_factor_store import provider_identity
 from app.services.engine_jobs.daily_snapshot import DailySnapshotRef
 from app.strategy.engine import StrategyDataContext, StrategyDef, StrategyEngine
 from app.strategy.scoring import (
@@ -1142,7 +1143,7 @@ class StrategyBacktestService:
             )
             if first.price_basis == "hfq":
                 market_data = BackwardAdjustment(
-                    self.engine.repo.store.data_dir, first.asset_type,
+                    self.engine.repo.store.data_dir, first.asset_type, provider=provider_identity(),
                 ).matrix(market_data)
             direct_load_ms = 0.0
         timing_ms["load_panel"] = direct_load_ms

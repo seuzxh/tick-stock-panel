@@ -448,7 +448,8 @@ def test_minute_replay_checks_intraday_future_and_tracks_minute_inputs(tmp_path,
 
 
 @pytest.mark.parametrize("backend", ["matrix_native", "polars_expr"])
-def test_backward_adjusted_run_preserves_exchange_fills_across_split(service_factory, tmp_path, backend):
+def test_backward_adjusted_run_preserves_exchange_fills_across_split(service_factory, tmp_path, backend, monkeypatch):
+    monkeypatch.setattr("app.services.preferences.get_adj_factor_provider", lambda: "test")
     service = service_factory(backend)
     event = date(2024, 1, 8)
     factor_path = tmp_path / "adj_factor" / "all.parquet"
@@ -457,7 +458,7 @@ def test_backward_adjusted_run_preserves_exchange_fills_across_split(service_fac
     pl.DataFrame({
         "symbol": ["600000.SH", "000001.SZ", "600000.SH"],
         "trade_date": [event, event, date(2000, 1, 1)], "ex_factor": [2.0, 2.0, -2.0],
-    }).write_parquet(factor_path)
+    }).write_parquet(factor_path, metadata={"tsp.factor_provider": "test"})
 
     for path in (tmp_path / "kline_daily_enriched").glob("*/part.parquet"):
         frame = pl.read_parquet(path)
@@ -499,3 +500,32 @@ def test_dynamic_replay_requires_an_admitted_extension(service_factory, backend)
     service = service_factory(backend)
     result = service.run(_config(price_basis="dynamic"))
     assert result.error == "动态复权需要独立回测工作进程"
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_live_hfq_matrix_and_wf_fold_follow_factor_identity(service_factory, tmp_path, monkeypatch, shared):
+    from app.services import preferences
+
+    service = service_factory("matrix_native")
+    monkeypatch.setattr(preferences, "get_adj_factor_provider", lambda: "ifind")
+    monkeypatch.setattr("app.data_providers.custom.is_builtin", lambda _: True)
+    base = service.prepare_matrix_optimization([_config()]).market_data
+    original = base.close.copy()
+    path = tmp_path / "adj_factor" / "all.parquet"
+    path.parent.mkdir(exist_ok=True)
+    events = pl.DataFrame({"symbol": ["600000.SH", "000001.SZ"],
+                           "trade_date": [date(2024, 1, 8)] * 2, "ex_factor": [2.0, 2.0]})
+    events.write_parquet(path, metadata={"tsp.factor_provider": "ifind"})
+    kwargs = {"market_data_override": base} if shared else {}
+    ignored = service.prepare_matrix_optimization([_config(price_basis="hfq")], **kwargs).market_data
+    np.testing.assert_array_equal(ignored.close, original)
+    events.write_parquet(path, metadata={"tsp.factor_provider": "ifind:af2-price.v1"})
+    applied = service.prepare_matrix_optimization([_config(price_basis="hfq")], **kwargs).market_data
+    np.testing.assert_array_equal(applied.close, original * 2)
+    np.testing.assert_array_equal(base.close, original)
+    monkeypatch.setattr("app.data_providers.custom.is_builtin", lambda _: False)
+    foreign = service.prepare_matrix_optimization([_config(price_basis="hfq")], **kwargs).market_data
+    np.testing.assert_array_equal(foreign.close, original)
+    monkeypatch.setattr(preferences, "get_adj_factor_provider", lambda: "")
+    unselected = service.prepare_matrix_optimization([_config(price_basis="hfq")], **kwargs).market_data
+    np.testing.assert_array_equal(unselected.close, original)

@@ -13,6 +13,7 @@
 - [iFinD 最小替换任务清单](ifind-minimal-replacement.md)
 - [iFinD A 股除权事件核验](ifind-factor-evidence.md)
 - [iFinD A 股财务字段核验](ifind-financial-mapping.md)
+- [iFinD 行业与概念标签核验](ifind-board-evidence.md)
 - [数据与市场接入](engine-platform/data-and-market-contracts.md)
 - [引擎扩展和更新](engine-platform/extensions-and-releases.md)
 - [引擎研究：使用和接入](engine-platform/workbench-research-jobs.md)

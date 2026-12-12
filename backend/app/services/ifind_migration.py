@@ -175,9 +175,11 @@ def _last_job(root: Path) -> dict | None:
 def apply_migration(root: Path, expected_revision: str) -> dict:
     root = root.resolve()
     last = _last_job(root)
+    current_revision = _revision(_read_prefs(root), root)
     if (
         last and last.get("status") == "complete"
         and last.get("previous_revision") == expected_revision
+        and last.get("revision") == current_revision
     ):
         return {"status": "already_applied", "job_id": last.get("job_id")}
 

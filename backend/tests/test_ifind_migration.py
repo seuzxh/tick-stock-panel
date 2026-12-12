@@ -148,5 +148,21 @@ def test_partial_write_failure_restores_preferences_and_board_files(tmp_path, mo
     assert (tmp_path / "ext_data/ext_gn_ths/config.json").read_bytes() == concept
 
 
+def test_replayed_old_revision_does_not_ignore_later_changes(tmp_path):
+    write_prefs(tmp_path, adj_factor_provider="fuyao")
+    preview = migration.build_preview(tmp_path)
+    migration.apply_migration(tmp_path, preview["revision"])
+    path = tmp_path / "ext_data/ext_hy_ths/config.json"
+    if path.exists():
+        config = ExtConfigStore(tmp_path).get("ext_hy_ths")
+        config.pull.schedule_time = "19:00"
+        ExtConfigStore(tmp_path).upsert(config)
+    else:
+        write_prefs(tmp_path, adj_factor_provider="akshare")
+
+    with pytest.raises(migration.MigrationBlockedError, match="变更"):
+        migration.apply_migration(tmp_path, preview["revision"])
+
+
 def _prefs_bytes(root):
     return (root / "user_data/preferences.json").read_bytes()

@@ -9,7 +9,7 @@ from app.services.ext_presets import get_preset
 
 @pytest.fixture(autouse=True)
 def available(monkeypatch):
-    monkeypatch.setattr(migration, "ifind_available", lambda: True)
+    monkeypatch.setenv("IFIND_API_KEY", "fixture")
 
 
 def write_prefs(root, **updates):
@@ -79,6 +79,7 @@ def test_apply_preserves_schedule_and_is_idempotent_for_same_revision(tmp_path):
     saved = ExtConfigStore(tmp_path).get("ext_hy_ths")
     assert saved.pull.collector == "ifind.boards"
     assert saved.pull.collector_params == {"board_type": "industry"}
+    assert saved.pull.timeout_seconds == 120
     assert saved.pull.url == ""
     assert saved.pull.enabled is False
     assert saved.pull.schedule_time == "18:30"
@@ -129,17 +130,14 @@ def test_partial_write_failure_restores_preferences_and_board_files(tmp_path, mo
     industry = install_config(tmp_path, "ext_hy_ths")
     concept = install_config(tmp_path, "ext_gn_ths")
     preview = migration.build_preview(tmp_path)
-    original_upsert = ExtConfigStore.upsert
-    calls = 0
+    write = migration.atomic_write_text
 
-    def fail_second(self, config, **kwargs):
-        nonlocal calls
-        calls += 1
-        if calls == 2:
+    def fail_second(path, text, **kwargs):
+        if path == tmp_path / "ext_data/ext_gn_ths/config.json":
             raise OSError("fixture write failure")
-        return original_upsert(self, config, **kwargs)
+        write(path, text, **kwargs)
 
-    monkeypatch.setattr(ExtConfigStore, "upsert", fail_second)
+    monkeypatch.setattr(migration, "atomic_write_text", fail_second)
     with pytest.raises(migration.MigrationBlockedError, match="恢复"):
         migration.apply_migration(tmp_path, preview["revision"])
 
@@ -166,3 +164,236 @@ def test_replayed_old_revision_does_not_ignore_later_changes(tmp_path):
 
 def _prefs_bytes(root):
     return (root / "user_data/preferences.json").read_bytes()
+
+
+def test_internal_id_cannot_redirect_write(tmp_path):
+    raw = json.loads(install_config(tmp_path, "ext_hy_ths"))
+    raw["id"] = "other"
+    path = tmp_path / "ext_data/ext_hy_ths/config.json"
+    path.write_text(json.dumps(raw))
+    other = tmp_path / "ext_data/other/config.json"
+    other.parent.mkdir()
+    other.write_text("{}")
+    preview = migration.build_preview(tmp_path)
+    assert preview["blockers"]
+    with pytest.raises(migration.MigrationBlockedError):
+        migration.apply_migration(tmp_path, preview["revision"])
+    assert other.read_bytes() == b"{}"
+
+
+@pytest.mark.parametrize("name", [
+    "user_data", "user_data/preferences.json", "user_data/preferences.json.tmp",
+    "ext_data", "ext_data/ext_hy_ths", "ext_data/ext_hy_ths/config.json",
+    "ext_data/ext_gn_gx", "ifind_migrations", "ifind_migrations/last.json",
+])
+def test_reject_links_before_writing(tmp_path, name):
+    root = tmp_path / "workspace"
+    write_prefs(root, financial_data_provider="fuyao")
+    install_config(root, "ext_hy_ths")
+    revision = migration.build_preview(root)["revision"]
+    path = root / name
+    outside = tmp_path / "outside"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        path.rename(outside)
+    path.symlink_to(outside, target_is_directory=outside.is_dir())
+    with pytest.raises(migration.MigrationBlockedError):
+        migration.apply_migration(root, revision)
+    assert path.is_symlink()
+
+
+@pytest.mark.parametrize("change", ["workspace", "gx", "preferences"])
+def test_revision_binds_workspace_gx_and_unrelated_preferences(tmp_path, change):
+    import shutil
+
+    root = tmp_path / "workspace"
+    write_prefs(root, financial_data_provider="fuyao")
+    install_config(root, "ext_gn_ths")
+    revision = migration.build_preview(root)["revision"]
+    if change == "workspace":
+        root = shutil.copytree(root, tmp_path / "copy")
+    elif change == "gx":
+        gx = root / "ext_data/ext_gn_gx/config.json"
+        gx.parent.mkdir()
+        gx.write_text("{}")
+    else:
+        write_prefs(root, financial_data_provider="fuyao", unrelated=2)
+    with pytest.raises(migration.MigrationBlockedError, match="变更"):
+        migration.apply_migration(root, revision)
+
+
+@pytest.mark.parametrize("table", ["metrics", "income", "balance_sheet", "cash_flow", "shares"])
+def test_running_financial_state_blocks_apply(tmp_path, table):
+    write_prefs(tmp_path, financial_data_provider="fuyao")
+    status = tmp_path / "financial_versions" / table / "status.json"
+    status.parent.mkdir(parents=True)
+    status.write_text('{"state":"running"}')
+    preview = migration.build_preview(tmp_path)
+    assert any("运行" in reason for reason in preview["blockers"])
+    with pytest.raises(migration.MigrationBlockedError):
+        migration.apply_migration(tmp_path, preview["revision"])
+
+
+@pytest.mark.parametrize("field", ["fields", "symbol_map", "code_map", "market_level", "mode",
+                                  "pull.since_param", "pull.timeout_seconds", "pull.future"])
+def test_custom_raw_recipe_is_retained(tmp_path, field):
+    raw = json.loads(install_config(tmp_path, "ext_hy_ths"))
+    target = raw["pull"] if field.startswith("pull.") else raw
+    target[field.split(".")[-1]] = {
+        "fields": [], "market_level": True, "mode": "timeseries", "pull.timeout_seconds": 11,
+    }.get(field, "custom")
+    path = tmp_path / "ext_data/ext_hy_ths/config.json"
+    path.write_text(json.dumps(raw))
+    assert migration.build_preview(tmp_path)["actions"] == []
+
+
+def test_unknown_metadata_survives_apply(tmp_path):
+    raw = json.loads(install_config(tmp_path, "ext_hy_ths"))
+    raw["extra"] = {"custom": True}
+    path = tmp_path / "ext_data/ext_hy_ths/config.json"
+    path.write_text(json.dumps(raw))
+    migration.apply_migration(tmp_path, migration.build_preview(tmp_path)["revision"])
+    assert json.loads(path.read_bytes())["extra"] == {"custom": True}
+
+
+def test_preview_does_not_create_directories_or_consult_global_secret_cache(tmp_path, monkeypatch):
+    from app import secrets_store
+
+    monkeypatch.delenv("IFIND_API_KEY")
+    monkeypatch.setattr(secrets_store, "load", lambda: pytest.fail("global credentials accessed"))
+    install_config(tmp_path, "ext_hy_ths")
+    assert migration.build_preview(tmp_path)["blockers"]
+    assert not (tmp_path / "user_data").exists()
+    directory = tmp_path / "user_data"
+    directory.mkdir()
+    (directory / "secrets.json").write_text('{"ifind_api_key":"fixture"}')
+    assert not migration.build_preview(tmp_path)["blockers"]
+
+
+@pytest.mark.parametrize("conflict", ["plugins/ifind/state.json", "data_sources/ifind.yaml",
+                                      "data_sources/other.yml"])
+def test_same_name_provider_blocks_apply(tmp_path, conflict):
+    write_prefs(tmp_path, financial_data_provider="fuyao")
+    revision = migration.build_preview(tmp_path)["revision"]
+    path = tmp_path / conflict
+    path.parent.mkdir(parents=True)
+    path.write_text('{"enabled":false}' if conflict.endswith("json") else "name: ifind")
+    with pytest.raises(migration.MigrationBlockedError):
+        migration.apply_migration(tmp_path, revision)
+
+
+def test_factor_history_requires_settings(tmp_path):
+    original = write_prefs(tmp_path, adj_factor_provider="fuyao")
+    path = tmp_path / "kline_etf_enriched/part.parquet"
+    path.parent.mkdir()
+    path.touch()
+    preview = migration.build_preview(tmp_path)
+    with pytest.raises(migration.MigrationBlockedError, match="设置"):
+        migration.apply_migration(tmp_path, preview["revision"])
+    assert _prefs_bytes(tmp_path) == original
+
+
+@pytest.mark.parametrize("failure", ["last.json", "status.json"])
+def test_manifest_failure_rolls_back(tmp_path, monkeypatch, failure):
+    original = write_prefs(tmp_path, financial_data_provider="fuyao")
+    industry = install_config(tmp_path, "ext_hy_ths")
+    revision = migration.build_preview(tmp_path)["revision"]
+    write = migration.atomic_write_text
+
+    def fail(path, text, **kwargs):
+        if path.name == failure and json.loads(text).get("status") == "complete":
+            raise OSError("fixture")
+        write(path, text, **kwargs)
+
+    monkeypatch.setattr(migration, "atomic_write_text", fail)
+    with pytest.raises(migration.MigrationBlockedError):
+        migration.apply_migration(tmp_path, revision)
+    assert _prefs_bytes(tmp_path) == original
+    assert (tmp_path / "ext_data/ext_hy_ths/config.json").read_bytes() == industry
+
+
+@pytest.mark.parametrize("change", [None, "user", "backup_link", "stale_temp", "metrics", "board"])
+def test_interrupted_migration_recovery(tmp_path, monkeypatch, change):
+    original = write_prefs(tmp_path, financial_data_provider="fuyao")
+    install_config(tmp_path, "ext_hy_ths")
+    revision = migration.build_preview(tmp_path)["revision"]
+    write = migration.atomic_write_text
+
+    def interrupt(path, text, **kwargs):
+        if path == tmp_path / "ext_data/ext_hy_ths/config.json":
+            raise SystemExit
+        write(path, text, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(migration, "atomic_write_text", interrupt)
+        with pytest.raises(SystemExit):
+            migration.apply_migration(tmp_path, revision)
+    assert json.loads(_prefs_bytes(tmp_path))["financial_data_provider"] == "ifind"
+    assert migration.build_preview(tmp_path)["blockers"]
+    if change in {None, "stale_temp"}:
+        if change == "stale_temp":
+            (tmp_path / "ifind_migrations/last.json.tmp").write_text("{")
+        assert migration.apply_migration(tmp_path, revision)["status"] == "rolled_back"
+        assert _prefs_bytes(tmp_path) == original
+        if change is None:
+            assert migration.apply_migration(tmp_path, revision)["status"] == "applied"
+    else:
+        if change == "user":
+            write_prefs(tmp_path, financial_data_provider="akshare")
+        elif change == "backup_link":
+            backup = next((tmp_path / "ifind_migrations").glob("*/previous/preferences.json"))
+            backup.rename(tmp_path / "outside")
+            backup.symlink_to(tmp_path / "outside")
+        elif change == "metrics":
+            status = tmp_path / "financial_versions/metrics/status.json"
+            status.parent.mkdir(parents=True)
+            status.write_text('{"state":"running"}')
+        elif change == "board":
+            install_config(tmp_path, "ext_gn_ths", mutate=lambda config: setattr(config.pull, "last_status", "running"))
+        before = _prefs_bytes(tmp_path)
+        with pytest.raises(migration.MigrationBlockedError, match="运行" if change in {"metrics", "board"} else None):
+            migration.apply_migration(tmp_path, revision)
+        assert _prefs_bytes(tmp_path) == before
+
+
+@pytest.mark.parametrize("change", ["user", "credential", "conflict"])
+def test_post_write_drift_prevents_commit(tmp_path, monkeypatch, change):
+    original = write_prefs(tmp_path, financial_data_provider="fuyao")
+    revision = migration.build_preview(tmp_path)["revision"]
+    write = migration.atomic_write_text
+
+    def drift(path, text, **kwargs):
+        write(path, text, **kwargs)
+        if path == tmp_path / "user_data/preferences.json":
+            if change == "user":
+                write_prefs(tmp_path, financial_data_provider="akshare", edited=True)
+            elif change == "credential":
+                monkeypatch.delenv("IFIND_API_KEY")
+            else:
+                (tmp_path / "plugins/ifind").mkdir(parents=True)
+
+    monkeypatch.setattr(migration, "atomic_write_text", drift)
+    with pytest.raises(migration.MigrationBlockedError):
+        migration.apply_migration(tmp_path, revision)
+    assert json.loads((tmp_path / "ifind_migrations/last.json").read_bytes())["status"] != "complete"
+    if change == "user":
+        assert json.loads(_prefs_bytes(tmp_path)) == {"financial_data_provider": "akshare", "edited": True}
+    else:
+        assert _prefs_bytes(tmp_path) == original
+
+
+def test_missing_or_linked_workspace_rejected(tmp_path):
+    missing = tmp_path / "missing"
+    with pytest.raises(migration.MigrationBlockedError):
+        migration.build_preview(missing)
+    assert not missing.exists()
+    link = tmp_path / "link"
+    link.symlink_to(tmp_path, target_is_directory=True)
+    with pytest.raises(migration.MigrationBlockedError):
+        migration.build_preview(link)
+
+
+def test_corrupt_route_does_not_emit_traceback(tmp_path, capsys):
+    write_prefs(tmp_path, adj_factor_provider=["fuyao"])
+    assert migration.main(["--data-dir", str(tmp_path)]) != 0
+    assert "fuyao" not in capsys.readouterr().err

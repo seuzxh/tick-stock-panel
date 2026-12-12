@@ -3,18 +3,23 @@
 from __future__ import annotations
 
 import argparse
-import copy
 import hashlib
 import json
+import os
+import re
+import sys
+import tempfile
 import uuid
-from contextlib import contextmanager
 from pathlib import Path
 
+import yaml
+
 from app.data_providers.capabilities import DEFAULT_ROUTES
-from app.plugins.ifind.provider import availability as ifind_availability
-from app.services import preferences
-from app.services.ext_data import ExtConfigStore, PullConfig
+from app.plugins.ifind.credentials import REFRESH_TOKEN_ENV, REFRESH_TOKEN_FIELD
+from app.services import provider_routing
+from app.services.ext_data import PullConfig
 from app.services.ext_presets import get_preset
+from app.services.financial_versions import FINANCIAL_TABLES
 from app.services.fs_utils import atomic_write_text
 
 CALENDAR_KEY = "trading_calendar_provider"
@@ -23,7 +28,7 @@ _OLD = {"fuyao", "tdxquant"}
 _BOARDS = {"ext_hy_ths": "industry", "ext_gn_ths": "concept"}
 _NON_RECIPE = {
     "enabled", "schedule_minutes", "schedule_seconds", "schedule_time",
-    "schedule_period", "schedule_day", "schedule_trading_only", "timeout_seconds",
+    "schedule_period", "schedule_day", "schedule_trading_only",
     "last_run", "last_status", "last_message", "last_rows", "next_run",
     "time_window_start", "time_window_end",
 }
@@ -33,75 +38,114 @@ class MigrationBlockedError(Exception):
     pass
 
 
-def ifind_available() -> bool:
-    return ifind_availability()[0]
+def _checked(path: Path) -> Path:
+    if ".." in path.parts:
+        raise MigrationBlockedError("迁移路径不能包含上级目录")
+    for entry in (*reversed(path.parents), path):
+        if entry.is_symlink() or (hasattr(entry, "is_junction") and entry.is_junction()):
+            raise MigrationBlockedError("迁移路径不能使用符号链接")
+    return path
 
 
-def _prefs_path(root: Path) -> Path:
-    return root / "user_data" / "preferences.json"
-
-
-def _read_prefs(root: Path) -> dict:
+def _read(path: Path) -> bytes | None:
     try:
-        value = json.loads(_prefs_path(root).read_text(encoding="utf-8"))
+        return _checked(path).read_bytes()
     except FileNotFoundError:
+        return None
+
+
+def _root(path: Path) -> Path:
+    root = _checked(path.absolute())
+    if not root.is_dir():
+        raise MigrationBlockedError("迁移工作区不存在或不可用")
+    return root
+
+
+def _object(data: bytes | None) -> dict:
+    if data is None:
         return {}
-    except (OSError, ValueError):
-        raise MigrationBlockedError("偏好配置损坏，已停止迁移") from None
+    try:
+        value = json.loads(data.decode("utf-8"))
+    except ValueError:
+        raise MigrationBlockedError("配置或迁移记录损坏，已停止迁移") from None
     if not isinstance(value, dict):
-        raise MigrationBlockedError("偏好配置格式无效，已停止迁移")
+        raise MigrationBlockedError("配置或迁移记录格式无效，已停止迁移")
     return value
 
 
-@contextmanager
-def _workspace(root: Path):
-    from app.config import settings
-
-    previous = settings.data_dir
-    settings.data_dir = root
-    preferences._invalidate_cache()
-    try:
-        yield
-    finally:
-        settings.data_dir = previous
-        preferences._invalidate_cache()
+def _digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
-def _recipe(pull: PullConfig) -> dict:
-    values = pull.to_dict()
-    for key in _NON_RECIPE:
-        values.pop(key, None)
-    return values
+def _provider_blocker(root: Path) -> str:
+    if _checked(root / "plugins/ifind").exists():
+        return "内置 iFinD 与同名外部插件冲突，请在设置页核对"
+    sources = _checked(root / "data_sources")
+    for path in sources.iterdir() if sources.exists() else ():
+        if path.suffix.lower() not in {".yaml", ".yml"}:
+            continue
+        try:
+            raw = yaml.safe_load(_checked(path).read_text(encoding="utf-8"))
+        except (yaml.YAMLError, UnicodeError):
+            return "HTTP 数据源配置损坏，无法确认 iFinD 身份"
+        if path.stem.lower() == "ifind" or (
+            isinstance(raw, dict) and str(raw.get("name", "")).strip().lower() == "ifind"
+        ):
+            return "内置 iFinD 与同名 HTTP 数据源冲突，请在设置页核对"
+    secrets = _object(_read(root / "user_data/secrets.json"))
+    token = secrets.get(REFRESH_TOKEN_FIELD) or os.environ.get(REFRESH_TOKEN_ENV)
+    if not isinstance(token, str) or not token.strip():
+        return "iFinD refresh token 未配置或当前不可用"
+    return ""
 
 
-def _factory_recipe(config_id: str) -> dict:
+def _matches_factory(config_id: str, raw: dict) -> bool:
     preset = get_preset(config_id)
     if preset is None or preset.pull is None:
-        return {}
-    return _recipe(preset.pull)
+        return False
+
+    def fingerprint(config):
+        keys = ("id", "mode", "fields", "market_level", "symbol_map", "code_map")
+        recipe = {key: config.get(key) for key in keys}
+        recipe["pull"] = {key: value for key, value in config["pull"].items() if key not in _NON_RECIPE}
+        return json.dumps(recipe, sort_keys=True)
+
+    return fingerprint(raw) == fingerprint(preset.to_dict())
 
 
-def _revision(prefs: dict, root: Path) -> str:
-    route_keys = [*DEFAULT_ROUTES, CALENDAR_KEY]
-    state = {
-        "routes": {key: prefs.get(key) for key in route_keys},
-        "boards": {
-            config_id: (root / "ext_data" / config_id / "config.json").read_text(encoding="utf-8")
-            if (root / "ext_data" / config_id / "config.json").is_file() else None
-            for config_id in _BOARDS
-        },
+def _targets(root: Path) -> dict[str, Path]:
+    return {
+        "preferences": root / "user_data/preferences.json",
+        **{key: root / "ext_data" / key / "config.json" for key in _BOARDS},
     }
-    return hashlib.sha256(json.dumps(state, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
-def build_preview(root: Path) -> dict:
-    root = root.resolve()
-    prefs = _read_prefs(root)
+def _task_blockers(root: Path, snapshot: dict[str, bytes | None]) -> list[str]:
+    blockers = []
+    for config_id in _BOARDS:
+        pull = _object(snapshot[config_id]).get("pull")
+        if isinstance(pull, dict) and pull.get("last_status") == "running":
+            blockers.append(f"扩展表 {config_id} 正在运行，请完成后再迁移")
+    for table in FINANCIAL_TABLES:
+        try:
+            status = _object(_read(root / "financial_versions" / table / "status.json"))
+            if "running" in (status.get("state"), status.get("status")):
+                blockers.append("财务同步正在运行，请完成后再迁移")
+        except (OSError, MigrationBlockedError):
+            blockers.append("财务同步状态损坏，无法确认是否有任务运行")
+    return blockers
+
+
+def _preview(root: Path, snapshot: dict[str, bytes | None]) -> dict:
+    prefs = _object(snapshot["preferences"])
+    gx = _read(root / "ext_data/ext_gn_gx/config.json")
     actions = []
     retained = []
-    blockers = []
+    blockers = _task_blockers(root, snapshot)
 
     for key, old in prefs.items():
+        if (key in DEFAULT_ROUTES or key == CALENDAR_KEY) and old is not None and not isinstance(old, str):
+            raise MigrationBlockedError("数据源偏好格式无效")
         if key in _MIGRATABLE and old in _OLD:
             actions.append({"type": "preference", "key": key, "from": old, "to": "ifind"})
         elif key in DEFAULT_ROUTES and old in _OLD:
@@ -115,45 +159,41 @@ def build_preview(root: Path) -> dict:
             "from": prefs[CALENDAR_KEY], "to": "ifind",
         })
 
-    store = ExtConfigStore(root)
     for config_id, board_type in _BOARDS.items():
-        path = root / "ext_data" / config_id / "config.json"
-        if not path.exists():
+        if snapshot[config_id] is None:
             retained.append({"config_id": config_id, "reason": "deleted_or_not_created"})
             continue
-        config = store.get(config_id)
-        if config is None or config.pull is None:
+        config = _object(snapshot[config_id])
+        if config.get("id") != config_id or not isinstance(config.get("pull"), dict):
             blockers.append(f"扩展配置 {config_id} 损坏或缺少拉取配置")
             continue
-        if config_id == "ext_gn_ths" and (root / "ext_data" / "ext_gn_gx" / "config.json").is_file():
+        if config_id == "ext_gn_ths" and gx is not None:
             retained.append({"config_id": config_id, "reason": "gx_concept_retired"})
             continue
-        if config.pull.last_status == "running":
-            blockers.append(f"扩展表 {config_id} 正在运行，请完成后再迁移")
-        if config.pull.collector == "ifind.boards":
+        if config["pull"].get("collector") == "ifind.boards":
             continue
-        if _recipe(config.pull) == _factory_recipe(config_id):
+        if _matches_factory(config_id, config):
             actions.append({
                 "type": "ext_pull", "config_id": config_id,
                 "from": "fuyao_factory", "to": "ifind.boards", "board_type": board_type,
+                "timeout_seconds": 120,
             })
         else:
             retained.append({"config_id": config_id, "reason": "custom_or_changed_recipe"})
 
-    financial_status = root / "financial_versions" / "income" / "status.json"
-    if financial_status.is_file():
-        try:
-            if json.loads(financial_status.read_text(encoding="utf-8")).get("status") == "running":
-                blockers.append("财务同步正在运行，请完成后再迁移")
-        except (OSError, ValueError):
-            blockers.append("财务同步状态损坏，无法确认是否有任务运行")
-
-    if actions:
-        with _workspace(root):
-            if not ifind_available():
-                blockers.append("iFinD refresh token 未配置或当前不可用")
-
-    revision = _revision(prefs, root)
+    if any(action.get("key") == "adj_factor_provider" for action in actions):
+        for name in (*provider_routing._FACTORS, *provider_routing._HISTORY):
+            _checked(root / name)
+        if provider_routing.factor_history_present(root):
+            blockers.append("已有复权历史，请先在设置页执行复权因子切源迁移")
+    if actions and (reason := _provider_blocker(root)):
+        blockers.append(reason)
+    state = {
+        "root": str(root), "actions": actions, "retained": retained, "blockers": blockers,
+        "files": {name: _digest(data) if data is not None else None
+                  for name, data in {**snapshot, "gx": gx}.items()},
+    }
+    revision = _digest(json.dumps(state, sort_keys=True).encode())
     return {
         "revision": revision,
         "actions": actions,
@@ -164,26 +204,120 @@ def build_preview(root: Path) -> dict:
     }
 
 
-def _last_job(root: Path) -> dict | None:
-    path = root / "ifind_migrations" / "last.json"
+def _snapshot(root: Path) -> dict[str, bytes | None]:
+    return {name: _read(path) for name, path in _targets(root).items()}
+
+
+def build_preview(root: Path) -> dict:
+    root = _root(root)
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, OSError, ValueError):
-        return None
+        last = _object(_read(root / "ifind_migrations/last.json"))
+        preview = _preview(root, _snapshot(root))
+        if last.get("status") == "running":
+            preview["blockers"].append("迁移中断，请停服后使用原 revision 再次执行以恢复备份")
+            preview["recovery_revision"] = last.get("previous_revision")
+        return preview
+    except OSError:
+        raise MigrationBlockedError("无法读取迁移工作区") from None
 
 
-def apply_migration(root: Path, expected_revision: str) -> dict:
-    root = root.resolve()
-    last = _last_job(root)
-    current_revision = _revision(_read_prefs(root), root)
+def _changes(snapshot: dict[str, bytes | None], actions: list[dict]) -> dict[str, str]:
+    changed = {}
+    for action in actions:
+        if action["type"] == "preference":
+            prefs = changed.setdefault("preferences", _object(snapshot["preferences"]))
+            prefs[action["key"]] = action["to"]
+        else:
+            name = action["config_id"]
+            config = _object(snapshot[name])
+            pull = PullConfig(
+                collector=action["to"], collector_params={"board_type": action["board_type"]},
+                timeout_seconds=action["timeout_seconds"],
+            ).to_dict()
+            config["pull"].update({key: value for key, value in pull.items() if key not in _NON_RECIPE})
+            changed[name] = config
+    return {name: json.dumps(value, ensure_ascii=False, indent=2) for name, value in changed.items()}
+
+
+def _replace_bytes(path: Path, data: bytes) -> None:
+    with tempfile.NamedTemporaryFile(dir=_checked(path.parent), delete=False) as stream:
+        try:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        except OSError:
+            stream.close()
+            Path(stream.name).unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(stream.name, _checked(path))
+    finally:
+        Path(stream.name).unlink(missing_ok=True)
+
+
+def _write(path: Path, text: str) -> None:
+    _checked(path)
+    temporary = _checked(path.with_suffix(path.suffix + ".tmp"))
+    if temporary.exists():
+        _replace_bytes(path, text.replace("\n", os.linesep).encode())
+    else:
+        atomic_write_text(path, text, mode=0o600, durable=True)
+
+
+def _record(path: Path, document: dict) -> None:
+    _write(path, json.dumps(document, ensure_ascii=False, indent=2))
+
+
+def _restore(root: Path, journal: dict) -> dict:
+    if blockers := _task_blockers(root, _snapshot(root)):
+        raise MigrationBlockedError("；".join(blockers))
+    targets = _targets(root)
+    job_id = journal.get("job_id")
+    files = journal.get("files")
+    if (
+        not isinstance(job_id, str) or not re.fullmatch("[0-9a-f]{32}", job_id)
+        or journal.get("workspace") != _digest(os.fsencode(root))
+        or not isinstance(files, dict) or not files or not files.keys() <= targets.keys()
+    ):
+        raise MigrationBlockedError("迁移恢复记录无效，请人工核对")
+    job = _checked(root / "ifind_migrations" / job_id)
+    restore = {}
+    for name, hashes in files.items():
+        backup = _read(job / "previous" / f"{name}.json")
+        if backup is None or not isinstance(hashes, dict) or _digest(backup) != hashes.get("before"):
+            raise MigrationBlockedError("迁移备份缺失或已变更，请人工核对")
+        path = targets[name]
+        current = _read(path)
+        if current == backup:
+            continue
+        if current is None or _digest(current) != hashes.get("after"):
+            raise MigrationBlockedError("迁移后配置已变更，停止恢复以保留用户修改")
+        restore[path] = backup
+    for path, backup in restore.items():
+        _replace_bytes(path, backup)
+    result = {"job_id": job_id, "status": "rolled_back"}
+    _record(job / "status.json", result)
+    _record(job.parent / "last.json", result)
+    return result
+
+
+def _apply(root: Path, expected_revision: str) -> dict:
+    last_path = root / "ifind_migrations/last.json"
+    last = _object(_read(last_path))
+    if last.get("status") == "running":
+        if expected_revision != last.get("previous_revision"):
+            raise MigrationBlockedError("存在未完成的迁移，请使用原 revision 恢复")
+        return _restore(root, last)
+
+    snapshot = _snapshot(root)
+    preview = _preview(root, snapshot)
     if (
         last and last.get("status") == "complete"
         and last.get("previous_revision") == expected_revision
-        and last.get("revision") == current_revision
+        and last.get("revision") == preview["revision"]
     ):
         return {"status": "already_applied", "job_id": last.get("job_id")}
 
-    preview = build_preview(root)
     if preview["blockers"]:
         raise MigrationBlockedError("；".join(preview["blockers"]))
     if expected_revision != preview["revision"]:
@@ -192,82 +326,79 @@ def apply_migration(root: Path, expected_revision: str) -> dict:
         return {"status": "no_changes", "revision": preview["revision"]}
 
     job_id = uuid.uuid4().hex
-    job_dir = root / "ifind_migrations" / job_id
+    job_dir = _checked(last_path.parent / job_id)
     previous = job_dir / "previous"
-    previous.mkdir(parents=True)
-    prefs_path = _prefs_path(root)
-    if prefs_path.exists():
-        (previous / "preferences.json").write_bytes(prefs_path.read_bytes())
-    board_paths = {
-        action["config_id"]: root / "ext_data" / action["config_id"] / "config.json"
-        for action in preview["actions"] if action["type"] == "ext_pull"
+    targets = _targets(root)
+    changes = _changes(snapshot, preview["actions"])
+    job_dir.mkdir(mode=0o700, parents=True)
+    previous.mkdir(mode=0o700)
+    journal = {
+        "job_id": job_id, "status": "running", "previous_revision": expected_revision,
+        "workspace": _digest(os.fsencode(root)), "files": {},
     }
-    for config_id, path in board_paths.items():
-        (previous / f"{config_id}.json").write_bytes(path.read_bytes())
-    atomic_write_text(job_dir / "plan.json", json.dumps(preview, ensure_ascii=False, indent=2))
-
+    for name, text in changes.items():
+        original = snapshot[name]
+        if original is None:
+            raise MigrationBlockedError("迁移目标缺失")
+        with _checked(previous / f"{name}.json").open("xb") as stream:
+            stream.write(original)
+            stream.flush()
+            os.fsync(stream.fileno())
+        journal["files"][name] = {
+            "before": _digest(original), "after": _digest(text.replace("\n", os.linesep).encode()),
+        }
+    _record(job_dir / "plan.json", preview)
+    _record(last_path, journal)
     try:
-        with _workspace(root), preferences.mutation():
-            updates = {
-                action["key"]: "ifind"
-                for action in preview["actions"] if action["type"] == "preference"
-            }
-            if updates:
-                preferences.save(updates)
-            store = ExtConfigStore(root)
-            for action in preview["actions"]:
-                if action["type"] != "ext_pull":
-                    continue
-                config = store.get(action["config_id"])
-                if config is None or config.pull is None:
-                    raise MigrationBlockedError("迁移期间扩展配置消失或损坏")
-                old_pull = config.pull
-                new_pull = copy.deepcopy(old_pull)
-                defaults = PullConfig()
-                for key in _recipe(old_pull):
-                    setattr(new_pull, key, getattr(defaults, key))
-                new_pull.collector = "ifind.boards"
-                new_pull.collector_params = {"board_type": action["board_type"]}
-                config.pull = new_pull
-                store.upsert(config)
-    except Exception:  # noqa: BLE001 - restore any partial migration write before reporting failure
-        if prefs_path.exists() and (previous / "preferences.json").exists():
-            prefs_path.write_bytes((previous / "preferences.json").read_bytes())
-        for config_id, path in board_paths.items():
-            path.write_bytes((previous / f"{config_id}.json").read_bytes())
-        preferences._invalidate_cache()
-        atomic_write_text(job_dir / "status.json", json.dumps({"status": "rolled_back"}))
+        if _preview(root, _snapshot(root))["revision"] != expected_revision:
+            raise MigrationBlockedError("迁移期间配置已变更")
+        for name, text in changes.items():
+            if _read(targets[name]) != snapshot[name]:
+                raise MigrationBlockedError("迁移期间配置已变更")
+            _write(targets[name], text)
+        written = _snapshot(root)
+        for name, hashes in journal["files"].items():
+            data = written[name]
+            if data is None or _digest(data) != hashes["after"]:
+                raise MigrationBlockedError("迁移目标已变更，停止提交")
+        current = _preview(root, written)
+        if current["blockers"] or current["actions"] or _provider_blocker(root):
+            raise MigrationBlockedError("迁移后核验失败")
+        manifest = {
+            "job_id": job_id, "status": "complete", "previous_revision": expected_revision,
+            "revision": current["revision"], "action_count": len(preview["actions"]),
+        }
+        _record(job_dir / "status.json", manifest)
+        _record(last_path, manifest)
+    except (OSError, MigrationBlockedError, ValueError, RuntimeError):
+        _restore(root, journal)
         raise MigrationBlockedError("迁移执行失败，已恢复备份配置") from None
+    return {**manifest, "status": "applied"}
 
-    current = build_preview(root)
-    manifest = {
-        "job_id": job_id,
-        "status": "complete",
-        "previous_revision": expected_revision,
-        "revision": current["revision"],
-        "action_count": len(preview["actions"]),
-    }
-    atomic_write_text(job_dir / "status.json", json.dumps(manifest, ensure_ascii=False, indent=2))
-    atomic_write_text(root / "ifind_migrations" / "last.json", json.dumps(manifest, ensure_ascii=False, indent=2))
-    return {
-        "status": "applied", "job_id": job_id,
-        "previous_revision": expected_revision, "revision": current["revision"],
-        "action_count": len(preview["actions"]),
-    }
+
+def apply_migration(root: Path, expected_revision: str) -> dict:
+    try:
+        return _apply(_root(root), expected_revision)
+    except OSError:
+        raise MigrationBlockedError("迁移读写失败，请保持停服并检查备份及恢复记录") from None
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="iFinD 定向迁移预览与离线执行")
+    parser = argparse.ArgumentParser(description="iFinD 定向迁移，仅限停服后的独占工作区。中断后以原 revision 重试恢复。")
     parser.add_argument("--data-dir", required=True, type=Path)
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--expected-revision")
     args = parser.parse_args(argv)
     if args.apply and not args.expected_revision:
         parser.error("--apply 必须同时提供 --expected-revision")
-    if args.apply:
-        result = apply_migration(args.data_dir, args.expected_revision)
-    else:
-        result = build_preview(args.data_dir)
+    try:
+        if args.apply:
+            result = apply_migration(args.data_dir, args.expected_revision)
+        else:
+            result = build_preview(args.data_dir)
+    except MigrationBlockedError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 

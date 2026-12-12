@@ -218,6 +218,8 @@ def fetch_adj_factors(
 
     batches = chunked(list(dict.fromkeys(symbols)), _BATCH_SIZE)
     events = []
+    failure_status = None
+    failure_kind = None
     try:
         for index, batch in enumerate(batches, 1):
             payload = request("basic_data_service", {
@@ -233,7 +235,13 @@ def fetch_adj_factors(
                 on_chunk_done(index, len(batches))
         check_cancel()
         return pl.DataFrame(events, schema=_SCHEMA, orient="row").sort(["symbol", "trade_date"])
-    except (IFindError, DecimalException, OverflowError):
+    except IFindError as error:
+        failure_status = error.status_code
+        failure_kind = error.kind
+    except (DecimalException, OverflowError):
         pass
     # Do not chain parsing or upstream errors containing untrusted request/response details.
-    raise ProviderRequestError("iFinD 复权因子查询失败，请检查授权、历史范围及累计因子覆盖")
+    wrapped = ProviderRequestError("iFinD 复权因子查询失败，请检查授权、历史范围及累计因子覆盖")
+    wrapped.status_code = failure_status
+    wrapped.error_kind = failure_kind
+    raise wrapped

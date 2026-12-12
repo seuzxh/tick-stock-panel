@@ -468,7 +468,7 @@ class EngineJobManager:
                         task["native_data"] = (
                             selected.plan.extension is not None
                             or (source.kind == "tsp_daily" and source.expected_provider == "tdxquant")
-                            or (source.kind == "tsp_factors" and source.expected_provider == "baostock")
+                            or (source.kind == "tsp_factors" and source.expected_provider in ("baostock", "ifind"))
                         )
                     last_progress = [0.0, None]
 

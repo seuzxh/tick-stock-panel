@@ -111,8 +111,8 @@ def check_factor_route(expected):
         or not custom_sources.provider_has_dataset(expected, "adj_factor")
     ):
         raise DailySourceError(ErrorCode.SOURCE_UNAVAILABLE, "所选除权因子来源不可用，请检查数据源配置和依赖")
-    if expected == "baostock" and not custom_sources.is_builtin(expected):
-        raise DailySourceError(ErrorCode.UNSUPPORTED_CAPABILITY, "研究除权因子仅支持内置 BaoStock 适配器")
+    if expected in {"baostock", "ifind"} and not custom_sources.is_builtin(expected):
+        raise DailySourceError(ErrorCode.UNSUPPORTED_CAPABILITY, "研究除权因子仅支持内置适配器")
 
 
 def open_factor_source(store, source):
@@ -128,6 +128,10 @@ def open_factor_source(store, source):
         from .bao_factors import BaoFactorObservation
 
         return BaoFactorObservation(source, now=lambda: datetime.now(UTC))
+    if source.expected_provider == "ifind":
+        from .ifind_factors import IFindFactorObservation
+
+        return IFindFactorObservation(source, now=lambda: datetime.now(UTC))
     if source.expected_provider in ("fuyao", "tdxquant"):
         return _bundled_source(source, factors=True)
     handle = custom_sources.get_provider(source.expected_provider)

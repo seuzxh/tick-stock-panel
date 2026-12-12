@@ -486,6 +486,7 @@ uv run --extra dev python -m ruff check app/plugins/<your_plugin>/ tests/test_<y
 
 - **`backend/app/plugins/ifind/`** — 同花顺 iFinD 正式 HTTP API，无需额外运行时。只声明 `adj_factor`，另保留独立的 A 股日历，不声明行情或财务数据集。设置页 Key 探测校验日历权限，因子权限与历史覆盖在同步时校验。
   - 沪深股票提供价格复权，不提供 ETF、指数、北交所或现金和股份变动。直接请求含不支持标的时整批拒绝。调度使用 `supports_adj_factor` 报告未覆盖标的，其他证券仍按已选来源同步。
+  - 内置研究引擎可通过 `tsp_factors` 使用同一 af2 价格链，独立记录 `ifind.cn.af2-price.*` 定义、观察时间与最新重建知识口径；不生成公司行为或历史版本。同名外部插件不能使用这条内置适配器。
   - 以 `ths_listed_date_stock` 验证上市边界，日历取得交易日及前锚，仅将 `ths_af2_stock` 相邻累计值变化换成三列事件比。上市前明确不适用或完整稳定序列可以为空；上市后的覆盖或权限不足明确失败，`start_time=None` 不缩成最近五年。所有批次通过后才返回供既有同步层一次发布。
   - 价格因子不能用于模拟盘股数变更。旧源可空明细不继承，新源因子合并不能自动撤销已消失的旧事件，不代表历史版本。接口、数值、来源边界见 [iFinD 价格复权证据](ifind-factor-evidence.md)。
 - **`backend/app/plugins/fuyao/`** — 同花顺官方 REST 数据源(runtime: none, 纯 HTTP 零依赖)

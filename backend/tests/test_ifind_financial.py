@@ -171,6 +171,61 @@ def test_history_stops_at_eight_valid_reports_per_symbol(mock_http):
     assert mock_http.refreshes == [True]
 
 
+def test_history_returns_one_to_seven_periods_only_after_full_empty_scan(mock_http):
+    valid_periods = {"20260930", "20260630", "20260331"}
+
+    def respond(_request, symbols, period):
+        return response(report(SH, period, absent=period not in valid_periods))
+
+    with mock_http.connect(respond) as client:
+        frame = provider.Provider(client=client).get_financials("balance_sheet", [SH], latest_only=False)
+
+    assert frame.height == 3
+    assert set(frame["period_end"]) == {"2026-09-30", "2026-06-30", "2026-03-31"}
+    assert len(requested_periods(mock_http)) == 20
+
+
+def test_history_all_explicitly_empty_reports_returns_empty(mock_http):
+    def respond(_request, symbols, period):
+        return response(report(SH, period, absent=True))
+
+    with mock_http.connect(respond) as client:
+        frame = provider.Provider(client=client).get_financials("balance_sheet", [SH], latest_only=False)
+
+    assert frame.is_empty()
+    assert len(requested_periods(mock_http)) == 20
+
+
+def test_history_missing_disclosure_invalidates_previously_collected_periods(mock_http):
+    valid_periods = {"20260930", "20260630", "20260331", "20251231", "20250930", "20250630", "20250331"}
+
+    def respond(_request, symbols, period):
+        if period in valid_periods:
+            return response(report(SH, period))
+        group = report(SH, period)
+        group["table"][DISCLOSURE] = [None]
+        return response(group)
+
+    with mock_http.connect(respond) as client, pytest.raises(IFindError):
+        provider.Provider(client=client).get_financials("balance_sheet", [SH], latest_only=False)
+
+    assert len(requested_periods(mock_http)) == 8
+
+
+def test_permission_error_does_not_publish_partial_history(mock_http):
+    valid_periods = {"20260930", "20260630", "20260331", "20251231", "20250930", "20250630", "20250331"}
+
+    def respond(_request, symbols, period):
+        if period in valid_periods:
+            return response(report(SH, period))
+        return httpx.Response(403, json={"errorcode": 0})
+
+    with mock_http.connect(respond) as client, pytest.raises(IFindError):
+        provider.Provider(client=client).get_financials("balance_sheet", [SH], latest_only=False)
+
+    assert len(requested_periods(mock_http)) == 8
+
+
 @pytest.mark.parametrize(("today", "newest", "oldest"), [
     (date(2026, 9, 30), "20260630", "20210930"),
     (date(2026, 10, 1), "20260930", "20211231"),
@@ -314,7 +369,7 @@ def test_quota_does_not_discard_already_complete_batch(mock_http):
     assert len(mock_http.calls) == 2
 
 
-@pytest.mark.parametrize("symbol", ["920185.BJ", "835185.NQ", "510300.SH", "399001.SZ", "600519.sh", "600519"])
+@pytest.mark.parametrize("symbol", ["835185.BJ", "835185.NQ", "510300.SH", "399001.SZ", "600519.sh", "600519"])
 def test_unsupported_symbol_is_rejected_explicitly(mock_http, symbol):
     with (
         mock_http.connect(lambda *_: pytest.fail("unexpected request")) as client,
@@ -322,6 +377,19 @@ def test_unsupported_symbol_is_rejected_explicitly(mock_http, symbol):
     ):
         provider.Provider(client=client).get_financials("balance_sheet", [SH, symbol])
     assert mock_http.refreshes == []
+
+
+def test_current_bj_symbol_uses_same_financial_contract(mock_http):
+    bj = "920185.BJ"
+
+    def respond(_request, symbols, period):
+        return response(report(SH, period), report(bj, period))
+
+    with mock_http.connect(respond) as client:
+        frame = provider.Provider(client=client).get_financials("balance_sheet", [SH, bj])
+
+    assert set(frame["symbol"]) == {SH, bj}
+    assert mock_http.calls[0]["codes"] == f"{SH},{bj}"
 
 
 @pytest.mark.parametrize("table", ["metrics", "shares", "unknown"])
@@ -394,8 +462,13 @@ def test_sync_publishes_only_complete_symbols_with_actual_observation(mock_http,
             return observation.astimezone(tz)
 
     def respond(_request, symbols, period):
-        return response(*(report(s, period, absent=s == SH and not complete and period != "20260930")
-                          for s in symbols))
+        groups = []
+        for symbol in symbols:
+            group = report(symbol, period)
+            if symbol == SH and not complete and period != "20260930":
+                group["table"]["ths_total_assets_stock"] = [True]
+            groups.append(group)
+        return response(*groups)
 
     catalog = tmp_path / "instruments" / "instruments.parquet"
     catalog.parent.mkdir()
@@ -409,7 +482,8 @@ def test_sync_publishes_only_complete_symbols_with_actual_observation(mock_http,
         assert sync.sync_balance_sheet(tmp_path, CapabilitySet()) == 8
         state = sync.table_coverage(tmp_path, "balance_sheet")
         assert (state["state"], state["missing"], state["succeeded"]) == ("partial", [SH], 1)
-        assert len(mock_http.calls) == 20
+        assert len(mock_http.calls) == 8
+        first_run_calls = len(mock_http.calls)
         evidence = load_versions(tmp_path, "balance_sheet")
         assert set(evidence["symbol"]) == {SZ}
         assert set(evidence["observed_at"]) == {observation}
@@ -421,5 +495,5 @@ def test_sync_publishes_only_complete_symbols_with_actual_observation(mock_http,
         assert sync.sync_balance_sheet(tmp_path, CapabilitySet()) == 16
         state = sync.table_coverage(tmp_path, "balance_sheet")
         assert (state["state"], state["missing"], state["succeeded"]) == ("complete", [], 2)
-        assert [call["codes"] for call in mock_http.calls[20:]] == [SH] * 8
+        assert [call["codes"] for call in mock_http.calls[first_run_calls:]] == [SH] * 8
         assert load_versions(tmp_path, "balance_sheet").height == 16

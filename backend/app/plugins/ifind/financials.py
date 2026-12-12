@@ -59,6 +59,7 @@ _INTEREST_BY_FORMAT = {
 _INTEREST_CODES = tuple(_INTEREST_BY_FORMAT.values())
 _DISCLOSURE = "ths_regular_report_actual_dd_stock"
 _SH_SZ_STOCK = re.compile(r"(?:60|68)[0-9]{4}\.SH|(?:00|30)[0-9]{4}\.SZ")
+_CURRENT_BJ_STOCK = re.compile(r"92[0-9]{4}\.BJ")
 _QUARTER_ENDS = ((3, 31), (6, 30), (9, 30), (12, 31))
 _MAX_QUARTERS = 20
 _BATCH_SIZE = 50
@@ -169,13 +170,18 @@ def fetch_financials(
 ) -> pl.DataFrame:
     if table not in _FIELDS:
         raise ValueError("iFinD 暂不支持该财务表")
-    if any(not isinstance(symbol, str) or not _SH_SZ_STOCK.fullmatch(symbol) for symbol in symbols):
-        raise ValueError("iFinD 财务暂不支持沪深 A 股之外的标的")
+    if any(
+        not isinstance(symbol, str)
+        or not (_SH_SZ_STOCK.fullmatch(symbol) or _CURRENT_BJ_STOCK.fullmatch(symbol))
+        for symbol in symbols
+    ):
+        raise ValueError("iFinD 财务暂不支持已验证沪深北代码之外的标的")
     fields = _FIELDS[table]
     required = 1 if latest_only else 8
     active: dict[str, list[dict]] = {symbol: [] for symbol in symbols}
     completed: list[dict] = []
     failure = None
+    scan_finished = False
     try:
         for period in _completed_quarters(as_of):
             if not active:
@@ -206,8 +212,12 @@ def fetch_financials(
                         active[symbol].append(row)
                         if len(active[symbol]) == required:
                             completed.extend(active.pop(symbol))
+        scan_finished = True
     except IFindError as error:
         failure = error
+    if scan_finished:
+        for rows in active.values():
+            completed.extend(rows)
     if failure is not None:
         if not completed:
             raise failure

@@ -1,6 +1,6 @@
 # iFinD A 股财务字段核验
 
-**T06 已核对 Fuyao 的 35 个规范字段。** 资产负债表 7 列、现金流量表 5 列可单独进入 T07 实现和验收。利润表 11 列与最新指标 10 列也有可用样本，`financial_expense` 和 `bps` 需先确认口径。样本相符不等于全市场旧源对账通过。iFinD 仍不声明 `financial`，本次不改 Provider、存储、历史数据或路由。核验日期为 2026-12-11，TSP 基线为 `43c70892`。
+**T06 已核对 Fuyao 的 35 个规范字段。** 资产负债表 7 列、现金流量表 5 列已实现；利润表 11 列与最新指标 10 列有可用样本。`financial_expense` 已决定按报表格式选择一般企业或银行利息科目，`bps` 保留同一交易日价格/PB 推导。样本相符不等于全市场旧源对账通过。iFinD 仍不声明 `financial`，不自动更改存储、历史数据或路由。核验日期为 2026-12-11，TSP 基线为 `43c70892`；T07b 于 2026-12-12 补充分流实现与真实两股最新期验证。
 
 ## 请求、单位和样本
 
@@ -38,7 +38,7 @@
 | `admin_expense` ← `manage_fee` | `ths_manage_fee_stock` | 9,315,650,060.38 元，已核。 |
 | `rd_expense` ← `research_and_development_expenses` | `ths_rad_cost_sum_stock` | 218,375,472.87 元，已核。 |
 | `operating_profit` ← `operating_profit` | `ths_op_stock` | 119,688,579,453.23 元，已核。 |
-| `financial_expense` ← `interest_expenses` | `ths_interest_payout_stock`、`ths_finance_cost_interest_fee_stock`、`ths_financing_expenses_stock` | **待决策**。分别是利息支出、财务费用子项利息费用、全额财务费用，不能混用。见下文。 |
+| `financial_expense` ← `interest_expenses` | `ths_interest_payout_stock`、`ths_finance_cost_interest_fee_stock`、`ths_financing_expenses_stock` | 已决定：按同报告期 `ths_statement_format_stock`，一般企业取财务费用子项利息费用，商业银行取利息支出；其他格式留空。不得混用或取全额财务费用。T07b 已实现并通过茅台、中信银行最新期实测。 |
 | `total_profit` ← `profit_total` | `ths_total_profit_stock` | 119,638,578,194.46 元，已核。 |
 | `income_tax` ← `income_tax_expense` | `ths_income_tax_cost_stock` | 30,303,850,168.56 元，已核。 |
 | `net_income` ← `net_profit` | `ths_np_stock` | 89,334,728,025.90 元，已核，含少数股东损益。 |

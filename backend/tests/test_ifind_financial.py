@@ -34,6 +34,22 @@ CASH_FLOW = {
     "ths_cash_paid_for_assets_stock": ("capex", 4678712053.56),
     "ths_net_increase_in_cce_stock": ("net_cash_change", 19609900305.36),
 }
+INCOME = {
+    "ths_revenue_stock": ("revenue", 170899152276.34),
+    "ths_operating_cost_stock": ("operating_cost", 13789482367.98),
+    "ths_sales_fee_stock": ("selling_expense", 5639300059.49),
+    "ths_manage_fee_stock": ("admin_expense", 9315650060.38),
+    "ths_rad_cost_sum_stock": ("rd_expense", 218375472.87),
+    "ths_op_stock": ("operating_profit", 119688579453.23),
+    "ths_total_profit_stock": ("total_profit", 119638578194.46),
+    "ths_income_tax_cost_stock": ("income_tax", 30303850168.56),
+    "ths_np_stock": ("net_income", 89334728025.90),
+    "ths_np_atoopc_stock": ("net_income_attributable", 86228146421.62),
+    "ths_basic_eps_stock": ("basic_eps", 68.64),
+}
+STATEMENT_FORMAT = "ths_statement_format_stock"
+BANK_INTEREST = "ths_interest_payout_stock"
+GENERAL_INTEREST = "ths_finance_cost_interest_fee_stock"
 SH, SZ = "600519.SH", "000001.SZ"
 
 
@@ -83,6 +99,16 @@ def report(symbol, period, fields=BALANCE, *, absent=False, **overrides):
 
 def response(*groups):
     return {"errorcode": 0, "tables": list(groups)}
+
+
+def income_report(symbol, period, *, statement_format="一般企业", general=14474584.09, bank=105127802.03):
+    group = report(symbol, period, INCOME)
+    group["table"].update({
+        STATEMENT_FORMAT: [statement_format],
+        GENERAL_INTEREST: [general],
+        BANK_INTEREST: [bank],
+    })
+    return group
 
 
 def requested_periods(mock_http):
@@ -298,7 +324,7 @@ def test_unsupported_symbol_is_rejected_explicitly(mock_http, symbol):
     assert mock_http.refreshes == []
 
 
-@pytest.mark.parametrize("table", ["income", "metrics", "shares", "unknown"])
+@pytest.mark.parametrize("table", ["metrics", "shares", "unknown"])
 def test_unsupported_table_is_rejected_explicitly(mock_http, table):
     with (
         mock_http.connect(lambda *_: pytest.fail("unexpected request")) as client,
@@ -306,6 +332,50 @@ def test_unsupported_table_is_rejected_explicitly(mock_http, table):
     ):
         provider.Provider(client=client).get_financials(table, [SH])
     assert mock_http.refreshes == []
+
+
+def test_income_mapping_selects_interest_by_statement_format(mock_http):
+    def respond(_request, symbols, period):
+        return response(
+            income_report(SH, period),
+            income_report(SZ, period, statement_format="商业银行", general=None),
+        )
+
+    with mock_http.connect(respond) as client:
+        frame = provider.Provider(client=client).get_financials("income", [SH, SZ])
+
+    rows = {row["symbol"]: row for row in frame.to_dicts()}
+    assert rows[SH]["financial_expense"] == 14474584.09
+    assert rows[SZ]["financial_expense"] == 105127802.03
+    assert rows[SH]["revenue"] == 170899152276.34
+    assert rows[SH]["basic_eps"] == 68.64
+    indicators = mock_http.calls[0]["indipara"]
+    assert {"indicator": STATEMENT_FORMAT, "indiparams": ["20260930"]} in indicators
+    assert {"indicator": GENERAL_INTEREST, "indiparams": ["20260930", "1"]} in indicators
+    assert {"indicator": BANK_INTEREST, "indiparams": ["20260930", "1"]} in indicators
+
+
+@pytest.mark.parametrize("statement_format", ["证券公司", "保险公司", None, ""])
+def test_unverified_income_format_keeps_other_fields_and_null_interest(mock_http, statement_format):
+    def respond(_request, symbols, period):
+        return response(income_report(SH, period, statement_format=statement_format))
+
+    with mock_http.connect(respond) as client:
+        frame = provider.Provider(client=client).get_financials("income", [SH])
+
+    row = frame.row(0, named=True)
+    assert row["financial_expense"] is None
+    assert row["net_income"] == 89334728025.90
+
+
+def test_income_unknown_format_still_validates_interest_shape(mock_http):
+    def respond(_request, symbols, period):
+        group = income_report(SH, period, statement_format="证券公司")
+        group["table"][GENERAL_INTEREST] = ["not-a-number"]
+        return response(group)
+
+    with mock_http.connect(respond) as client, pytest.raises(IFindError, match="无效响应"):
+        provider.Provider(client=client).get_financials("income", [SH])
 
 
 def test_empty_input_does_not_request(mock_http):

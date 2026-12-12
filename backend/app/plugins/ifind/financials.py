@@ -16,6 +16,19 @@ logger = logging.getLogger(__name__)
 
 # Mapping and parameter order verified in docs/development/ifind-financial-mapping.md.
 _FIELDS = {
+    "income": {
+        "ths_revenue_stock": "revenue",
+        "ths_operating_cost_stock": "operating_cost",
+        "ths_sales_fee_stock": "selling_expense",
+        "ths_manage_fee_stock": "admin_expense",
+        "ths_rad_cost_sum_stock": "rd_expense",
+        "ths_op_stock": "operating_profit",
+        "ths_total_profit_stock": "total_profit",
+        "ths_income_tax_cost_stock": "income_tax",
+        "ths_np_stock": "net_income",
+        "ths_np_atoopc_stock": "net_income_attributable",
+        "ths_basic_eps_stock": "basic_eps",
+    },
     "balance_sheet": {
         "ths_total_assets_stock": "total_assets",
         "ths_total_current_assets_stock": "total_current_assets",
@@ -33,6 +46,17 @@ _FIELDS = {
         "ths_net_increase_in_cce_stock": "net_cash_change",
     },
 }
+_INCOME_ORDER = (
+    "revenue", "operating_cost", "selling_expense", "admin_expense", "rd_expense",
+    "operating_profit", "financial_expense", "total_profit", "income_tax",
+    "net_income", "net_income_attributable", "basic_eps",
+)
+_STATEMENT_FORMAT = "ths_statement_format_stock"
+_INTEREST_BY_FORMAT = {
+    "一般企业": "ths_finance_cost_interest_fee_stock",
+    "商业银行": "ths_interest_payout_stock",
+}
+_INTEREST_CODES = tuple(_INTEREST_BY_FORMAT.values())
 _DISCLOSURE = "ths_regular_report_actual_dd_stock"
 _SH_SZ_STOCK = re.compile(r"(?:60|68)[0-9]{4}\.SH|(?:00|30)[0-9]{4}\.SZ")
 _QUARTER_ENDS = ((3, 31), (6, 30), (9, 30), (12, 31))
@@ -49,16 +73,22 @@ def _completed_quarters(as_of: date) -> Iterator[date]:
 
 
 def _request_period(
-    client: IFindClient, symbols: list[str], period: date, fields: dict[str, str],
+    client: IFindClient, symbols: list[str], period: date, fields: dict[str, str], table: str,
 ) -> dict:
     report_date = period.strftime("%Y%m%d")
     # Size the request around a single period. iFinD reuses the same response keys
     # for indicators with different parameters and would overwrite earlier periods.
+    indicators = list(fields)
+    if table == "income":
+        indicators.extend((*_INTEREST_CODES, _STATEMENT_FORMAT))
     body = {
         "codes": ",".join(symbols),
         "indipara": [
-            *({"indicator": code, "indiparams": [report_date, "1"]} for code in fields),
-            {"indicator": _DISCLOSURE, "indiparams": [report_date]},
+            {
+                "indicator": code,
+                "indiparams": [report_date] if code in {_STATEMENT_FORMAT, _DISCLOSURE} else [report_date, "1"],
+            }
+            for code in [*indicators, _DISCLOSURE]
         ],
     }
     # Wait on the shared process-local schedule even at the start of a new call.
@@ -97,12 +127,22 @@ def _amount(value) -> float | None:
     raise IFindError("response")
 
 
-def _report(symbol: str, table, period: date, fields: dict[str, str], as_of: date) -> dict | None:
+def _report(
+    symbol: str, table, period: date, fields: dict[str, str], as_of: date, statement_table: str,
+) -> dict | None:
     if not isinstance(table, dict):
         raise IFindError("response")
     amounts = {field: _amount(_single_value(table, code)) for code, field in fields.items()}
+    interest = {}
+    statement_format = None
+    if statement_table == "income":
+        interest = {code: _amount(_single_value(table, code)) for code in _INTEREST_CODES}
+        statement_format = _single_value(table, _STATEMENT_FORMAT)
+        if statement_format is not None and not isinstance(statement_format, str):
+            raise IFindError("response")
     disclosed = _single_value(table, _DISCLOSURE)
-    if all(value is None for value in amounts.values()):
+    all_amounts = [*amounts.values(), *interest.values()]
+    if all(value is None for value in all_amounts):
         if disclosed is None:
             return None
         raise IFindError("response")
@@ -114,6 +154,10 @@ def _report(symbol: str, table, period: date, fields: dict[str, str], as_of: dat
         raise IFindError("response") from None
     if not period <= announced <= as_of:
         raise IFindError("response")
+    if statement_table == "income":
+        interest_code = _INTEREST_BY_FORMAT.get(statement_format)
+        amounts["financial_expense"] = interest.get(interest_code) if interest_code else None
+        amounts = {name: amounts[name] for name in _INCOME_ORDER}
     return {
         "symbol": symbol, "period_end": period.isoformat(), "announce_date": announced.isoformat(),
         **amounts,
@@ -138,7 +182,7 @@ def fetch_financials(
                 break
             for batch in chunked(list(active), _BATCH_SIZE):
                 try:
-                    tables = _request_period(client, batch, period, fields)
+                    tables = _request_period(client, batch, period, fields, table)
                 except IFindError as error:
                     if (
                         error.kind in ("business", "configuration")
@@ -152,7 +196,7 @@ def fetch_financials(
                     continue
                 for symbol in batch:
                     try:
-                        row = _report(symbol, tables.get(symbol), period, fields, as_of)
+                        row = _report(symbol, tables.get(symbol), period, fields, as_of, table)
                     except IFindError as error:
                         failure = error
                         # An unverified newer period invalidates this whole symbol snapshot.
@@ -170,4 +214,5 @@ def fetch_financials(
         logger.warning("iFinD 财务 %s 部分标的待补（%s）", table, failure)
     if not completed:
         return pl.DataFrame()
-    return pl.DataFrame(completed, schema_overrides=dict.fromkeys(fields.values(), pl.Float64))
+    output_fields = _INCOME_ORDER if table == "income" else tuple(fields.values())
+    return pl.DataFrame(completed, schema_overrides=dict.fromkeys(output_fields, pl.Float64))

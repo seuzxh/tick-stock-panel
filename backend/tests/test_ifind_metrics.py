@@ -165,3 +165,28 @@ def test_permission_rejection_stops_all_outer_batches(mock_http, monkeypatch, tm
 
     assert len(mock_http.calls) == 1
     assert sync.table_coverage(tmp_path, "income")["state"] == "failed"
+
+
+def test_second_batch_refusal_stops_all_tables_and_preserves_snapshot(mock_http, monkeypatch, tmp_path):
+    symbols = [f"600{index:03d}.SH" for index in range(101)]
+    catalog = tmp_path / "instruments" / "instruments.parquet"
+    catalog.parent.mkdir()
+    pl.DataFrame({"symbol": symbols}).write_parquet(catalog)
+    previous = tmp_path / "financials/metrics/part.parquet"
+    previous.parent.mkdir(parents=True)
+    pl.DataFrame({"symbol": ["000001.SZ"], "period_end": ["2024-12-31"], "bps": [2.0]}).write_parquet(previous)
+    original = previous.read_bytes()
+
+    def respond(request, batch, period):
+        if len(mock_http.calls) == 1:
+            return response(*(income_report(symbol, period) for symbol in batch))
+        return {"errorcode": -4400}
+
+    with mock_http.connect(respond) as client:
+        adapter = provider.Provider(client=client)
+        monkeypatch.setattr(registry, "require_provider", lambda _: adapter)
+        monkeypatch.setattr(preferences, "get_financial_provider", lambda: adapter.name)
+        assert sync.sync_all(tmp_path, CapabilitySet()) == {}
+    assert len(mock_http.calls) == 2
+    assert previous.read_bytes() == original
+    assert sync.table_coverage(tmp_path, "metrics")["state"] == "failed"

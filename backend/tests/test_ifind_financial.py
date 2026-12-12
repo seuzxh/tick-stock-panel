@@ -355,7 +355,7 @@ def test_permission_or_quota_stops_later_requests(mock_http, status, errorcode):
     assert len(mock_http.calls) == 1
 
 
-def test_quota_does_not_discard_already_complete_batch(mock_http):
+def test_quota_after_completed_batch_stops_fetch(mock_http):
     symbols = [f"600{i:03d}.SH" for i in range(101)]
 
     def respond(_request, chunk, period):
@@ -363,9 +363,9 @@ def test_quota_does_not_discard_already_complete_batch(mock_http):
             return {"errorcode": -4400}
         return response(*(report(s, period) for s in chunk))
 
-    with mock_http.connect(respond) as client:
-        frame = provider.Provider(client=client).get_financials("balance_sheet", symbols)
-    assert frame["symbol"].to_list() == symbols[:50]
+    with mock_http.connect(respond) as client, pytest.raises(IFindError) as error:
+        provider.Provider(client=client).get_financials("balance_sheet", symbols)
+    assert error.value.error_code == -4400
     assert len(mock_http.calls) == 2
 
 

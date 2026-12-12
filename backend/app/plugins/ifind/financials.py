@@ -181,43 +181,32 @@ def fetch_financials(
     active: dict[str, list[dict]] = {symbol: [] for symbol in symbols}
     completed: list[dict] = []
     failure = None
-    scan_finished = False
-    try:
-        for period in _completed_quarters(as_of):
-            if not active:
-                break
-            for batch in chunked(list(active), _BATCH_SIZE):
-                try:
-                    tables = _request_period(client, batch, period, fields, table)
-                except IFindError as error:
-                    if (
-                        error.kind in ("business", "configuration")
-                        or error.status_code in (401, 403, 429)
-                    ):
-                        # Without documented recovery for a rejection, stop this fetch.
-                        raise
-                    failure = error
-                    for symbol in batch:
-                        del active[symbol]
-                    continue
+    for period in _completed_quarters(as_of):
+        if not active:
+            break
+        for batch in chunked(list(active), _BATCH_SIZE):
+            try:
+                tables = _request_period(client, batch, period, fields, table)
+            except IFindError as error:
+                if error.kind in ("business", "configuration") or error.status_code in (401, 403, 429):
+                    raise
+                failure = error
                 for symbol in batch:
-                    try:
-                        row = _report(symbol, tables.get(symbol), period, fields, as_of, table)
-                    except IFindError as error:
-                        failure = error
-                        # An unverified newer period invalidates this whole symbol snapshot.
-                        del active[symbol]
-                        continue
-                    if row is not None:
-                        active[symbol].append(row)
-                        if len(active[symbol]) == required:
-                            completed.extend(active.pop(symbol))
-        scan_finished = True
-    except IFindError as error:
-        failure = error
-    if scan_finished:
-        for rows in active.values():
-            completed.extend(rows)
+                    del active[symbol]
+                continue
+            for symbol in batch:
+                try:
+                    row = _report(symbol, tables.get(symbol), period, fields, as_of, table)
+                except IFindError as error:
+                    failure = error
+                    del active[symbol]
+                    continue
+                if row is not None:
+                    active[symbol].append(row)
+                    if len(active[symbol]) == required:
+                        completed.extend(active.pop(symbol))
+    for rows in active.values():
+        completed.extend(rows)
     if failure is not None:
         if not completed:
             raise failure

@@ -2,7 +2,9 @@
 
 import re
 from datetime import date, datetime
+from typing import ClassVar
 
+from app.data_providers import custom
 from app.data_providers.base import ProviderRequestError
 from app.data_providers.rate_limits import chunked, sleep_between_batches
 from app.extensions import ExtCollector, ExtCollectorResult
@@ -26,10 +28,18 @@ _INDICATORS = {
     ),
 }
 _BATCH_SIZE = 100
-_SYMBOL = re.compile(r"[0-9]{6}\.(?:SH|SZ|BJ)")
+_SYMBOL = re.compile(r"(?:60|68)[0-9]{4}\.SH|(?:00|30)[0-9]{4}\.SZ|92[0-9]{4}\.BJ")
 
 
 class BoardCollector(ExtCollector):
+    default_mode = "snapshot"
+    default_fields = tuple(
+        {"name": name, "dtype": "string", "label": name}
+        for name in ("symbol", "code", "股票代码", "股票简称", *_VALUE_COLUMNS.values())
+    )
+    params_schema: ClassVar = {
+        "board_type": {"type": "string", "label": "板块类型（industry 行业 / concept 概念）", "default": "industry"},
+    }
     label = "iFinD 同花顺板块"
     description = "按股票目录生成同花顺二级行业或概念指数标签，整批成功后替换当日快照。"
 
@@ -74,12 +84,12 @@ class BoardCollector(ExtCollector):
             if observed_day != target_date or not isinstance(code, str) or not isinstance(name, str) or not name:
                 raise IFindError("response")
             code = code.upper()
-            if code in result:
+            if not re.fullmatch(r"[0-9]{6}\.TI", code) or code in result or not name.strip():
                 raise IFindError("response")
             result[code] = name
         if not result:
             raise IFindError("response")
-        return sorted(result.items())
+        return list(result.items())
 
     def _groups(self, payload: dict, symbols: list[str]) -> dict[str, dict]:
         tables = payload.get("tables")
@@ -104,11 +114,22 @@ class BoardCollector(ExtCollector):
         if not isinstance(values, list) or len(values) != 1:
             raise IFindError("response")
         value = values[0]
-        if value is None:
+        if value == "":
             return []
         if not isinstance(value, str):
             raise IFindError("response")
-        return [part.strip() for part in value.split(",") if part.strip()]
+        parts = [part.strip() for part in value.split(",")]
+        if not all(parts):
+            raise IFindError("response")
+        return parts
+
+    @staticmethod
+    def _source():
+        try:
+            provider = custom.get_bundled_provider("ifind")
+        except ValueError:
+            raise ProviderRequestError("内置 iFinD 不可用，请检查数据源设置") from None
+        return provider, provider.generation
 
     def collect(self, context) -> ExtCollectorResult:
         board_type = context.params.get("board_type")
@@ -125,6 +146,7 @@ class BoardCollector(ExtCollector):
             raise ProviderRequestError("本地股票简称不完整，已停止板块快照")
 
         owned = self._client is None
+        source = self._source() if owned else None
         client = self._client or IFindClient()
         try:
             directory = self._directory(client, board_type, context.target_date)
@@ -132,10 +154,12 @@ class BoardCollector(ExtCollector):
             name_indicator, code_indicator, level = _INDICATORS[board_type]
             labels = {}
             for batch in chunked(sorted(symbols), _BATCH_SIZE):
-                indicators = [
-                    {"indicator": name_indicator, "indiparams": [level, context.target_date.isoformat()] if level else [context.target_date.isoformat()]},
-                    {"indicator": code_indicator, "indiparams": [level, context.target_date.isoformat()] if level else [context.target_date.isoformat()]},
-                ]
+                if owned and self._source() != source:
+                    raise ProviderRequestError("iFinD 数据源已变更，请重新采集")
+                params = [context.target_date.isoformat()]
+                if level:
+                    params.insert(0, level)
+                indicators = [{"indicator": code, "indiparams": params} for code in (name_indicator, code_indicator)]
                 payload = self._request(client, "basic_data_service", {
                     "codes": ",".join(batch), "indipara": indicators,
                 })
@@ -160,7 +184,7 @@ class BoardCollector(ExtCollector):
                 selected = labels[symbol]
                 if not selected:
                     continue
-                value = separator.join(name for code, name in directory if code in selected)
+                value = separator.join(dict.fromkeys(name for code, name in directory if code in selected))
                 rows.append({
                     "股票代码": symbol,
                     "股票简称": str(names[symbol]).strip(),
@@ -168,6 +192,8 @@ class BoardCollector(ExtCollector):
                     "code": symbol.split(".", 1)[0],
                     value_column: value,
                 })
+            if owned and self._source() != source:
+                raise ProviderRequestError("iFinD 数据源已变更，请重新采集")
             return ExtCollectorResult(
                 rows=tuple(rows),
                 allow_empty=True,

@@ -97,23 +97,24 @@ def test_concept_rows_join_with_semicolon_and_empty_relations_are_omitted():
     def handler(endpoint, body):
         if endpoint == "data_pool":
             payload = directory_payload()
-            payload["tables"][0]["table"]["p03291_f003"] = ["种植业与林业", "白酒"]
+            for column in payload["tables"][0]["table"].values():
+                column.reverse()
             return payload
         return bd_payload(
             {"thscode": "600519.SH", "table": {
-                "ths_the_ths_concept_index_stock": ["白酒,种植业与林业"],
-                "ths_the_ths_concept_index_code_stock": ["881273,881101"],
+                "ths_the_ths_concept_index_stock": ["种植业与林业,白酒"],
+                "ths_the_ths_concept_index_code_stock": ["881101,881273"],
             }},
             {"thscode": "000713.SZ", "table": {
-                "ths_the_ths_concept_index_stock": [None],
-                "ths_the_ths_concept_index_code_stock": [None],
+                "ths_the_ths_concept_index_stock": [""],
+                "ths_the_ths_concept_index_code_stock": [""],
             }},
         )
 
     result = BoardCollector(FakeClient(handler)).collect(context("concept"))
 
     assert len(result.rows) == 1
-    assert result.rows[0]["所属概念"] == "种植业与林业;白酒"
+    assert result.rows[0]["所属概念"] == "白酒;种植业与林业"
 
 
 @pytest.mark.parametrize("failure", [
@@ -151,7 +152,7 @@ def test_empty_universe_is_rejected_but_valid_empty_relations_publish_empty():
         if endpoint == "data_pool":
             return directory_payload()
         return bd_payload(
-            group("600519.SH", None, None), group("000713.SZ", "", ""),
+            group("600519.SH", "", ""), group("000713.SZ", "", ""),
         )
 
     result = BoardCollector(FakeClient(handler)).collect(context())
@@ -205,3 +206,62 @@ def test_builtin_collector_config_survives_startup_without_enabling(tmp_path):
     assert saved.pull.collector == "ifind.boards"
     assert saved.pull.url == ""
     assert saved.pull.enabled is False
+
+
+def test_registered_collector_publishes_only_complete_current_catalog(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+
+    from app.data_providers import custom
+    from app.extensions import loader
+    from app.services.ext_data import PullConfig
+    from app.services.ext_presets import get_preset
+    from app.services.ext_pull import fetch_and_ingest
+
+    monkeypatch.setattr(loader, "_custom_module_names", lambda: ["app.custom.ifind_boards"])
+    registry, failures = loader.configure_backend_extensions(FastAPI())
+    assert not failures
+    collector = registry.get_ext_collector("ifind.boards").implementation
+    assert collector.default_mode == "snapshot"
+    assert collector.params_schema["board_type"]["default"] == "industry"
+    config = get_preset("ext_hy_ths")
+    config.pull = PullConfig(collector="ifind.boards", collector_params={"board_type": "industry"})
+    symbols = ["920185.BJ"]
+    repo = SimpleNamespace(
+        get_instruments=lambda: pl.DataFrame({"symbol": symbols}),
+        get_name_map=lambda requested: {symbol: "贝特瑞" for symbol in requested},
+    )
+    state = SimpleNamespace(extension_registry=registry, repo=repo)
+    handle = SimpleNamespace(generation=0)
+    monkeypatch.setattr(custom, "get_bundled_provider", lambda name: handle)
+    client = FakeClient(lambda endpoint, body: directory_payload() if endpoint == "data_pool" else
+                        bd_payload(group(symbols[0], "白酒", "881273")))
+    monkeypatch.setattr("app.plugins.ifind.boards.IFindClient", lambda: client)
+
+    def pull():
+        return asyncio.run(fetch_and_ingest(config, tmp_path, DAY, app_state=state))
+
+    assert pull().status == "success"
+    [snapshot] = tmp_path.rglob("*.parquet")
+    original = snapshot.read_bytes()
+    symbols[0] = "835185.BJ"
+    with pytest.raises(ProviderRequestError):
+        pull()
+    assert len(client.calls) == 2
+    assert snapshot.read_bytes() == original
+    symbols[0] = "920185.BJ"
+
+    def unavailable(name):
+        raise ValueError("unavailable")
+
+    monkeypatch.setattr(custom, "get_bundled_provider", unavailable)
+    with pytest.raises(ProviderRequestError):
+        pull()
+    assert len(client.calls) == 2
+    assert snapshot.read_bytes() == original
+
+
+def test_unknown_nulls_do_not_clear_board_snapshot():
+    client = FakeClient(lambda endpoint, body: directory_payload() if endpoint == "data_pool" else
+                        bd_payload(*(group(symbol, None, None) for symbol in SYMBOLS)))
+    with pytest.raises(ProviderRequestError):
+        BoardCollector(client).collect(context())

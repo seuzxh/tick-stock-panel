@@ -144,7 +144,7 @@ test('calendar selection persists separately, keeps unavailable selection visibl
   api.dataSources.mockResolvedValue({ builtin: [], plugins: [
     { name: 'fuyao', display_name: 'Fuyao', datasets: [], available: false },
     { name: 'baostock', display_name: 'BaoStock', datasets: ['adj_factor'], available: true },
-    { name: 'ifind', origin: 'builtin', display_name: 'iFinD', datasets: [], available: true, runtime: 'none', api_key_env: 'IFIND_API_KEY' },
+    { name: 'ifind', origin: 'builtin', display_name: 'iFinD', datasets: ['adj_factor', 'financial'], available: true, runtime: 'none', api_key_env: 'IFIND_API_KEY' },
   ], custom: [], errors: [] })
   api.capabilityMatrix.mockResolvedValue({ capabilities: [] })
   api.updateTradingCalendar.mockRejectedValueOnce(new Error('无权限')).mockImplementation(async provider => {
@@ -165,10 +165,11 @@ test('calendar selection persists separately, keeps unavailable selection visibl
     await vi.waitFor(() => expect(select()?.value).toBe('fuyao'))
     expect(select().selectedOptions[0].textContent).toContain('不可用')
     expect(api.updateTradingCalendar).not.toHaveBeenCalled()
-    expect([...node.querySelectorAll('button')].filter(button => button.textContent === '套用')).toHaveLength(1)
+    expect([...node.querySelectorAll('button')].filter(button => button.textContent === '套用')).toHaveLength(2)
     const ifindCard = [...node.querySelectorAll('span')].find(span => span.textContent === 'iFinD')
     await act(async () => ifindCard?.click())
     expect(node.querySelector('input[aria-label="iFinD Refresh Token"]')).not.toBeNull()
+    expect(node.textContent).toContain('交易日历、复权因子、财务和板块')
     await change('baostock')
     await vi.waitFor(() => expect(node.textContent).toContain('无权限'))
     expect(select().value).toBe('fuyao')

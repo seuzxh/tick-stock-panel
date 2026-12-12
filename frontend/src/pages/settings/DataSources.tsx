@@ -423,7 +423,7 @@ export function PluginKeyConfig({ plugin }: { plugin: PluginDataSourceItem }) {
 
       <p className="text-xs text-secondary leading-relaxed mb-4">
         {isIfind
-          ? '填写 iFinD 官方提供的 Refresh Token，应用会换取临时令牌查询交易日历。环境变量可作为后备配置。'
+          ? '填写 iFinD 官方提供的 Refresh Token，用于查询交易日历、复权因子、财务和板块。保存时只检测日历权限，其他权限在取数时验证。'
           : '向该数据源官方申请 API Key。Key 保存在本地，验证和取数时发送给该数据源用于认证。环境变量可作为后备配置。'}
       </p>
 

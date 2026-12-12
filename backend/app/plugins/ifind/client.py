@@ -21,6 +21,7 @@ _DATA_URLS = {
     "get_trade_dates": _API + "/get_trade_dates",
     "basic_data_service": _API + "/basic_data_service",
     "date_sequence": _API + "/date_sequence",
+    "data_pool": _API + "/data_pool",
 }
 _INVALID_ACCESS_TOKEN = -1302
 

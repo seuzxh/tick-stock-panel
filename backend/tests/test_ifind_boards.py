@@ -1,0 +1,207 @@
+import asyncio
+from datetime import date
+from types import SimpleNamespace
+
+import polars as pl
+import pytest
+
+from app.data_providers.base import ProviderRequestError
+from app.plugins.ifind.boards import BoardCollector
+
+
+@pytest.fixture(autouse=True)
+def no_board_sleep(monkeypatch):
+    monkeypatch.setattr("app.plugins.ifind.boards.sleep_between_batches", lambda *args: None)
+
+DAY = date(2026, 12, 10)
+SYMBOLS = ["600519.SH", "000713.SZ"]
+NAMES = {"600519.SH": "贵州茅台", "000713.SZ": "国投丰乐"}
+DIRECTORY = [
+    ("881273.TI", "白酒"),
+    ("881101.TI", "种植业与林业"),
+]
+
+
+def directory_payload():
+    ordered = list(reversed(DIRECTORY))
+    return {"errorcode": 0, "tables": [{"table": {
+        "p03291_f001": ["2026/12/10"] * 2,
+        "p03291_f002": [code for code, _ in ordered],
+        "p03291_f003": [name for _, name in ordered],
+        "p03291_f004": [name for _, name in ordered],
+    }}]}
+
+
+def bd_payload(*groups):
+    return {"errorcode": 0, "tables": list(groups)}
+
+
+def group(symbol, names, codes):
+    return {"thscode": symbol, "table": {
+        "ths_the_ths_industry_stock": [names],
+        "ths_royalflush_industry_index_code_stock": [codes],
+    }}
+
+
+class FakeClient:
+    def __init__(self, handler):
+        self.handler = handler
+        self.calls = []
+
+    def request(self, endpoint, body):
+        self.calls.append((endpoint, body))
+        return self.handler(endpoint, body)
+
+    def close(self):
+        pass
+
+
+def context(board_type="industry", symbols=None):
+    symbols = SYMBOLS if symbols is None else symbols
+    market = SimpleNamespace(
+        get_stock_symbols=lambda: set(symbols),
+        get_name_map=lambda requested: {symbol: NAMES.get(symbol, symbol) for symbol in symbols},
+        get_excluded_non_stock_symbols=lambda: set(),
+    )
+    return SimpleNamespace(
+        target_date=DAY, config_id="ext_hy_ths", params={"board_type": board_type}, market=market,
+    )
+
+
+def test_industry_rows_use_canonical_schema_and_directory_order():
+    def handler(endpoint, body):
+        if endpoint == "data_pool":
+            return directory_payload()
+        return bd_payload(
+            group("000713.SZ", "种植业与林业", "881101"),
+            group("600519.SH", "白酒", "881273"),
+        )
+
+    result = BoardCollector(FakeClient(handler)).collect(context())
+
+    assert result.replace_partition is True
+    assert result.allow_empty is True
+    assert result.rows == (
+        {
+            "股票代码": "000713.SZ", "股票简称": "国投丰乐", "symbol": "000713.SZ",
+            "code": "000713", "所属同花顺行业": "种植业与林业",
+        },
+        {
+            "股票代码": "600519.SH", "股票简称": "贵州茅台", "symbol": "600519.SH",
+            "code": "600519", "所属同花顺行业": "白酒",
+        },
+    )
+
+
+def test_concept_rows_join_with_semicolon_and_empty_relations_are_omitted():
+    def handler(endpoint, body):
+        if endpoint == "data_pool":
+            payload = directory_payload()
+            payload["tables"][0]["table"]["p03291_f003"] = ["种植业与林业", "白酒"]
+            return payload
+        return bd_payload(
+            {"thscode": "600519.SH", "table": {
+                "ths_the_ths_concept_index_stock": ["白酒,种植业与林业"],
+                "ths_the_ths_concept_index_code_stock": ["881273,881101"],
+            }},
+            {"thscode": "000713.SZ", "table": {
+                "ths_the_ths_concept_index_stock": [None],
+                "ths_the_ths_concept_index_code_stock": [None],
+            }},
+        )
+
+    result = BoardCollector(FakeClient(handler)).collect(context("concept"))
+
+    assert len(result.rows) == 1
+    assert result.rows[0]["所属概念"] == "种植业与林业;白酒"
+
+
+@pytest.mark.parametrize("failure", [
+    "missing_group", "duplicate_group", "unknown_code", "name_mismatch", "half_empty",
+])
+def test_invalid_relationships_fail_without_partial_rows(failure):
+    def handler(endpoint, body):
+        if endpoint == "data_pool":
+            return directory_payload()
+        first = group("600519.SH", "白酒", "881273")
+        second = group("000713.SZ", "种植业与林业", "881101")
+        if failure == "missing_group":
+            return bd_payload(first)
+        if failure == "duplicate_group":
+            return bd_payload(first, first)
+        if failure == "unknown_code":
+            first["table"]["ths_royalflush_industry_index_code_stock"] = ["999999"]
+        if failure == "name_mismatch":
+            first["table"]["ths_the_ths_industry_stock"] = ["其他行业"]
+        if failure == "half_empty":
+            first["table"]["ths_the_ths_industry_stock"] = [None]
+        return bd_payload(first, second)
+
+    with pytest.raises(ProviderRequestError):
+        BoardCollector(FakeClient(handler)).collect(context())
+
+
+def test_empty_universe_is_rejected_but_valid_empty_relations_publish_empty():
+    with pytest.raises(ProviderRequestError):
+        BoardCollector(FakeClient(lambda *_: pytest.fail("network"))).collect(
+            context(symbols=[]),
+        )
+
+    def handler(endpoint, body):
+        if endpoint == "data_pool":
+            return directory_payload()
+        return bd_payload(
+            group("600519.SH", None, None), group("000713.SZ", "", ""),
+        )
+
+    result = BoardCollector(FakeClient(handler)).collect(context())
+    assert result.rows == ()
+    assert result.allow_empty is True
+
+
+def test_active_collector_with_empty_url_is_not_retired_factory_shell():
+    from app.services.ext_data import PullConfig
+    from app.services.ext_presets import _is_retired_factory_pull
+
+    pull = PullConfig(url="", collector="ifind.boards")
+    assert not _is_retired_factory_pull("ext_hy_ths", pull)
+    assert not _is_retired_factory_pull("ext_gn_ths", pull)
+
+
+def test_snapshot_replaces_departed_rows_and_writes_typed_empty(tmp_path):
+    from app.services.ext_data import rows_to_parquet
+    from app.services.ext_presets import get_preset
+
+    config = get_preset("ext_hy_ths")
+    old_rows = [
+        {"股票代码": symbol, "股票简称": NAMES[symbol], "所属同花顺行业": "旧行业"}
+        for symbol in SYMBOLS
+    ]
+    rows_to_parquet(old_rows, config, tmp_path, DAY, replace_partition=True)
+    rows_to_parquet(old_rows[:1], config, tmp_path, DAY, replace_partition=True)
+    files = list(tmp_path.rglob("*.parquet"))
+    assert len(files) == 1
+    assert pl.read_parquet(files[0])["symbol"].to_list() == [SYMBOLS[0]]
+
+    rows_to_parquet([], config, tmp_path, DAY, allow_empty=True, replace_partition=True)
+    empty = pl.read_parquet(files[0])
+    assert empty.is_empty()
+    assert {"symbol", "code", "股票代码", "股票简称", "所属同花顺行业"} <= set(empty.columns)
+
+
+def test_builtin_collector_config_survives_startup_without_enabling(tmp_path):
+    from app.services.ext_data import ExtConfigStore, PullConfig
+    from app.services.ext_presets import ensure_builtin_presets, get_preset
+
+    config = get_preset("ext_hy_ths")
+    config.pull = PullConfig(url="", collector="ifind.boards", enabled=False)
+    store = ExtConfigStore(tmp_path)
+    store.upsert(config)
+
+    asyncio.run(ensure_builtin_presets(tmp_path))
+    asyncio.run(ensure_builtin_presets(tmp_path))
+
+    saved = store.get("ext_hy_ths")
+    assert saved.pull.collector == "ifind.boards"
+    assert saved.pull.url == ""
+    assert saved.pull.enabled is False

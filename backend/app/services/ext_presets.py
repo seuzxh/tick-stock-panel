@@ -204,6 +204,8 @@ def _is_retired_factory_pull(config_id: str, pull: PullConfig | None) -> bool:
     """
     if pull is None:
         return True
+    if (pull.collector or "").strip():
+        return False
     url = (pull.url or "").strip()
     if not url:
         return True   # 空 URL 的空壳配置: 由出厂空壳演进而来, 需补齐

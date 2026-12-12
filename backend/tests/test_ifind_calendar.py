@@ -114,22 +114,22 @@ def test_timeout_is_not_closed():
         assert calendar.trading_day_on(START) is None
 
 
-def test_bundled_calendar_exposes_only_price_factors_without_startup_request(monkeypatch):
+def test_bundled_ifind_exposes_verified_datasets_without_startup_request(monkeypatch):
     monkeypatch.setattr(loader, "_PROVIDERS", {})
     monkeypatch.setattr(loader, "_PLUGIN_STATUS", {})
     monkeypatch.setattr(IFindClient, "_send", lambda *_: pytest.fail("startup made network request"))
 
     loader.load_bundled_manifest("ifind")
     assert custom.is_custom_provider("ifind")
-    assert set(custom.get_provider("ifind").config.datasets) == {"adj_factor"}
+    assert set(custom.get_provider("ifind").config.datasets) == {"adj_factor", "financial"}
     [status] = custom.list_plugins()
-    assert status["available"] is True and status["datasets"] == ["adj_factor"]
+    assert status["available"] is True and status["datasets"] == ["adj_factor", "financial"]
     matrix = build_capability_matrix({"daily_data_provider": "gxquotes"})
     assert {
         row["id"]
         for row in matrix["capabilities"]
         if any(entry["name"] == "ifind" for entry in row["candidates"] + row["pending"])
-    } == {"adj_factor"}
+    } == {"adj_factor", "financial"}
     monkeypatch.delenv("IFIND_API_KEY")
     loader.load_bundled_manifest("ifind")
     assert not custom.is_custom_provider("ifind")
@@ -178,7 +178,7 @@ def test_key_save_probes_candidate_then_preserves_previous_on_failure(monkeypatc
 
         accepted = save("valid-fixture-key")
         assert accepted["ok"] and accepted["plugin_available"]
-        assert accepted["plugin"]["datasets"] == ["adj_factor"]
+        assert accepted["plugin"]["datasets"] == ["adj_factor", "financial"]
         assert secrets_store.load()["ifind_api_key"] == "valid-fixture-key"
         assert "access-valid-fixture-key" not in secrets_store.file_path().read_text()
 
@@ -288,7 +288,7 @@ def test_delete_corrupt_ifind_http_config_only_without_route_reference(ifind_set
     result = ifind_settings_client.delete("/api/settings/data-sources/ifind")
     assert result.status_code == 200, result.json()
     assert not path.exists()
-    assert set(custom.get_bundled_provider("ifind").config.datasets) == {"adj_factor"}
+    assert set(custom.get_bundled_provider("ifind").config.datasets) == {"adj_factor", "financial"}
     assert ifind_settings_client.post("/api/settings/data-sources", json=_HTTP_SOURCE).status_code == 400
     assert ifind_settings_client.delete("/api/settings/data-sources/ifind").status_code == 400
 

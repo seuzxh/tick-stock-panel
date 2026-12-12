@@ -12,6 +12,7 @@ from .client import IFindClient, IFindError
 from .credentials import get_refresh_token
 from .factors import fetch_adj_factors, supports_adj_factor
 from .financials import fetch_financials
+from .metrics import fetch_metrics
 
 # This is the shared A-share calendar in TSP, not a cross-market calendar.
 _A_SHARE_MARKET = "212001"
@@ -42,7 +43,7 @@ class Provider:
     name = "ifind"
 
     def __init__(self, *, client: IFindClient | None = None, cancel: Event | None = None):
-        self.config = SimpleNamespace(datasets={"adj_factor": None})
+        self.config = SimpleNamespace(datasets={"adj_factor": None, "financial": None})
         self._client = client if client is not None else IFindClient()
         self._cancel = cancel
 
@@ -65,6 +66,12 @@ class Provider:
         self, table: str, symbols: list[str], latest_only: bool = True,
     ) -> pl.DataFrame:
         """Fetch statement data through the internal adapter."""
+        if table == "shares":
+            return pl.DataFrame()
+        if table == "metrics":
+            return fetch_metrics(
+                self._client, symbols, as_of=cn_today(), trading_days=self.trading_days,
+            )
         return fetch_financials(
             self._client, table, symbols, latest_only=latest_only, as_of=cn_today(),
         )

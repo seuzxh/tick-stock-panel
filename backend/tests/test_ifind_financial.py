@@ -392,13 +392,19 @@ def test_current_bj_symbol_uses_same_financial_contract(mock_http):
     assert mock_http.calls[0]["codes"] == f"{SH},{bj}"
 
 
-@pytest.mark.parametrize("table", ["metrics", "shares", "unknown"])
+@pytest.mark.parametrize("table", ["unknown"])
 def test_unsupported_table_is_rejected_explicitly(mock_http, table):
     with (
         mock_http.connect(lambda *_: pytest.fail("unexpected request")) as client,
         pytest.raises(ValueError, match=r"不支持.*财务表"),
     ):
         provider.Provider(client=client).get_financials(table, [SH])
+    assert mock_http.refreshes == []
+
+
+def test_shares_returns_empty_and_preserves_existing_storage(mock_http):
+    with mock_http.connect(lambda *_: pytest.fail("unexpected request")) as client:
+        assert provider.Provider(client=client).get_financials("shares", [SH]).is_empty()
     assert mock_http.refreshes == []
 
 

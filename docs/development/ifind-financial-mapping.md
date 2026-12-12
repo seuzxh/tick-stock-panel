@@ -89,7 +89,7 @@ Fuyao 先找各股最新利润表，再用同报告期查询指标，`latest_onl
 | `operating_cash_to_revenue` ← `operating_cash_flow_net_divide_income` | `ths_ncf_from_oa_to_revenue_stock` `D` | 54.1042 个百分点，已核。冰轮 2024 中报 −7.7197，中信银行 2026 中报 211.1253。保留负值和大于 100% 的值。 |
 | `inventory_turnover` ← `inventory_turnover_ratio` | `ths_inventory_turnover_stock` `D` | 0.2737 次，已核，保留原次值、不乘 100、不默认为年化。中信银行样本为 null。 |
 | `eps_basic` ← 最新利润表 `basic_eps` | 复用 `ths_basic_eps_stock` `D,C` | 68.64 元/股，已核。与 `income.basic_eps` 用同一值、同一报告期。 |
-| `bps` ← 快照 `last_price / pb_mrq` | `ths_bps_stock` `D,C`，另实测 `ths_pb_mrq_stock` `TD` 与 `ths_close_price_stock` `TD,T,RD` | **待决策**。报表 BPS 为 185.5647 元/股，和最新估值反推不是同一契约。 |
+| `bps` ← 快照 `last_price / pb_mrq` | `ths_bps_stock` `D,C`，另实测 `ths_pb_mrq_stock` `TD` 与 `ths_close_price_stock` `TD,T,RD` | 已决定保留价格/PB 推导；T08 使用同一已结束交易日并记录 `bps_valuation_date`。直接报表 BPS 与该契约不等价，不用于兜底。 |
 
 按同一交易日算 `原始收盘 / PB(MRQ)`，2025-06-27 茅台得 205.666530，对应已披露 2025Q1 的 205.6665 元/股；中信银行是 12.642321 对 12.64。2026-12-10 用已披露 2026Q3 对比，是茅台 216.949630 对 216.9496、中信银行 13.632021 对 13.63。现有茅台 2026 中报旧测试用 `1297.4 / 6.455055`，近似 iFinD 固定报告期的 200.9898。这些近似只支持样本，不证明除权、回购、增发、停牌或两快照异步时的分母相同。Fuyao 更没有保证所有估值项同时更新。最小兼容方案是另验同证券、同一时间基准的原始价/PB：检查两腿时间、报告期、零值/空值和股本变动，失败则只留空 BPS。若改用正式报告期 BPS，应先批准口径变化并回归 `pb_latest`，禁止悄悄替代。上述 iFinD 日收盘复核不等同于验证实时估值快照。[Fuyao 估值时间与 MRQ 说明](https://fuyao.aicubes.cn/docs/api-reference/valuations/) · [旧 BPS 测试](../../backend/tests/test_fuyao_financial.py)
 

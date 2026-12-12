@@ -3,8 +3,8 @@ display_name: iFinD
 runtime: none
 entry: app.plugins.ifind.provider:Provider
 check: app.plugins.ifind.provider:availability
-datasets: [adj_factor]
+datasets: [adj_factor, financial]
 api_key_env: IFIND_API_KEY
-description: 同花顺 iFinD 官方 API，提供中国 A 股共用交易日历与沪深股票价格复权因子，不提供行情或分红明细。
+description: 同花顺 iFinD 官方 API，提供 A 股交易日历、价格复权因子及已核验财务数据，不提供行情或分红明细。
 install_hint: 请填写 iFinD refresh token，或配置环境变量 IFIND_API_KEY。
 homepage: https://quantapi.10jqka.com.cn

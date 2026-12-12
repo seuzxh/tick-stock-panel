@@ -72,6 +72,10 @@ class _Route:
             yield
 
 
+class FinancialSyncAbortedError(ProviderRequestError):
+    pass
+
+
 def financial_available(capset: CapabilitySet, name: str | None = None) -> bool:
     try:
         selected = _Route.capture()
@@ -104,6 +108,15 @@ def _fetch_table(
             df = df.with_columns(pl.lit(datetime.now(UTC)).alias("observed_at"))
         return df
     except Exception as exc:  # noqa: BLE001 - isolate provider failures per batch
+        if (
+            route is not None
+            and route.name == "ifind"
+            and (
+                getattr(exc, "kind", None) in {"business", "configuration"}
+                or getattr(exc, "status_code", None) in {401, 403, 429}
+            )
+        ):
+            raise FinancialSyncAbortedError("iFinD 财务请求被拒绝，已停止本轮同步") from None
         logger.warning("财务 %s %s 请求失败: %s", table, symbols, type(exc).__name__)
         return pl.DataFrame()
 
@@ -263,6 +276,12 @@ def _sync_history_table_for_symbols(
     except (OSError, pl.exceptions.PolarsError):
         done.clear()
         status("failed")
+        raise
+    except FinancialSyncAbortedError:
+        done.clear()
+        status("failed")
+        for path in pending.glob("*.parquet"):
+            path.unlink()
         raise
     except ProviderRequestError:
         logger.warning("财务 %s 已停止，来源或配置已变化", table)

@@ -489,6 +489,7 @@ uv run --extra dev python -m ruff check app/plugins/<your_plugin>/ tests/test_<y
   - 内置研究引擎可通过 `tsp_factors` 使用同一 af2 价格链，独立记录 `ifind.cn.af2-price.*` 定义、观察时间与最新重建知识口径；不生成公司行为或历史版本。同名外部插件不能使用这条内置适配器。
   - 财务提供三表和最新指标；利息按报告期报表格式分流，BPS 由同一交易日不复权收盘价/PB(MRQ) 推导并记录 `bps_valuation_date`。`shares` 返回空以保留已有股本数据，普通报告不是完整 PIT；账户拒绝会停止本轮后续批次和表扫描。
   - `ifind.boards` 扩展采集器提供同花顺二级行业与概念指数标签，参数 `board_type` 为 `industry` 或 `concept`。它复用现有扩展表五列、调度和整批替换，不将开发搜索接口用于生产；旧预设是否迁移由独立迁移预览处理。
+  - 离线迁移入口 `app.services.ifind_migration` 只接受确认后的 revision，备份相关偏好和扩展配置，支持幂等重放与失败恢复。它不会重写历史研究、行情快照或隐式来源，也不替代实际部署的迁移授权。
   - 以 `ths_listed_date_stock` 验证上市边界，日历取得交易日及前锚，仅将 `ths_af2_stock` 相邻累计值变化换成三列事件比。上市前明确不适用或完整稳定序列可以为空；上市后的覆盖或权限不足明确失败，`start_time=None` 不缩成最近五年。所有批次通过后才返回供既有同步层一次发布。
   - 价格因子不能用于模拟盘股数变更。旧源可空明细不继承，新源因子合并不能自动撤销已消失的旧事件，不代表历史版本。接口、数值、来源边界见 [iFinD 价格复权证据](ifind-factor-evidence.md)。
 - **`backend/app/plugins/fuyao/`** — 同花顺官方 REST 数据源(runtime: none, 纯 HTTP 零依赖)

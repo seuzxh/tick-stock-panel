@@ -87,7 +87,7 @@ class IFindFactorObservation(CNFactorObservation):
             "symbol": pl.String, "trade_date": pl.Date, "ex_factor": pl.Float64,
         }:
             raise TiveloError(ErrorCode.CONTRACT_INVALID, "iFinD 除权因子字段无效")
-        rows = factor_rows(frame, set(symbols) if frame.is_empty() else set())
+        rows = factor_rows(frame, set(symbols).difference(frame["symbol"]))
         events = collect_events(rows, symbols, lower, upper, context)
         if self.source.representation == "event_ratio":
             for days in events.values():

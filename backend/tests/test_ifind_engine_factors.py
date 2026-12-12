@@ -8,6 +8,7 @@ from test_engine_routed_daily import factor_input, routed
 from tivelo_contracts.errors import ErrorCode, TiveloError
 from tivelo_data.providers import local_context
 
+from app.config import settings
 from app.data_providers import custom as custom_sources
 from app.data_providers.base import ProviderRequestError
 from app.data_providers.custom import loader
@@ -18,8 +19,18 @@ from app.services.engine_jobs import routed_daily
 from app.services.engine_jobs.routed_daily import open_factor_source
 
 
-def ifind_input(**updates):
-    spec = factor_input(routed()).model_copy(update={
+@pytest.fixture(autouse=True)
+def isolated_route(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(loader, "_PROVIDERS", {})
+    monkeypatch.setattr(loader, "_PLUGIN_STATUS", {})
+    monkeypatch.setattr(preferences, "_cache", None)
+    monkeypatch.setattr(preferences, "_cache_sig", None)
+    monkeypatch.delenv("IFIND_API_KEY", raising=False)
+
+
+def ifind_input(symbols=("600000.SH",), **updates):
+    spec = factor_input(routed(symbols=symbols)).model_copy(update={
         "expected_provider": "ifind",
         "representation": "event_ratio",
         "baseline_date": None,
@@ -45,6 +56,29 @@ def test_open_uses_builtin_ifind_observation(monkeypatch):
 
     assert type(provider).__name__ == "IFindFactorObservation"
     provider.close()
+
+
+def test_mixed_history_confirms_unchanged_stock_without_fabricating_an_event(monkeypatch):
+    enable_ifind_route(monkeypatch)
+    spec = ifind_input(symbols=("600000.SH", "000001.SZ"))
+    observation = open_factor_source(SimpleNamespace(), spec)
+    context = local_context()
+    observation.check_ready(context)
+
+    def verified_events(symbols, lower, upper, asset_type):
+        assert symbols == ["600000.SH", "000001.SZ"]
+        assert (lower, upper) == (date(2025, 7, 1), date(2025, 7, 2))
+        return pl.DataFrame({
+            "symbol": ["600000.SH"], "trade_date": [lower], "ex_factor": [1.25],
+        })
+
+    monkeypatch.setattr(observation.client, "get_adj_factors", verified_events)
+    try:
+        page = observation.fetch(spec.request, None, context)
+        assert page.coverage.completed_units == 2
+        assert [record.instrument_id for record in page.records] == ["security-0"]
+    finally:
+        observation.close()
 
 
 @pytest.mark.parametrize(("selected", "origin", "code"), [

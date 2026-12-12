@@ -24,8 +24,12 @@ DIRECTORY = [
 
 def directory_payload():
     ordered = list(reversed(DIRECTORY))
+    return catalog_payload(ordered)
+
+
+def catalog_payload(ordered):
     return {"errorcode": 0, "tables": [{"table": {
-        "p03291_f001": ["2026/12/10"] * 2,
+        "p03291_f001": ["2026/12/10"] * len(ordered),
         "p03291_f002": [code for code, _ in ordered],
         "p03291_f003": [name for _, name in ordered],
         "p03291_f004": [name for _, name in ordered],
@@ -50,6 +54,15 @@ class FakeClient:
 
     def request(self, endpoint, body):
         self.calls.append((endpoint, body))
+        if endpoint == "data_pool":
+            stock_lists = {
+                "001005010": [*SYMBOLS, "920185.BJ"],
+                "001005345": SYMBOLS,
+                "001005343": ["920185.BJ"],
+            }
+            parent = body["functionpara"]["blockname"]
+            if parent in stock_lists:
+                return catalog_payload([(code, NAMES.get(code, "贝特瑞")) for code in stock_lists[parent]])
         return self.handler(endpoint, body)
 
     def close(self):
@@ -246,7 +259,7 @@ def test_registered_collector_publishes_only_complete_current_catalog(tmp_path, 
     symbols[0] = "835185.BJ"
     with pytest.raises(ProviderRequestError):
         pull()
-    assert len(client.calls) == 2
+    assert len([call for call in client.calls if call[0] == "basic_data_service"]) == 1
     assert snapshot.read_bytes() == original
     symbols[0] = "920185.BJ"
 
@@ -256,7 +269,7 @@ def test_registered_collector_publishes_only_complete_current_catalog(tmp_path, 
     monkeypatch.setattr(custom, "get_bundled_provider", unavailable)
     with pytest.raises(ProviderRequestError):
         pull()
-    assert len(client.calls) == 2
+    assert len([call for call in client.calls if call[0] == "basic_data_service"]) == 1
     assert snapshot.read_bytes() == original
 
 
@@ -265,3 +278,52 @@ def test_unknown_nulls_do_not_clear_board_snapshot():
                         bd_payload(*(group(symbol, None, None) for symbol in SYMBOLS)))
     with pytest.raises(ProviderRequestError):
         BoardCollector(client).collect(context())
+
+
+def test_only_same_day_active_local_stocks_and_target_concepts():
+    def handler(endpoint, body):
+        if endpoint == "data_pool":
+            if body["functionpara"]["blockname"] == "081001109004":
+                return catalog_payload([("883436.TI", "周期")])
+            return catalog_payload([("885929.TI", "专精特新")])
+        assert body["codes"] == "600519.SH"
+        return bd_payload({"thscode": "600519.SH", "table": {
+            "ths_the_ths_concept_index_stock": ["周期,专精特新"],
+            "ths_the_ths_concept_index_code_stock": ["883436.TI,885929.TI"],
+        }})
+
+    result = BoardCollector(FakeClient(handler)).collect(context("concept", ["600519.SH", "000004.SZ"]))
+    assert [row["所属概念"] for row in result.rows] == ["专精特新"]
+    assert "本地独有 1" in result.message and "官方独有 2" in result.message
+
+
+@pytest.mark.parametrize("omitted", ["000713.SZ", "920185.BJ"])
+def test_truncated_active_catalog_does_not_confirm_exits(omitted):
+    local = [*SYMBOLS, "920185.BJ"]
+
+    class Truncated(FakeClient):
+        def request(self, endpoint, body):
+            if endpoint == "data_pool" and body["functionpara"]["blockname"] == "001005010":
+                return catalog_payload([(code, NAMES.get(code, "贝特瑞")) for code in local if code != omitted])
+            return super().request(endpoint, body)
+
+    client = Truncated(lambda endpoint, body: directory_payload() if endpoint == "data_pool" else
+                       pytest.fail("目录截断时不应进入成员请求"))
+    with pytest.raises(ProviderRequestError):
+        BoardCollector(client).collect(context(symbols=local))
+
+
+@pytest.mark.parametrize("extra", [[("883436.TI", "错名")], [("883443.TI", "其他")]])
+def test_unknown_concept_is_not_assumed_to_be_a_special_index(extra):
+    def handler(endpoint, body):
+        if endpoint == "data_pool":
+            if body["functionpara"]["blockname"] == "081001109004":
+                return catalog_payload(extra)
+            return directory_payload()
+        return bd_payload({"thscode": "600519.SH", "table": {
+            "ths_the_ths_concept_index_stock": ["周期"],
+            "ths_the_ths_concept_index_code_stock": ["883436.TI"],
+        }})
+
+    with pytest.raises(ProviderRequestError):
+        BoardCollector(FakeClient(handler)).collect(context("concept", ["600519.SH"]))

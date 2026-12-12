@@ -17,6 +17,11 @@ _PARENTS = {
     "industry": "081001109001001",
     "concept": "081001109008",
 }
+_SPECIAL_INDICES = "081001109004"
+_ALL_A = "001005010"
+_SH_SZ = "001005345"
+_BEIJING = "001005343"
+_INDEX = re.compile(r"[0-9]{6}\.TI")
 _VALUE_COLUMNS = {"industry": "所属同花顺行业", "concept": "所属概念"}
 _SEPARATORS = {"industry": "-", "concept": ";"}
 _INDICATORS = {
@@ -50,12 +55,12 @@ class BoardCollector(ExtCollector):
         sleep_between_batches(1, _RPM)
         return client.request(endpoint, body)
 
-    def _directory(self, client, board_type: str, target_date: date) -> list[tuple[str, str]]:
+    def _directory(self, client, parent: str, target_date: date) -> dict[str, str]:
         payload = self._request(client, "data_pool", {
             "reportname": "p03291",
             "functionpara": {
                 "date": target_date.strftime("%Y%m%d"),
-                "blockname": _PARENTS[board_type],
+                "blockname": parent,
                 "iv_type": "allcontract",
             },
             "outputpara": "p03291_f001,p03291_f002,p03291_f003,p03291_f004",
@@ -67,14 +72,15 @@ class BoardCollector(ExtCollector):
         if not isinstance(table, dict):
             raise IFindError("response")
         columns = []
-        for field in ("p03291_f001", "p03291_f002", "p03291_f003"):
+        for field in ("p03291_f001", "p03291_f002", "p03291_f003", "p03291_f004"):
             values = table.get(field)
             if not isinstance(values, list) or not values:
                 raise IFindError("response")
             columns.append(values)
-        dates, codes, names = columns
-        if not len(dates) == len(codes) == len(names):
+        dates, codes, names, aliases = columns
+        if not len(dates) == len(codes) == len(names) == len(aliases):
             raise IFindError("response")
+        pattern = _SYMBOL if parent in {_ALL_A, _SH_SZ, _BEIJING} else _INDEX
         result = {}
         for observed, code, name in zip(dates, codes, names, strict=True):
             try:
@@ -84,12 +90,25 @@ class BoardCollector(ExtCollector):
             if observed_day != target_date or not isinstance(code, str) or not isinstance(name, str) or not name:
                 raise IFindError("response")
             code = code.upper()
-            if not re.fullmatch(r"[0-9]{6}\.TI", code) or code in result or not name.strip():
+            if not pattern.fullmatch(code) or code in result or not name.strip():
                 raise IFindError("response")
             result[code] = name
         if not result:
             raise IFindError("response")
-        return list(result.items())
+        return result
+
+    def _active_stocks(self, client, day: date, local: set[str]) -> set[str]:
+        active = set(self._directory(client, _ALL_A, day))
+        if not active.intersection(local):
+            raise IFindError("response")
+        if local - active:
+            mainland = set(self._directory(client, _SH_SZ, day))
+            beijing = set(self._directory(client, _BEIJING, day))
+            if mainland != {code for code in active if code.endswith((".SH", ".SZ"))} or (
+                beijing != {code for code in active if code.endswith(".BJ")}
+            ):
+                raise IFindError("response")
+        return active
 
     def _groups(self, payload: dict, symbols: list[str]) -> dict[str, dict]:
         tables = payload.get("tables")
@@ -140,17 +159,18 @@ class BoardCollector(ExtCollector):
         symbols = {symbol.upper() for symbol in symbols if symbol}
         if not symbols or any(not _SYMBOL.fullmatch(symbol) for symbol in symbols):
             raise ProviderRequestError("iFinD 板块采集需要有效的沪深北 A 股目录")
-        names = market.get_name_map(sorted(symbols))
-        missing_names = [symbol for symbol in symbols if not str(names.get(symbol) or "").strip()]
-        if missing_names:
-            raise ProviderRequestError("本地股票简称不完整，已停止板块快照")
-
         owned = self._client is None
         source = self._source() if owned else None
         client = self._client or IFindClient()
         try:
-            directory = self._directory(client, board_type, context.target_date)
-            directory_names = dict(directory)
+            active = self._active_stocks(client, context.target_date, symbols)
+            local_only, official_only = len(symbols - active), len(active - symbols)
+            symbols &= active
+            names = market.get_name_map(sorted(symbols))
+            if any(not str(names.get(symbol) or "").strip() for symbol in symbols):
+                raise ProviderRequestError("本地股票简称不完整，已停止板块快照")
+            directory_names = self._directory(client, _PARENTS[board_type], context.target_date)
+            special = None
             name_indicator, code_indicator, level = _INDICATORS[board_type]
             labels = {}
             for batch in chunked(sorted(symbols), _BATCH_SIZE):
@@ -172,7 +192,12 @@ class BoardCollector(ExtCollector):
                     selected = set()
                     for raw_name, raw_code in zip(raw_names, raw_codes, strict=True):
                         code = raw_code.upper() if raw_code.upper().endswith(".TI") else raw_code.upper() + ".TI"
-                        if code not in directory_names or directory_names[code] != raw_name:
+                        if board_type == "concept" and code not in directory_names:
+                            if special is None:
+                                special = self._directory(client, _SPECIAL_INDICES, context.target_date)
+                            if special.get(code) == raw_name:
+                                continue
+                        if directory_names.get(code) != raw_name:
                             raise IFindError("response")
                         selected.add(code)
                     labels[symbol] = selected
@@ -184,7 +209,7 @@ class BoardCollector(ExtCollector):
                 selected = labels[symbol]
                 if not selected:
                     continue
-                value = separator.join(dict.fromkeys(name for code, name in directory if code in selected))
+                value = separator.join(dict.fromkeys(name for code, name in directory_names.items() if code in selected))
                 rows.append({
                     "股票代码": symbol,
                     "股票简称": str(names[symbol]).strip(),
@@ -198,7 +223,8 @@ class BoardCollector(ExtCollector):
                 rows=tuple(rows),
                 allow_empty=True,
                 replace_partition=True,
-                message=f"iFinD 板块标签覆盖 {len(rows)} 只股票",
+                message=(f"iFinD 板块标签覆盖 {len(rows)} 只股票，交集 {len(symbols)}，"
+                         f"本地独有 {local_only}，官方独有 {official_only}"),
             )
         except (IFindError, TypeError, ValueError, KeyError):
             raise ProviderRequestError("iFinD 板块目录或成员响应不完整，本轮快照未发布") from None

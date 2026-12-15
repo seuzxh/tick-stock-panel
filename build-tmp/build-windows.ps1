@@ -11,18 +11,21 @@ try {
 
     "STEP frontend"
     Push-Location frontend
-    pnpm install --frozen-lockfile 2>&1 | Select-Object -Last 3
+    cmd /c "pnpm install --frozen-lockfile > ..\build-tmp\pnpm-install.log 2>&1"
     if ($LASTEXITCODE) { throw "pnpm install failed" }
-    pnpm build 2>&1 | Select-Object -Last 4
-    if ($LASTEXITCODE) { throw "pnpm build failed" }
+    cmd /c "pnpm build > ..\build-tmp\pnpm-build.log 2>&1"
+    $frontExit = $LASTEXITCODE
+    Get-Content ..\build-tmp\pnpm-build.log -Tail 5
+    if ($frontExit) { throw "pnpm build failed with exit $frontExit" }
+    if (-not (Test-Path dist\index.html)) { throw "frontend dist missing" }
     Pop-Location
 
     "STEP backend deps"
     Push-Location backend
-    uv sync --frozen --no-editable --no-dev --extra desktop --extra open-data --extra legacy-cpu --python 3.12 2>&1 | Select-Object -Last 3
-    if ($LASTEXITCODE) { throw "uv sync failed" }
-    uv pip install "pyinstaller==6.22.3" 2>&1 | Select-Object -Last 2
-    if ($LASTEXITCODE) { throw "pyinstaller install failed" }
+    cmd /c "uv sync --frozen --no-editable --no-dev --extra desktop --extra open-data --extra legacy-cpu --python 3.12 > ..\build-tmp\uv-sync.log 2>&1"
+    if ($LASTEXITCODE) { Get-Content ..\build-tmp\uv-sync.log -Tail 15; throw "uv sync failed" }
+    cmd /c "uv pip install pyinstaller==6.22.3 > ..\build-tmp\uv-pyinstaller.log 2>&1"
+    if ($LASTEXITCODE) { Get-Content ..\build-tmp\uv-pyinstaller.log -Tail 15; throw "pyinstaller install failed" }
     Pop-Location
 
     "STEP engine wheels"
@@ -30,8 +33,8 @@ try {
     New-Item -ItemType Directory -Force -Path $wheelhouse | Out-Null
     Push-Location backend
     foreach ($package in 'tivelo-contracts', 'tivelo-data', 'tivelo-market-cn', 'tivelo-backtest', 'tivelo-extensions') {
-        uv build --wheel --out-dir $wheelhouse "..\packages\$package" 2>&1 | Select-Object -Last 1
-        if ($LASTEXITCODE) { throw "wheel build failed: $package" }
+        cmd /c "uv build --wheel --out-dir $wheelhouse ..\packages\$package > ..\build-tmp\wheel-$package.log 2>&1"
+        if ($LASTEXITCODE) { Get-Content "..\build-tmp\wheel-$package.log" -Tail 12; throw "wheel build failed: $package" }
     }
     $wheels = @(Get-ChildItem $wheelhouse -Filter *.whl)
     "wheel count: $($wheels.Count)"
@@ -43,8 +46,10 @@ try {
     "STEP pyinstaller"
     Push-Location backend
     $env:TIVELO_DESKTOP_WHEELHOUSE = $wheelhouse
-    uv run --no-sync pyinstaller ..\packaging\tsp.spec --noconfirm 2>&1 | Select-Object -Last 3
-    if ($LASTEXITCODE) { throw "pyinstaller failed" }
+    cmd /c "uv run --no-sync pyinstaller ..\packaging\tsp.spec --noconfirm > ..\build-tmp\pyinstaller.log 2>&1"
+    $pyExit = $LASTEXITCODE
+    Get-Content ..\build-tmp\pyinstaller.log -Tail 4
+    if ($pyExit) { throw "pyinstaller failed with exit $pyExit" }
     Pop-Location
 
     "STEP manifest"
@@ -60,8 +65,10 @@ try {
     "STEP installer"
     $iscc = @('C:\Program Files (x86)\Inno Setup 6\ISCC.exe', 'C:\Program Files\Inno Setup 6\ISCC.exe') | Where-Object { Test-Path $_ } | Select-Object -First 1
     if (-not $iscc) { throw "ISCC.exe not found" }
-    & $iscc "/DMyAppVersion=$ver" packaging\tsp.iss 2>&1 | Select-Object -Last 4
-    if ($LASTEXITCODE) { throw "ISCC failed" }
+    & $iscc "/DMyAppVersion=$ver" packaging\tsp.iss *> build-tmp\iscc.log
+    $isccExit = $LASTEXITCODE
+    Get-Content build-tmp\iscc.log -Tail 5
+    if ($isccExit) { throw "ISCC failed with exit $isccExit" }
     $setup = "packaging\Output\TSP-Setup-$ver.exe"
     if (-not (Test-Path $setup)) { throw "installer not produced: $setup" }
 

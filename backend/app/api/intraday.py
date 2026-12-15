@@ -148,6 +148,14 @@ def index_quotes(
     return {"rows": rows, "count": len(rows), "source": "realtime"}
 
 
+@router.get("/style-indices")
+def style_indices():
+    """按需返回当前实时源的风格板块快照，涨跌幅为小数比例。"""
+    from app.services.style_index_service import get_style_indices
+
+    return get_style_indices()
+
+
 @router.get("/trade-details")
 def trade_details(
     symbol: str = Query(pattern=r"^\d{6}\.(SH|SZ|BJ)$"),

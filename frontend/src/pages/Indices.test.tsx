@@ -14,24 +14,33 @@ type MinuteResponse = {
 const fixtures = vi.hoisted(() => ({
   pending: [] as { symbol: string; day: string; resolve: (value: MinuteResponse) => void }[],
   mounts: 0,
+  quotesCalls: [] as (string[] | undefined)[],
+  dailyCalls: [] as string[],
+  minuteCalls: [] as string[],
 }))
 
 vi.mock('@/lib/api', () => ({
   api: {
-    indexQuotes: async () => ({ rows: [] }),
+    indexQuotes: async (symbols?: string[]) => {
+      fixtures.quotesCalls.push(symbols)
+      return { rows: [], count: 0 }
+    },
     indexDaily: async (symbol: string) => ({
+      ...(fixtures.dailyCalls.push(symbol), {}),
       symbol,
       rows: ['2026-09-09', '2026-09-10', '2026-09-11'].map(date => ({
         date, open: 10, high: 12, low: 9, close: 11, volume: 1,
       })),
     }),
     indexMinute: (symbol: string, day: string) => new Promise<MinuteResponse>(resolve => {
+      fixtures.minuteCalls.push(symbol)
       fixtures.pending.push({ symbol, day, resolve })
     }),
   },
 }))
 vi.mock('@/lib/useSharedQueries', () => ({
   useCapabilities: () => ({ data: { capabilities: { 'kline.minute.batch': true } } }),
+  useStyleIndices: () => ({ data: { rows: [], status: 'ok', message: null }, isLoading: false, isError: false }),
 }))
 vi.mock('@/components/charts/LightweightDaily', () => ({
   LightweightDaily: ({ data, onDateClick }: {
@@ -55,6 +64,10 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   fixtures.pending.length = 0
   fixtures.mounts = 0
+  fixtures.quotesCalls.length = 0
+  fixtures.dailyCalls.length = 0
+  fixtures.minuteCalls.length = 0
+  localStorage.clear()
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -92,6 +105,61 @@ async function clickDay(day: string) {
   await act(async () => button!.click())
   await settle()
 }
+
+it('keeps saved style IDs out of ordinary index quotes, daily K-lines and minute queries', async () => {
+  localStorage.setItem('tsp-display-index-selection', JSON.stringify({
+    v: 1, ids: ['gxquotes:style:993001', '399006.SZ'],
+  }))
+  await act(async () => root.render(
+    <MemoryRouter initialEntries={['/indices?view=styles&symbol=gxquotes:style:growth']}>
+      <QueryClientProvider client={client}><Indices /></QueryClientProvider>
+    </MemoryRouter>,
+  ))
+  await settle()
+  expect(fixtures.quotesCalls).toEqual([])
+  expect(fixtures.dailyCalls).toEqual([])
+  expect(fixtures.minuteCalls).toEqual([])
+  expect(host.querySelector('[aria-label="全部 GXQuotes 风格"]')).not.toBeNull()
+})
+
+it('keeps all four core charts available after an empty display selection', async () => {
+  localStorage.setItem('tsp-display-index-selection', JSON.stringify({ v: 1, ids: [] }))
+  await act(async () => root.render(
+    <MemoryRouter initialEntries={['/indices']}><QueryClientProvider client={client}><Indices /></QueryClientProvider></MemoryRouter>,
+  ))
+  await settle()
+  expect(fixtures.quotesCalls).toEqual([['000001.SH', '399001.SZ', '399006.SZ', '000680.SH']])
+  expect(fixtures.dailyCalls).toContain('000001.SH')
+  expect(host.querySelectorAll('aside button')).toHaveLength(4)
+  expect(host.querySelector('[aria-label="已选指数与风格"]')?.className).toContain('max-h-36')
+  expect(host.querySelector('[aria-label="指数行情"]')).not.toBeNull()
+})
+
+it('opens the requested exchange index from a monitoring alert outside the core list', async () => {
+  await act(async () => root.render(
+    <MemoryRouter initialEntries={['/indices?symbol=000300.SH']}>
+      <QueryClientProvider client={client}><Indices /></QueryClientProvider>
+    </MemoryRouter>,
+  ))
+  await settle()
+  expect(fixtures.dailyCalls).toEqual(['000300.SH'])
+  expect(fixtures.minuteCalls).toEqual(['000300.SH'])
+  expect(fixtures.quotesCalls[0]).toContain('000300.SH')
+})
+
+it('rejects a forged style ID in the core chart URL', async () => {
+  localStorage.setItem('tsp-display-index-selection', JSON.stringify({ v: 1, ids: ['gxquotes:style:993001'] }))
+  await act(async () => root.render(
+    <MemoryRouter initialEntries={['/indices?symbol=gxquotes:style:993001']}>
+      <QueryClientProvider client={client}><Indices /></QueryClientProvider>
+    </MemoryRouter>,
+  ))
+  await settle()
+  expect(fixtures.quotesCalls).toEqual([['000001.SH', '399001.SZ', '399006.SZ', '000680.SH']])
+  expect(fixtures.dailyCalls).toEqual(['000001.SH'])
+  expect(fixtures.dailyCalls).not.toContain('')
+  expect(fixtures.minuteCalls).not.toContain('')
+})
 
 it('keeps selected dates isolated across delayed, out-of-order and cached responses', async () => {
   await act(async () => root.render(

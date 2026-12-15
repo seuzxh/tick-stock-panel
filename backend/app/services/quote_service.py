@@ -899,8 +899,7 @@ class QuoteService:
                 fetch_indices = getattr(provider, "get_realtime_indices", None)
                 if callable(fetch_indices):
                     # 偏离值基准指数 (科创50/创业板综指等) 一并拉取, 供盘中
-                    # attach_deviation_columns_today 实时外推; 展示层仍按核心
-                    # 四只过滤, 多拉的指数不进侧栏。
+                    # attach_deviation_columns_today 实时外推。
                     from app.indicators.pipeline import BENCHMARK_INDEX_SYMBOLS
                     wanted = sorted(
                         set(CORE_INDEX_SYMBOLS)

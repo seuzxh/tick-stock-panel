@@ -1,8 +1,42 @@
 # TSP AI 研发小组
 
-本队伍包含五个可复用角色，定义位于 `.codex/agents/tsp-*.toml`。
-角色配置不等于已经启动五个运行中的会话；独立执行以宿主实际提供的能力和启动回执为准。
-模型、权限和工具继承宿主配置，不固定模型或引入额外依赖。
+小组由主控、五个研发角色和独立架构评审组成。主控从当前工作区的
+`.agents/tsp-team.toml` 读取 Agent 和模型，按 `roles` 下的角色 ID 查找
+`.codex/agents/<角色 ID>.toml` 的 `developer_instructions`。权限与工具由宿主提供。
+
+## 模型与备用渠道
+
+| 角色 | Agent | 主模型 | 备用模型 |
+| --- | --- | --- | --- |
+| 主控 | `codex` | `codex/gpt-6.1-terra` | 无 |
+| 产品经理 | `antigravity` | `gemini-4-neon-high` | `trae-cn/kimi-k3.1-pro-max` |
+| 设计师 | `antigravity` | `gemini-4-neon-xhigh` | `trae-cn/Doubao-Seed-Evolving-max` |
+| 前端工程师 | `claude` | `trae-cn/kimi-k3.1-pro-max` | `trae-cn/kimi-k3.1-pro-highspeed-max` |
+| 后端开发兼架构师 | `codex` | `codex/gpt-6.1-sol` | `trae-cn/deepseek-V4-Pro` |
+| 测试工程师 | `claude` | `trae-cn/deepseek-v4.1-flash` | `trae-cn/glm-5.3-flash-max` |
+| 独立架构评审 | `antigravity` | `claude-opus-5-5-high` | `trae-cn/glm-5.4-max` |
+
+配置以 TOML 为准。`coordinator` 指定主控，`effort` 只用于主模型，主控为 `xhigh`，后端为 `high`。
+`codex/` 和 `trae-cn/` 是 Magpie 模型前缀。`antigravity` 是 Orca 中的 agy，`claude` 是 Claude Code。
+仅主控和后端可使用 GPT。前端和测试的主备模型同属 Trae CN，若共享订阅总额度耗尽，切换模型也无法恢复服务。
+
+### 主控派发流程
+
+1. 开始任务前核对主控会话。清单由主控读取，Orca 和各 CLI 不会自动加载它或切换已启动的会话。若实际模型不符，报告差异。
+2. 用 `agy models` 和 `agy usage` 核对原生模型和额度。对 Magpie 路由用 `magpie models codex`、`magpie models claude` 或 `magpie models agy` 检查完整 ID。模型出现在目录中只说明可选。
+3. 按角色指定 `agent` 和 `primary_model`。主模型额度耗尽或服务持续不可用时，保留 Agent，只尝试一次 `fallback_model`。代码错误、测试失败不触发降级。主控不可用、备用也不可用或宿主无法指定目标渠道时，暂停对应任务并报告。
+4. 中断时先保留进度与文件变更，确认原任务已停止，再按宿主的恢复规则续接。记录实际 Agent、模型、渠道和切换原因。下次新任务重新检查主模型。
+
+agy 使用 Trae CN 时，需由本机 Magpie 网关提供模型。工作区脚本 `scripts/agy-trae` 通过会话参数注入配置。
+例如，产品经理从原生 agy 切换到备用模型时，在仓库根目录执行以下命令，将 `CONVERSATION_ID` 替换为原会话 ID。
+
+```bash
+./scripts/agy-trae --list
+./scripts/agy-trae --model trae-cn/kimi-k3.1-pro-max --resume CONVERSATION_ID
+```
+
+仅向原生 agy 传入 Trae CN 模型名无法完成网关配置。Orca Worker 需要能够使用该启动方式才能续接。
+上述步骤由主控协调，仓库未安装自动检测额度或重试的后台服务。无需更改全局模型配置。
 
 ## 分工与交付
 
@@ -49,4 +83,4 @@ Windows、macOS 与 Web 分别列出环境、版本、应用形态、测试结�
 若宿主没有发现角色，协调者读取对应 TOML 的职责与本文件，再按可用代理机制分派；
 使用 Orca workers 时读取 orchestration 技能，将角色职责、任务范围、所有权和验收标准放入任务说明。
 不把角色标识当成 Orca 的模型/agent 可执行程序标识。
-若没有独立代理能力，由主会话按角色顺序执行，并明确说明没有创建独立成员会话。
+若没有独立代理能力，说明未启动的角色及原因。主控自身完成的工作须单独标明，不计作独立复审。

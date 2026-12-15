@@ -85,6 +85,7 @@ nav:
   - 开发文档:
       - development/README.md
       - "AI 接入与二次开发": development/ai-integration.md
+      - "TSP AI 研发小组与模型配置": development/rd-team.md
       - "架构参考与评审 agent": development/architecture-reviewer.md
       - "TSP 自定义图表指标最小接入方案": development/custom-chart-indicators-integration.md
       - "自定义数据源接入": development/custom-data-source.md

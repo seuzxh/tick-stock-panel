@@ -1,14 +1,18 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, Loader2, Lock, RefreshCw } from 'lucide-react'
+import { Activity, Loader2, Lock, RefreshCw, Settings2 } from 'lucide-react'
 import { api, type IndexInstrument, type KlineRow, type MinuteKlineRow } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { useCapabilities } from '@/lib/useSharedQueries'
+import { CORE_INDEXES } from '@/lib/indexDisplay'
 import type { OHLC } from '@/lib/chart-types'
 import { PageHeader } from '@/components/PageHeader'
 import { LightweightDaily } from '@/components/charts/LightweightDaily'
 import { LightweightIntraday } from '@/components/charts/LightweightIntraday'
+import { IndexDisplayManager } from '@/components/IndexDisplayManager'
+import { StyleIndexBrowser, StyleSearchInput } from '@/components/StyleIndexBrowser'
+import { SelectedIndexList } from '@/components/SelectedIndexList'
 
 function defaultRange() {
   const now = new Date()
@@ -56,18 +60,13 @@ function fmtNum(v: number | null | undefined, digits = 2) {
   return Number(v).toFixed(digits)
 }
 
-const PINNED_INDEXES = [
-  { symbol: '000001.SH', name: '上证指数' },
-  { symbol: '399001.SZ', name: '深证成指' },
-  { symbol: '399006.SZ', name: '创业板指' },
-  { symbol: '000680.SH', name: '科创综指' },
-]
-
 export function Indices() {
   const qc = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
+  const view = searchParams.get('view') === 'styles' ? 'styles' : 'core'
   const symbolParam = searchParams.get('symbol') ?? ''
-  const [selected, setSelected] = useState<string>(symbolParam)
+  const [managerOpen, setManagerOpen] = useState<string | null>(null)
+  const [styleSearch, setStyleSearch] = useState('')
   const [range, setRange] = useState(defaultRange)
   const [selectedDate, setSelectedDate] = useState<string | null>(null)
   const [linkedPrice, setLinkedPrice] = useState<number | null>(null)
@@ -76,39 +75,33 @@ export function Indices() {
   const caps = useCapabilities()
   const hasMinuteCap = !!caps.data?.capabilities?.['kline.minute.batch']
 
-  // 指数标的固定核心四只 (产品契约, 不再提供全指数搜索/浏览)
-  const topRows: IndexInstrument[] = PINNED_INDEXES.map(p => ({
+  const topRows: IndexInstrument[] = CORE_INDEXES.map(p => ({
     symbol: p.symbol, name: p.name, asset_type: 'index' as const,
   }))
 
-  const selectedSymbol = selected || topRows[0]?.symbol || ''
-
-  useEffect(() => {
-    if (symbolParam && symbolParam !== selected) setSelected(symbolParam)
-  }, [selected, symbolParam])
+  const selectedSymbol = /^\d{6}\.(SH|SZ|BJ)$/.test(symbolParam) ? symbolParam : CORE_INDEXES[0].symbol
+  const quoteSymbols = [...new Set([...CORE_INDEXES.map(item => item.symbol), selectedSymbol])]
 
   const selectIndex = (symbol: string) => {
-    setSelected(symbol)
     setSearchParams({ symbol })
   }
 
   const quotes = useQuery({
-    queryKey: QK.indexQuotes,
-    queryFn: () => api.indexQuotes(),
-    placeholderData: (prev) => prev,
+    queryKey: [...QK.indexQuotes, 'display', ...quoteSymbols] as const,
+    queryFn: () => api.indexQuotes(quoteSymbols),
+    enabled: view === 'core',
   })
 
   const daily = useQuery({
     queryKey: QK.indexDaily(selectedSymbol, range.start, range.end),
     queryFn: () => api.indexDaily(selectedSymbol, 180, range),
-    enabled: !!selectedSymbol,
-    placeholderData: (prev) => prev,
+    enabled: view === 'core' && !!selectedSymbol,
   })
 
   const minute = useQuery({
     queryKey: QK.indexMinute(selectedSymbol, selectedDate ?? ''),
     queryFn: () => api.indexMinute(selectedSymbol, selectedDate ?? undefined),
-    enabled: !!selectedSymbol && !!selectedDate && hasMinuteCap,
+    enabled: view === 'core' && daily.data?.symbol === selectedSymbol && !!selectedDate && hasMinuteCap,
   })
 
   const syncDaily = useMutation({
@@ -176,24 +169,46 @@ export function Indices() {
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col bg-base">
       <PageHeader
-        title="指数"
-        subtitle="核心指数行情 · 日K与分时"
+        title="指数与风格"
+        subtitle="核心指数日K与分时 · GXQuotes 风格与领涨股"
         className="shrink-0 max-md:pl-16"
         right={
-          <button
-            type="button"
-            onClick={() => syncDaily.mutate()}
-            disabled={syncDaily.isPending}
-            aria-busy={syncDaily.isPending}
-            className="inline-flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-btn bg-accent px-2.5 text-xs font-medium text-white transition-colors hover:bg-accent/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 [@media(pointer:coarse)]:min-h-9"
-          >
-            {syncDaily.isPending ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin" /> : <RefreshCw aria-hidden="true" className="size-3.5" />}
-            同步指数日K
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <button type="button" onClick={() => setManagerOpen('')} className="inline-flex min-h-8 items-center gap-1.5 rounded-btn border border-border px-2.5 text-xs text-secondary hover:bg-elevated hover:text-foreground">
+              <Settings2 className="size-3.5" aria-hidden="true" />管理展示
+            </button>
+            {view === 'core' && <button
+              type="button"
+              onClick={() => syncDaily.mutate()}
+              disabled={syncDaily.isPending}
+              aria-busy={syncDaily.isPending}
+              className="inline-flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-btn bg-accent px-2.5 text-xs font-medium text-white transition-colors hover:bg-accent/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 [@media(pointer:coarse)]:min-h-9"
+            >
+              {syncDaily.isPending ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin" /> : <RefreshCw aria-hidden="true" className="size-3.5" />}
+              同步指数日K
+            </button>}
+          </div>
         }
       />
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-auto p-3 md:px-5 lg:grid-cols-[15rem_minmax(0,1fr)]">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto p-3 md:px-5">
+        <div className="mb-3 flex flex-wrap items-center gap-2" role="tablist" aria-label="指数视图">
+          <button type="button" role="tab" aria-selected={view === 'core'} onClick={() => setSearchParams({ symbol: selectedSymbol })} className={`h-8 rounded-btn border px-3 text-xs ${view === 'core' ? 'border-accent/40 bg-accent/10 text-accent' : 'border-border text-secondary hover:bg-elevated'}`}>核心图表</button>
+          <button type="button" role="tab" aria-selected={view === 'styles'} onClick={() => setSearchParams({ view: 'styles' })} className={`h-8 rounded-btn border px-3 text-xs ${view === 'styles' ? 'border-accent/40 bg-accent/10 text-accent' : 'border-border text-secondary hover:bg-elevated'}`}>风格浏览</button>
+          {view === 'styles' && <StyleSearchInput value={styleSearch} onChange={setStyleSearch} />}
+        </div>
+        {view === 'styles' ? (
+          <StyleIndexBrowser
+            search={styleSearch}
+            selectedCode={symbolParam.startsWith('gxquotes:style:') ? symbolParam.slice('gxquotes:style:'.length) : undefined}
+            onManage={(boardId) => setManagerOpen(boardId)}
+          />
+        ) : (
+          <>
+            <section aria-label="已选指数与风格" className="mb-3 max-h-36 shrink-0 overflow-y-auto rounded-card border border-border bg-surface p-3">
+              <SelectedIndexList coreRows={quotes.data?.rows ?? []} onManage={() => setManagerOpen('')} variant="page" compact showBrowse={false} />
+            </section>
+            <div className="grid min-h-0 flex-1 grid-cols-1 content-start gap-3 lg:grid-cols-[15rem_minmax(0,1fr)]">
         <aside className="rounded-card border border-border bg-surface p-3">
           <div className="mb-2 px-1 text-[11px] uppercase tracking-wider text-muted">核心指数</div>
           <div className="grid grid-cols-2 gap-1 lg:block lg:space-y-1">
@@ -296,7 +311,11 @@ export function Indices() {
             </div>
           )}
         </section>
+            </div>
+          </>
+        )}
       </div>
+      {managerOpen !== null && <IndexDisplayManager initialSelectedId={managerOpen || undefined} onClose={() => setManagerOpen(null)} />}
     </div>
   )
 }

@@ -674,6 +674,41 @@ def test_board_catalog_keeps_market_44_identity_and_category(gx, category, subty
         provider.close()
 
 
+@pytest.mark.parametrize("category", ["industry", "concept", "region", "style"])
+def test_only_style_catalog_accepts_explicit_empty_snapshot(gx, category):
+    def handler(request):
+        return httpx.Response(200, json={
+            "max": 0, "start": 0, "StockCode": [], "MarketSN": [],
+            "StockName": [], "PxChgPct": [], "CoLeadStock": [],
+        })
+
+    provider = gx.provider.Provider(client=make_client(gx, handler))
+    try:
+        if category == "style":
+            assert provider.get_board_catalog(category) == []
+        else:
+            with pytest.raises(gx.provider.ProviderRequestError, match="changed during pagination"):
+                provider.get_board_catalog(category)
+    finally:
+        provider.close()
+
+
+@pytest.mark.parametrize("payload", [
+    {"max": 0, "start": 0},
+    {"max": 0, "start": 0, "StockCode": ["993001"], "MarketSN": [44],
+     "StockName": ["低价股"], "PxChgPct": [0], "CoLeadStock": [{}]},
+])
+def test_style_board_catalog_rejects_malformed_empty_snapshot(gx, payload):
+    provider = gx.provider.Provider(client=make_client(
+        gx, lambda request: httpx.Response(200, json=payload)
+    ))
+    try:
+        with pytest.raises(gx.provider.ProviderRequestError, match="Incomplete board catalog page"):
+            provider.get_board_catalog("style")
+    finally:
+        provider.close()
+
+
 def test_board_catalog_rejects_changing_pagination(gx):
     calls = 0
 

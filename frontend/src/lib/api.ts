@@ -445,6 +445,22 @@ export interface IndexQuote {
   [key: string]: any
 }
 
+export interface StyleIndex {
+  board_id: string
+  name: string
+  code: string
+  /** 小数比例：0.0366 表示 3.66%，展示时显式乘以 100。 */
+  change_pct: number
+  leader_symbol: string | null
+  leader_name: string | null
+}
+
+export interface StyleIndicesResponse {
+  rows: StyleIndex[]
+  status: 'ok' | 'unsupported' | 'error' | 'stale'
+  message: string | null
+}
+
 // ===== Screener =====
 export interface ScreenerStrategy {
   id: string
@@ -3369,6 +3385,7 @@ export const api = {
     request<{ rows: IndexQuote[]; count: number }>(
       `/api/intraday/indices${symbols?.length ? `?symbols=${encodeURIComponent(symbols.join(','))}` : ''}`,
     ),
+  styleIndices: () => request<StyleIndicesResponse>('/api/intraday/style-indices'),
   tradeDetails: (symbol: string, count = 100) => {
     const qs = new URLSearchParams({ symbol, count: String(count) })
     return request<TradeDetailResponse>(`/api/intraday/trade-details?${qs.toString()}`)

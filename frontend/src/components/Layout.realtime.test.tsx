@@ -23,6 +23,7 @@ vi.mock('@/lib/api', () => ({ api: {
   })),
   analysisMenus: vi.fn(async () => ({ items: [] })),
   indexQuotes: vi.fn(async () => ({ rows: [] })),
+  styleIndices: vi.fn(async () => ({ rows: [], status: 'ok', message: null })),
   watchlistGroups: vi.fn(async () => ({ groups: [] })),
   watchlistList: vi.fn(async () => ({ symbols: [] })),
   watchlistEnriched: vi.fn(async () => ({ rows: [] })),
@@ -30,6 +31,7 @@ vi.mock('@/lib/api', () => ({ api: {
   dataIntegrity: vi.fn(async () => ({ report: null, blocking_assets: [], data_revisions: {} })),
   alertsList: vi.fn(async () => ({ total: 0 })),
   quoteStatus: vi.fn(),
+  preferences: vi.fn(async () => layoutMocks.prefs),
   updateRealtimeQuotes: vi.fn(async (enabled: boolean) => ({
     realtime_quotes_enabled: enabled, realtime_allowed: true,
   })),

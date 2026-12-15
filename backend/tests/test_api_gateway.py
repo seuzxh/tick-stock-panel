@@ -52,6 +52,8 @@ def test_required_scope_mapping():
     assert f("GET", "/api/kline/daily") == "read:market"
     assert f("GET", "/api/kline/daily/latest") == "read:market"
     assert f("GET", "/api/kline/minute-range") == "read:market"
+    assert f("GET", "/api/intraday/indices") == "read:market"
+    assert f("GET", "/api/intraday/style-indices") is None
     assert f("POST", "/api/kline/daily-batch") is None          # 管理面
     assert f("GET", "/api/ext-data/ext_fuyao_hot/rows") == "read:ext"
     assert f("GET", "/api/ext-data/ext_fuyao_hot/api-key") is None  # Key 状态不外露

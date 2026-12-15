@@ -36,6 +36,7 @@ import { NavFolder } from './navigation/NavFolder'
 import {
   Activity,
   Settings,
+  Settings2,
   DatabaseZap,
   Loader2,
   Sparkles,
@@ -52,7 +53,10 @@ import {
   HardDriveDownload,
 } from 'lucide-react'
 import { Logo } from './Logo'
-import { api, type CapabilityMatrix, type IndexQuote } from '@/lib/api'
+import { SelectedIndexList } from './SelectedIndexList'
+import { IndexDisplayManager } from './IndexDisplayManager'
+import { useIndexDisplaySelection, isStyleIndexId } from '@/lib/indexDisplay'
+import { api, type CapabilityMatrix } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { useIsDesktop } from '@/lib/useMediaQuery'
 import { useDialogBackdrop } from '@/lib/useDialogBackdrop'
@@ -65,15 +69,6 @@ import { setCurrentTotal as setAlertTotal, useUnreadAlerts } from '@/lib/monitor
 import { ExtensionSlot } from '@/extensions/ExtensionSlot'
 import './navigation/sidebar.css'
 
-// 核心四只指数 — 与后端 index_const.py 单一权威对齐 (前端展示层固定清单)
-export const CORE_INDEXES = [
-  { symbol: '000001.SH', name: '上证指数' },
-  { symbol: '399001.SZ', name: '深证成指' },
-  { symbol: '399006.SZ', name: '创业板指' },
-  { symbol: '000680.SH', name: '科创综指' },
-] as const
-
-type CoreIndex = (typeof CORE_INDEXES)[number]
 
 /** 亮/暗主题切换 — 状态存 localStorage, 生效见 lib/theme.ts */
 function ThemeToggle() {
@@ -89,16 +84,6 @@ function ThemeToggle() {
       {dark ? <Sun className="h-4 w-4 shrink-0" /> : <Moon className="h-4 w-4 shrink-0" />}
     </button>
   )
-}
-
-function fmtIndexValue(v: number | null | undefined) {
-  if (v == null || Number.isNaN(Number(v))) return '--'
-  return Number(v).toFixed(2)
-}
-
-function fmtIndexPct(v: number | null | undefined) {
-  if (v == null || Number.isNaN(Number(v))) return '--'
-  return `${Number(v) >= 0 ? '+' : ''}${Number(v).toFixed(2)}%`
 }
 
 function indexPctClass(v: number | null | undefined) {
@@ -121,34 +106,6 @@ function MonitorBadge({ active }: { active: boolean }) {
       <span className="sr-only">未读告警 </span>
       {unread > 99 ? '99+' : unread}
     </span>
-  )
-}
-
-function SidebarIndexQuotes({ rows, items }: { rows: IndexQuote[] | undefined; items: readonly CoreIndex[] }) {
-  const { pathname, search } = useLocation()
-  const selected = pathname === '/indices' ? new URLSearchParams(search).get('symbol') || items[0]?.symbol : null
-  const quoteBySymbol = new Map((rows ?? []).map(q => [q.symbol, q]))
-  return (
-    <div className="tsp-sidebar-indices" aria-label="四大指数" role="group">
-      {items.map(item => {
-        const q = quoteBySymbol.get(item.symbol)
-        const value = q?.last_price ?? q?.close
-        const pct = q?.change_pct
-        return (
-          <Link
-            key={item.symbol}
-            to={`/indices?symbol=${encodeURIComponent(item.symbol)}`}
-            aria-current={selected === item.symbol ? 'page' : undefined}
-            className="tsp-sidebar-index"
-            title={`${item.name} ${item.symbol}`}
-          >
-            <span className="truncate text-secondary">{item.name}</span>
-            <span className="truncate text-right font-mono text-[10px] tabular-nums text-foreground">{fmtIndexValue(value)}</span>
-            <span className={cn('truncate text-right font-mono text-[10px] tabular-nums', indexPctClass(pct))}>{fmtIndexPct(pct)}</span>
-          </Link>
-        )
-      })}
-    </div>
   )
 }
 
@@ -545,12 +502,14 @@ export function Layout() {
     setNavState(next)
     setUiPref('tf-nav-state', next)
   }
-  // 指数条: 固定核心四只 (产品契约, 不再可配置), 常驻显示
-  const sidebarIndexes = CORE_INDEXES
+  // 核心指数行情按当前展示选择批量拉取；风格 ID 不进入普通指数接口。
+  const { selectedIds: displayIndexIds } = useIndexDisplaySelection()
+  const sidebarIndexSymbols = displayIndexIds.filter(id => !isStyleIndexId(id))
+  const [indexManagerOpen, setIndexManagerOpen] = useState(false)
   const { data: sidebarIndexQuotes } = useQuery({
-    queryKey: [...QK.indexQuotes, 'sidebar', 'core'] as const,
-    queryFn: () => api.indexQuotes(sidebarIndexes.map(p => p.symbol)),
-    enabled: sidebarIndexes.length > 0,
+    queryKey: [...QK.indexQuotes, 'display', ...sidebarIndexSymbols] as const,
+    queryFn: () => api.indexQuotes(sidebarIndexSymbols),
+    enabled: sidebarIndexSymbols.length > 0,
     placeholderData: (prev) => prev,
   })
 
@@ -899,6 +858,15 @@ export function Layout() {
                   <div className="flex items-center justify-between gap-2">
                     <span className="tsp-sidebar-market-title">实时行情</span>
                     <span className="tsp-sidebar-note text-[11px]">不可用</span>
+                    <button
+                      type="button"
+                      onClick={() => setIndexManagerOpen(true)}
+                      aria-label="管理指数与风格"
+                      title="管理指数与风格"
+                      className="tsp-sidebar-icon-button tsp-sidebar-market-config"
+                    >
+                      <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
                   </div>
                   <Link
                     to="/settings?tab=data-sources&highlight=data-sources"
@@ -907,6 +875,11 @@ export function Layout() {
                     配置实时行情数据源
                     <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </Link>
+                  <SelectedIndexList
+                    coreRows={sidebarIndexQuotes?.rows ?? []}
+                    onManage={() => setIndexManagerOpen(true)}
+                    variant="sidebar"
+                  />
                 </>
               ) : (
                 <div className="flex items-center gap-2">
@@ -968,7 +941,11 @@ export function Layout() {
                   </div>
                 )}
               {!isWatchlistMode && (!realtimeUnavailable || !!realtimeProviderName) && (
-                <SidebarIndexQuotes rows={sidebarIndexQuotes?.rows} items={sidebarIndexes} />
+                <SelectedIndexList
+                  coreRows={sidebarIndexQuotes?.rows ?? []}
+                  onManage={() => setIndexManagerOpen(true)}
+                  variant="sidebar"
+                />
               )}
             </section>
           )}
@@ -1060,6 +1037,8 @@ export function Layout() {
       <StockAnalysisHost />
       <StockAnalysisBubble />
       <StockPreviewHost />
+
+      {indexManagerOpen && <IndexDisplayManager onClose={() => setIndexManagerOpen(false)} />}
 
       {/* 开启实时行情 + 排队中的挖掘任务 → 冲突确认 */}
       {miningQueuedWarning != null && (

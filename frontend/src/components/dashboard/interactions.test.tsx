@@ -54,6 +54,8 @@ beforeEach(() => {
     openStock: vi.fn(),
     openAlert: vi.fn(),
     openDimension: vi.fn(),
+    openIndexManager: vi.fn(),
+    isHistorical: false,
   }
 })
 

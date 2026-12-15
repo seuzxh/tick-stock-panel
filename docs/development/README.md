@@ -7,6 +7,7 @@
 ## 文档
 
 - [AI 接入与二次开发](ai-integration.md)
+- [TSP AI 研发小组与模型配置](rd-team.md)
 - [架构参考与评审 agent](architecture-reviewer.md)
 - [TSP 自定义图表指标最小接入方案](custom-chart-indicators-integration.md)
 - [自定义数据源接入](custom-data-source.md)

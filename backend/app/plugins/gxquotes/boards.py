@@ -73,7 +73,8 @@ def fetch_catalog(client, category: str, *, batch_size: int = 100) -> list[dict]
         except (KeyError, TypeError, ValueError):
             raise DataError("Invalid board pagination metadata") from None
         if (
-            not 0 < total <= 20000
+            not 0 <= total <= 20000
+            or (total == 0 and category != "style")
             or start != offset
             or (expected is not None and expected != total)
         ):

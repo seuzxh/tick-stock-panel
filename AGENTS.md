@@ -17,6 +17,15 @@
 - 编写可导入的配置、指标、资源或插件，先查 [文档导航](docs/README.md) 和 [统一导入](docs/product/extension-packages.md)，再读对应契约。
 - 运行策略回测或引擎研究，先核对 [回测证据](docs/validation/backtest-evidence.md) 与 [引擎研究](docs/development/engine-platform/workbench-research-jobs.md)。配置、包版本和验收结果按目标部署实际返回值记录。
 
+## TSP 研发小组
+
+按小组流程或指定小组角色执行任务时，主控先读取当前工作区的
+`.agents/tsp-team.toml` 和[研发小组说明](docs/development/rd-team.md)，
+按角色 ID 加载 `.codex/agents/<角色 ID>.toml` 中的职责。
+派发时显式选择清单中的 Agent 和模型。仅在主模型额度耗尽或服务不可用时，
+允许同一 Agent 使用该角色唯一的 Trae CN 备用模型。主控不降级。
+无法按清单执行时说明原因，不静默继承其他模型或修改全局配置。
+
 ## 架构参考与评审
 
 用户要求技术方案依据、架构 review 或上游兼容性评估时，使用仓库内的

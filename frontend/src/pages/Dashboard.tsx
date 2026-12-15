@@ -8,6 +8,7 @@ import { api, type AlertEvent, type DataStatus } from '@/lib/api'
 import { getFrontendExtensionRoutes } from '@/extensions/registry'
 import { QK } from '@/lib/queryKeys'
 import { DimensionMembersDialog, type DimensionMembersTarget } from '@/components/DimensionMembersDialog'
+import { IndexDisplayManager } from '@/components/IndexDisplayManager'
 import { routeCap, routeProblem } from '@/lib/capability-labels'
 import { useDataStatus, useCapabilityMatrix, useCapabilities, useSettings, usePreferences } from '@/lib/useSharedQueries'
 import { StockPreviewDialog } from '@/components/StockPreviewDialog'
@@ -40,6 +41,7 @@ export function Dashboard() {
   const extensionPaths = useMemo(() => new Set<string>(getFrontendExtensionRoutes().map(route => route.path)), [])
   const [selectedDate, setSelectedDate] = useState<string | undefined>()
   const [manualFetching, setManualFetching] = useState(false)
+  const [indexManagerOpen, setIndexManagerOpen] = useState(false)
   const [previewStock, setPreviewStock] = useState<{
     symbol: string
     name?: string
@@ -81,7 +83,6 @@ export function Dashboard() {
     queryKey: QK.overviewMarket(selectedDate),
     queryFn: () => api.overviewMarket(selectedDate),
     staleTime: 5_000,
-    placeholderData: (prev) => prev,
   })
   const data = overview.data
   const caps = useCapabilities()
@@ -199,7 +200,7 @@ export function Dashboard() {
   const score = data.emotion?.score ?? 50
   const latestDate = dataStatus.data?.enriched?.latest_date ?? null
   const currentDate = selectedDate ?? data.as_of ?? ''
-  const quoteRunning = (!selectedDate || selectedDate === latestDate) && data.quote_status?.running
+  const quoteRunning = !selectedDate && data.quote_status?.running
   // 实时模式: none / watchlist / full_market。
   // watchlist 模式仅自选 ≤5 只实时, 看板呈现的大盘数据实为盘后快照, 需提示避免误读。
   const quoteMode = data.quote_status?.mode as ('none' | 'watchlist' | 'full_market') | undefined
@@ -219,9 +220,12 @@ export function Dashboard() {
     openAlert: (event, navList) => {
       if (event.symbol) setPreviewStock({ symbol: event.symbol, name: event.name ?? undefined, alert: event, source: 'alert', navList })
     },
+    openIndexManager: () => setIndexManagerOpen(true),
+    isHistorical: !!selectedDate,
   }
 
   return (
+    <>
     <div className="min-h-full bg-base p-1.5">
       {hasNoData && !dailyReady && !isFetching && (
         <div className="mb-3 rounded-card bg-surface p-4 text-sm">
@@ -284,6 +288,11 @@ export function Dashboard() {
             />
           ) : (
             <span className="font-mono text-secondary">—</span>
+          )}
+          {selectedDate && (
+            <button type="button" className="shrink-0 text-accent hover:underline" onClick={() => setSelectedDate(undefined)}>
+              回到最新
+            </button>
           )}
           <span className="flex items-center gap-1"><Timer className="h-3 w-3" />{quoteAge(data.quote_status?.quote_age_ms)}</span>
           <span className={quoteRunning ? 'text-accent' : 'text-warning'}>{quoteRunning ? '实时' : '非实时'}</span>
@@ -359,6 +368,8 @@ export function Dashboard() {
         }}
       />
     </div>
+    {indexManagerOpen && <IndexDisplayManager onClose={() => setIndexManagerOpen(false)} />}
+    </>
   )
 }
 

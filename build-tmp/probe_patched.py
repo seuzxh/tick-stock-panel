@@ -1,7 +1,7 @@
 """Diagnose the Windows engine failure by capturing the worker traceback.
 
-Runs only in the build environment on the build machine. It mirrors how the
-frozen application mounts the engine release and never changes shipped code.
+Runs only in the build environment on the build machine. It mounts the same
+materialized engine trees as the frozen application and does not change shipped code.
 """
 import json
 import sys
@@ -11,7 +11,6 @@ from pathlib import Path
 
 repo = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(repo / "backend"))
-dump = Path(tempfile.gettempdir()) / "tsp-worker-traceback.txt"
 
 bundle = repo / "backend" / "dist" / "TSP" / "_internal" / "tivelo-release"
 lock = json.loads((bundle / "compatibility-lock.json").read_text(encoding="utf-8"))
@@ -20,22 +19,32 @@ from app.desktop_engines import probe
 from app.desktop_engines.bundle import Wheel
 
 wheels = [Wheel.model_validate(wheel) for wheel in lock["wheels"]]
-paths = {wheel.name: bundle for wheel in wheels}
-expected = {wheel.name: wheel for wheel in wheels}
+engine_names = ("tivelo_data", "tivelo_backtest", "tivelo_contracts", "tivelo_market_cn", "tivelo_extensions")
+for loaded in [name for name in sys.modules if name.split(".")[0] in engine_names]:
+    del sys.modules[loaded]
+
+paths = {}
+for wheel in wheels:
+    if wheel.name not in ("tivelo-data", "tivelo-backtest"):
+        continue
+    matches = list((bundle / "versions").glob(wheel.sha256))
+    if not matches:
+        raise SystemExit(f"missing materialized tree for {wheel.name}")
+    paths[wheel.name] = matches[0]
+sys.path[:0] = [str(path) for path in paths.values()]
 
 import app.services.engine_jobs.worker as engine_worker
 import app.backtest.worker as backtest_worker
 
 original_engine_entry = engine_worker.worker_entry
 original_backtest_entry = backtest_worker._worker_entry
+dump = Path(tempfile.gettempdir()) / "tsp-worker-traceback.txt"
 
 
-def record(name):
+def wrap(original):
     def wrapped(task, events, cancel):
         try:
-            return {"engine": original_engine_entry, "backtest": original_backtest_entry}[name](
-                task, events, cancel
-            )
+            return original(task, events, cancel)
         except BaseException:
             dump.write_text(traceback.format_exc(), encoding="utf-8")
             raise
@@ -43,13 +52,13 @@ def record(name):
     return wrapped
 
 
-engine_worker.worker_entry = record("engine")
-backtest_worker._worker_entry = record("backtest")
+engine_worker.worker_entry = wrap(original_engine_entry)
+backtest_worker._worker_entry = wrap(original_backtest_entry)
 
 try:
     result = probe.run(
         bundle / "tivelo-conformance.json",
-        expected,
+        {wheel.name: wheel for wheel in wheels},
         paths,
         lock["dependencies"],
     )
@@ -59,4 +68,4 @@ except BaseException:
     traceback.print_exc()
     if dump.is_file():
         print("WORKER_TRACEBACK")
-        print(dump.read_text(encoding="utf-8")[-6000:])
+        print(dump.read_text(encoding="utf-8")[-7000:])

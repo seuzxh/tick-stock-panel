@@ -14,6 +14,8 @@ sys.path.insert(0, str(repo / "backend"))
 
 bundle = repo / "backend" / "dist" / "TSP" / "_internal" / "tivelo-release"
 lock = json.loads((bundle / "compatibility-lock.json").read_text(encoding="utf-8"))
+store_root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
+versions = store_root / "tivelo-desktop" / "versions" if store_root else bundle / "versions"
 
 from app.desktop_engines import probe
 from app.desktop_engines.bundle import Wheel
@@ -27,7 +29,7 @@ paths = {}
 for wheel in wheels:
     if wheel.name not in ("tivelo-data", "tivelo-backtest"):
         continue
-    matches = list((bundle / "versions").glob(wheel.sha256))
+    matches = list(versions.glob(wheel.sha256))
     if not matches:
         raise SystemExit(f"missing materialized tree for {wheel.name}")
     paths[wheel.name] = matches[0]

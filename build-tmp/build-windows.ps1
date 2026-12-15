@@ -66,15 +66,20 @@ try {
         if (-not (Test-Path (Join-Path $packageRoot $runtime))) { throw "missing polars runtime: $runtime" }
     }
 
-    "STEP installer"
-    $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe', 'C:\Program Files\Inno Setup 6\ISCC.exe') | Where-Object { Test-Path $_ } | Select-Object -First 1
-    if (-not $iscc) { throw "ISCC.exe not found" }
-    & $iscc "/DMyAppVersion=$ver" packaging\tsp.iss *> build-tmp\iscc.log
-    $isccExit = $LASTEXITCODE
-    Get-Content build-tmp\iscc.log -Tail 5
-    if ($isccExit) { throw "ISCC failed with exit $isccExit" }
-    $setup = "packaging\Output\TSP-Setup-$ver.exe"
-    if (-not (Test-Path $setup)) { throw "installer not produced: $setup" }
+    if (Test-Path "packaging\Output\TSP-Setup-$ver.exe") {
+        "STEP installer: reusing compiled installer"
+    } else {
+        "STEP installer"
+        $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe', 'C:\Program Files\Inno Setup 6\ISCC.exe') | Where-Object { Test-Path $_ } | Select-Object -First 1
+        if (-not $iscc) { throw "ISCC.exe not found" }
+        & $iscc "/DMyAppVersion=$ver" packaging\tsp.iss *> build-tmp\iscc.log
+        $isccExit = $LASTEXITCODE
+        Get-Content build-tmp\iscc.log -Tail 5
+        if ($isccExit) { throw "ISCC failed with exit $isccExit" }
+        $setup = "packaging\Output\TSP-Setup-$ver.exe"
+        if (-not (Test-Path $setup)) { throw "installer not produced: $setup" }
+
+    }
 
     "STEP self-check"
     $check = 'E:\tsp-build-check'
@@ -86,12 +91,15 @@ try {
     $env:NUMBA_NUM_THREADS = '4'
     $env:DATA_DIR = $dataDir
     $env:TSP_ENV_FILE = $envFile
-    & $exe --check-market-sources *> (Join-Path $check 'sources.log')
-    if ($LASTEXITCODE) { throw "market source check failed" }
-    & $exe --engine --report (Join-Path $check 'engine-status.json') status *> (Join-Path $check 'status.log')
-    if ($LASTEXITCODE) { throw "engine status failed" }
-    & $exe --engine --report (Join-Path $check 'engine-check.json') check *> (Join-Path $check 'check.log')
-    if ($LASTEXITCODE) { throw "engine check failed" }
+    foreach ($step in @(
+        @{ Name = 'sources'; Args = @('--check-market-sources') },
+        @{ Name = 'engine-status'; Args = @('--engine', '--report', (Join-Path $check 'engine-status.json'), 'status') },
+        @{ Name = 'engine-check'; Args = @('--engine', '--report', (Join-Path $check 'engine-check.json'), 'check') }
+    )) {
+        $stdout = Join-Path $check ($step.Name + '.log')
+        $process = Start-Process -FilePath $exe -ArgumentList $step.Args -NoNewWindow -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError ($stdout + '.err')
+        if ($process.ExitCode) { Get-Content $stdout, ($stdout + '.err') -Tail 15; throw "self-check failed: $($step.Name) exit $($process.ExitCode)" }
+    }
 
     $status = Get-Content (Join-Path $check 'engine-status.json') -Raw | ConvertFrom-Json
     if ($status.compatibility_lock.workbench -ne $ver) { throw "engine workbench version mismatch" }

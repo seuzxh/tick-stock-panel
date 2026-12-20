@@ -1,0 +1,317 @@
+# 多源板块-股票统一存储（board_store）
+
+本文说明多源概念/板块存储层（`data/board_store/`）、同花顺 iFinD 采集器、中焯（GXQuotes）适配器、`/api/boards` 只读查询 API 以及 `rps_rotation` 回退链路的整体架构、表契约、关键设计决策与故障门禁。
+
+相邻文档：[行情数据架构与 gxquotes 接入](market-data-architecture.md) · [关联与聚合分析处理流程](market-data-analysis-flow.md) · [GXQuotes 概念数据交付记录](../validation/gxquotes-concept-data.md)。
+
+## 1. 整体架构
+
+`board_store` 将不同数据源的概念/板块目录与成分关系按 `provider` 物理隔离存储，通过统一的三表 Parquet 契约和内存不可变 `BoardIndex` 快照提供零正则、`O(1)` 双向查询。查询时显式指定 `provider`（默认 `ifind`），禁止静默混源。`fuyao` 明确不在本模块接入范围内。
+
+```mermaid
+flowchart LR
+    IFind["iFinD Data API (data_pool / basic_data_service / get_trade_dates)"] --> IFindClient["IfindClient (限流 / 退避重试 / 单次令牌刷新)"]
+    IFindClient --> IFindCollector["ifind_board_collector (仅 .TI 概念指数)"]
+    GXRaw["GXQuotes 10005 接口结果 或 ext_gn_gx/part.parquet"] --> GXAdapter["gxquotes_board_adapter"]
+    Excluded["fuyao (明确排除, 不接入)"] -.->|"不接入"| Store
+
+    IFindCollector -->|"atomic_write + 门禁"| Store[("data/board_store/ (按 provider 物理隔离)")]
+    GXAdapter -->|"atomic_write + 门禁"| Store
+
+    Store --> Index["BoardStore 不可变 BoardIndex (mtime_ns, size 签名失效)"]
+    Index --> Api["GET /api/boards/* (只读查询 API)"]
+    Index --> Rps["rps_rotation._load_concept_map_df (默认 ifind / concept)"]
+    ExtFallback[("data/ext_data/ (旧扩展快照)")] -.->|"board_store 为空时回退"| Rps
+```
+
+目录布局（位于 `data/board_store/`，`BOARD_STORE_DIRNAME = "board_store"`）：
+
+```text
+data/board_store/
+├── catalog/
+│   └── provider=<p>/
+│       ├── latest/part.parquet
+│       └── date=<YYYY-MM-DD>/part.parquet
+├── membership/
+│   └── provider=<p>/
+│       ├── latest/part.parquet
+│       └── date=<YYYY-MM-DD>/part.parquet
+├── alias_map/
+│   └── part.parquet
+└── meta/
+    └── <p>.sync_state.json
+```
+
+路径段校验：
+
+- `provider` 必须匹配 `^[a-z0-9][a-z0-9_-]{0,47}$`（防路径穿越），非法值抛出 `BoardStoreError`。
+- 历史日期分区目录必须匹配 `^date=(\d{4}-\d{2}-\d{2})$` 且包含 `part.parquet`。
+- `board_id` 统一格式为 `provider:category:raw_code`（例如 `ifind:concept:885728.TI`、`gxquotes:concept:993583`）。
+- 允许的 `category`（`ALLOWED_CATEGORIES`）：`concept`、`index_sample`、`concept_tag`、`industry`、`region`、`style`。
+
+## 2. 已确认的 6 项核心决策
+
+| # | 决策 | 实现落地 |
+| --- | --- | --- |
+| 1 | 默认主源为 `ifind` | `DEFAULT_BOARD_PROVIDER = "ifind"`；`/api/boards/providers` 标记 `is_default`；`rps_rotation` 优先读取 `ifind` 的 `concept` 分区。 |
+| 2 | `883*` 宽基样本股单独归类 | `classify_ifind_concept_code` 将 `883*` 前缀标为 `category="index_sample"`，其余归为 `concept`（非常规前缀记 warning 并按 `concept` 归类）；默认 `concept` 查询与 `rps_rotation` 自动排除 `index_sample`。 |
+| 3 | 仅采集 `.TI` 概念指数 | 正则严格校验 `^\d{6}\.TI$`，**不采集** `ths_the_concept_stock` 纯文本泛概念标签。 |
+| 4 | 60 个交易日 `THS_BD` 幂等回补 | `DEFAULT_BACKFILL_DAYS = 60`；通过 `get_trade_dates` 解析最近 N 个交易日，`skip_existing=True` 跳过已有分区，单日失败记录并继续。 |
+| 5 | 可注入 `refresh_token_provider` + 环境变量 | `IfindClient` 优先读取显式 `access_token`/`refresh_token` 或 `refresh_token_provider` 回调（便于后续接入独立配置页），未提供时回退环境变量。 |
+| 6 | `alias_map` 只生成待复核候选 | `build_alias_candidates` 输出同名（`auto_name_match`）和高重合（`auto_overlap`，默认 `min_jaccard=0.35`）候选，绝不自动合并成分；持久化时保留 `manual_verified`、`rejected` 及非目标记录。 |
+
+### 2.1 为何不使用 `data_pool(001042_XXXXXX, hist_date)`
+
+- **历史未来信息泄露**：向 `data_pool` 传内部板块 ID（`001042_XXXXXX`）和历史日期时，存在使用未来成分股集合回填历史的风险。
+- **内部 ID 维护成本高**：需要额外维护 395 个内部板块 ID 映射，无法与 `.TI` 概念指数直接对齐。
+- **替代方案**：采用 `data_pool(reportname="p03291", blockname="081001109008")` 拉取当日 `.TI` 概念目录，再用 `basic_data_service`（`THS_BD`）批量查询 `ths_the_ths_concept_index_code_stock` 与 `ths_the_ths_concept_index_stock`，按日仅耗约 12k cells，且天然按 `date_iso` 请求「股票 → 概念指数」。
+
+### 2.2 为何独立于 `data/ext_data/`
+
+- `backend/app/services/ext_data.py` 中的 `rows_to_parquet()` 仅透传 `replace_partition`，**未接受也未传递 `replace_snapshot=True`** 给 `write_ext_parquet()`，不适合承担「完整快照原子替换 + 数量骤降门禁」语义。
+- `board_store` 需要三表规范化模型（目录、成分边、跨源映射）、按 `provider` 物理隔离、历史日期分区（`date=YYYY-MM-DD`）、基于 `(mtime_ns, size)` 的不可变双索引内存缓存，以及 `ext_data` 无法表达的 `index_sample` / `is_pit` / `alias_map` 语义。
+- 过渡期内 `gxquotes_board_adapter.sync_gxquotes_from_ext_parquet` 可从现有 `data/ext_data/ext_gn_gx/part.parquet` 无损导入，两套存储并行互不干扰。
+
+## 3. 三表数据模型与 Schema
+
+```mermaid
+erDiagram
+    board_catalog ||--o{ board_membership : "contains"
+    board_catalog ||--o{ board_alias_map : "src_board_id"
+    board_catalog ||--o{ board_alias_map : "dst_board_id"
+
+    board_catalog {
+        string board_id PK "provider:category:raw_code"
+        string provider "数据源标识"
+        string category "concept / index_sample 等"
+        string raw_code "源原始板块代码"
+        string name "板块名称"
+        string display_name "展示名 可空"
+        string parent_id "父节点ID 可空"
+        int member_count "发布时由边表回填"
+        boolean is_active "是否有效"
+        date as_of_date "快照日期"
+        string observed_at "ISO 时间戳"
+    }
+
+    board_membership {
+        string board_id FK "关联 board_catalog"
+        string provider "数据源标识"
+        string category "板块分类"
+        string symbol "标准股票代码 大写"
+        string stock_name "股票名称 可空"
+        string board_name "冗余板块名称 便于批 join"
+        string origin_api "采集来源 API"
+        date as_of_date "快照日期"
+        string observed_at "ISO 时间戳"
+        boolean is_pit "是否为时点快照"
+    }
+
+    board_alias_map {
+        string src_board_id FK "源端 board_id"
+        string dst_board_id FK "目标端 board_id"
+        string mapping_scope "cross_provider / internal_id / tag_to_index"
+        string relation "exact / subset / superset / equivalent / disjoint"
+        string verify_status "manual_verified / auto_name_match / auto_overlap / rejected"
+        float overlap_jaccard "成分股 Jaccard 重合度"
+        string note "备注说明"
+        string updated_at "ISO 时间戳"
+    }
+```
+
+### 3.1 `board_catalog`（`CATALOG_SCHEMA`）
+
+| 列名 | Polars 类型 | 说明 |
+| --- | --- | --- |
+| `board_id` | `pl.Utf8` | 主键，`provider:category:raw_code` |
+| `provider` | `pl.Utf8` | 数据源标识（如 `ifind`、`gxquotes`） |
+| `category` | `pl.Utf8` | 所属 `ALLOWED_CATEGORIES` |
+| `raw_code` | `pl.Utf8` | 原始板块代码（如 `885728.TI`、`993583`） |
+| `name` | `pl.Utf8` | 板块名称 |
+| `display_name` | `pl.Utf8` | 展示名称（可空） |
+| `parent_id` | `pl.Utf8` | 父级板块 ID（可空） |
+| `member_count` | `pl.Int32` | 发布时根据去重后 `board_membership` 实际行数回填 |
+| `is_active` | `pl.Boolean` | 是否启用 |
+| `as_of_date` | `pl.Date` | 快照日期 |
+| `observed_at` | `pl.Utf8` | 观测时间（北京时间 ISO 字符串，去微秒） |
+
+发布前按 `board_id` 去重（`keep="last"`），并按 `["category", "raw_code"]` 稳定排序。
+
+### 3.2 `board_membership`（`MEMBERSHIP_SCHEMA`）
+
+| 列名 | Polars 类型 | 说明 |
+| --- | --- | --- |
+| `board_id` | `pl.Utf8` | 所属板块 ID |
+| `provider` | `pl.Utf8` | 数据源标识 |
+| `category` | `pl.Utf8` | 板块分类 |
+| `symbol` | `pl.Utf8` | 标准化股票代码（查询与索引时统一转大写） |
+| `stock_name` | `pl.Utf8` | 股票简称（可空） |
+| `board_name` | `pl.Utf8` | 冗余板块名称（方便 `rps_rotation` 直接 `select` 无需二次 join） |
+| `origin_api` | `pl.Utf8` | 来源标记（`ths_bd_concept_index` / `gxquotes_10005` / `gxquotes_ext_gn_gx_import`） |
+| `as_of_date` | `pl.Date` | 快照日期 |
+| `observed_at` | `pl.Utf8` | 观测时间（北京时间 ISO 字符串） |
+| `is_pit` | `pl.Boolean` | 是否时点快照 |
+
+发布前按 `["board_id", "symbol"]` 去重（`keep="last"`），并按 `["category", "board_id", "symbol"]` 稳定排序以利于 Parquet 行组裁剪。
+
+### 3.3 `board_alias_map`（`ALIAS_MAP_SCHEMA`）
+
+| 列名 | Polars 类型 | 说明 |
+| --- | --- | --- |
+| `src_board_id` | `pl.Utf8` | 源端 `board_id` |
+| `dst_board_id` | `pl.Utf8` | 目标端 `board_id` |
+| `mapping_scope` | `pl.Utf8` | 映射作用域（`cross_provider` / `internal_id` / `tag_to_index`） |
+| `relation` | `pl.Utf8` | 集合关系（`exact` / `subset` / `superset` / `equivalent` / `disjoint`） |
+| `verify_status` | `pl.Utf8` | 核验状态（`manual_verified` / `auto_name_match` / `auto_overlap` / `rejected`） |
+| `overlap_jaccard` | `pl.Float32` | 成分股交并比（保留 4 位小数） |
+| `note` | `pl.Utf8` | 自动生成说明或人工备注 |
+| `updated_at` | `pl.Utf8` | 更新时间（北京时间 ISO 字符串） |
+
+保存时按 `["src_board_id", "dst_board_id", "mapping_scope"]` 去重（`keep="last"`），并按 `["mapping_scope", "src_board_id", "dst_board_id"]` 排序。
+
+`build_alias_candidates` 名称归一化规则：去空白及 `-_（）()·、/` 等分隔符，若末尾是 `概念`、`板块`、`指数` 且去掉后非空则剥离后缀；对规范化同名板无论 Jaccard 是否达标都生成 `auto_name_match`，对非同名且 `jaccard >= min_jaccard`（默认 `0.35`）生成 `auto_overlap`。重新生成时保留非本 `(provider_a, provider_b, category)` 的所有记录，以及该组合内 `verify_status` 为 `manual_verified` 或 `rejected` 的已确认/已驳回记录。
+
+## 4. iFinD 客户端与采集/回补流程
+
+### 4.1 凭证与安全（`IfindClient`）
+
+不依赖 `ifind-data-api` 技能目录的脚本或本地 `token_config.json`。凭证解析优先级：
+
+1. 显式传入的 `access_token` / `refresh_token` 或 `refresh_token_provider` 回调。
+2. 环境变量：
+   - Access Token：`IFIND_API_ACCESS_TOKEN`（回退 `ifind_api_access_token`）
+   - Refresh Token：`IFIND_API_REFRESH_TOKEN`（回退 `ifind_api_refresh_token`）
+   - Base URL：`IFIND_API_BASE_URL`（回退 `IFIND_DATA_API_BASE_URL`，默认 `https://quantapi.51ifind.com/api/v1`）
+
+使用占位符时请按如下方式配置（切勿将真实密钥写入仓库或文档）：
+
+```bash
+export IFIND_API_REFRESH_TOKEN="<IFIND_API_REFRESH_TOKEN>"
+# 可选：若已有短期 access_token
+export IFIND_API_ACCESS_TOKEN="<IFIND_API_ACCESS_TOKEN>"
+```
+
+内置常量与保护策略：
+
+- `_clean_secret` 会忽略空串及占位值：`none`、`null`、`your_refresh_token`、`your_access_token`。
+- 节流：`DEFAULT_MIN_INTERVAL_S = 0.12`（安全低于试用版单函数 10 QPS），超时 `DEFAULT_TIMEOUT_S = 30.0`，默认 `max_retries = 3`。
+- 瞬时重试：网络异常退避 `min(4.0, 0.5 * 2^attempt)`；HTTP 429 或 `>= 500` 退避 `min(10.0, 1.0 * 2^attempt)`。
+- 单次自动刷新：HTTP 401，或 `errorcode` 命中 `_AUTH_ERROR_CODES = {-1010, -1302, -1303, -4000}`，或 `errmsg` 含 `access_token` / `token invalid` / `token expired` / `unauthorized` / `令牌` 时，在 `threading.Lock` 保护下最多刷新一次并复用新令牌，避免并发重复刷新。
+- 日志严禁打印任何 token 值或敏感请求头。
+
+### 4.2 采集与 60 交易日回补时序
+
+```mermaid
+sequenceDiagram
+    participant Caller as 调用方 / 回补任务
+    participant Col as ifind_board_collector
+    participant Cli as IfindClient
+    participant API as iFinD QuantAPI
+    participant Store as BoardStore
+    participant FS as data/board_store/
+
+    Caller->>Col: backfill_ifind_concepts(trading_days=60, skip_existing=True)
+    Col->>Cli: get_trade_dates(start, end, marketcode="212001")
+    Cli->>API: POST /get_trade_dates
+    API-->>Cli: 交易日列表 (升序取最后 N 天)
+
+    loop 每个待回补交易日 d (跳过已存在分区)
+        Col->>Cli: data_pool(p03291, 081001109008, d)
+        Cli->>API: POST /data_pool (带 access_token)
+        opt 首次 401 或鉴权错误码 (最多 1 次)
+            Cli->>API: POST /get_access_token (refresh_token)
+            API-->>Cli: 新 access_token (锁内更新)
+            Cli->>API: 重试 POST /data_pool
+        end
+        API-->>Col: 原始概念目录响应
+        Col->>Col: 校验非空, len(codes)==len(names), ^\d{6}\.TI$
+        Col->>Col: load_stock_universe (local instruments.parquet 或 ifind 001005010)
+
+        loop 每批 batch_size=200 只股票 (上限 1000)
+            Col->>Cli: basic_data_service(batch, ths_the_ths_concept_index_code/name_stock)
+            API-->>Col: 批次响应
+            Col->>Col: 严格校验 len(codes)==len(names) 与 ^\d{6}\.TI$
+            Note over Col: 任一批次失败或校验错误立即抛出 IfindCollectorError 并保留旧快照
+        end
+
+        Col->>Store: publish_provider_snapshot(ifind, cat_df, mem_df, d)
+        Store->>Store: provider 隔离检查 / 去重 / 回填 member_count
+        opt update_latest=True 且 enforce_regression_guard=True
+            Store->>Store: 门禁 (cat >= prev*0.80, stocks >= prev*0.85)
+        end
+        Store->>FS: atomic_write_parquet (date 分区 / 可选 latest; 仅 update_latest 时写 sync_state.json)
+        Store->>Store: invalidate("ifind")
+    end
+```
+
+关键参数与门禁细节：
+
+- **目录与股票池常量**：`CONCEPT_CATALOG_REPORT = "p03291"`、`CONCEPT_CATALOG_BLOCK = "081001109008"`、`ALL_A_UNIVERSE_BLOCK = "001005010"`、`CATALOG_OUTPUT_PARA = "p03291_f001,p03291_f002,p03291_f003,p03291_f004"`。
+- **`universe_mode` 默认值差异**：单日采集 `collect_ifind_concept_snapshot` 默认 `"local"`（读取 `data/instruments/instruments.parquet` 中 `asset_type`/`type == "stock"`，不额外消耗 `data_vol`）；历史回补 `backfill_ifind_concepts` 默认 `"ifind"`（按历史交易日拉取当日全部 A 股 `001005010`）。
+- **目录外代码兜底**：若 `THS_BD` 返回未出现在目录中的合规 `.TI` 代码，会记录 warning 并补充目录占位行（`catalog_rows.extend(extra_cat)`），不丢弃该成分边。
+- **回归门禁**：`publish_provider_snapshot` 默认 `min_catalog_count=1`、`min_catalog_ratio=0.80`、`min_stock_ratio=0.85`、`enforce_regression_guard=True`。仅在 `enforce_regression_guard and update_latest` 时比对历史 `sync_state.json`；历史回补仅对窗口最新日且不早于已有 `latest` 时置 `should_update_latest=True`，避免更早日期天然股票数较少被误拦。
+
+## 5. GXQuotes 适配器
+
+`backend/app/services/gxquotes_board_adapter.py` 不侵入修改 `extensions/gxquotes-concept`，提供两种写入入口（`GXQUOTES_PROVIDER = "gxquotes"`、`GXQUOTES_CATEGORY = "concept"`）：
+
+| 入口函数 | 来源 | `origin_api` | 核心校验 |
+| --- | --- | --- | --- |
+| `publish_gxquotes_from_items` | 直接传入目录列表与 `{plate_code: members}` | `gxquotes_10005`（可覆盖） | 拒绝空目录、无有效 `plate_code` 或 0 行成分；`is_pit = (target_date == cn_today())`；`update_latest=True` |
+| `sync_gxquotes_from_ext_parquet` | 读取 `data/ext_data/ext_gn_gx/part.parquet` | `gxquotes_ext_gn_gx_import` | 必填列 `symbol`、`所属中焯概念`、`概念代码`（可选 `股票简称`、`采集时间`）；按 `;` 拆分后若任一行名称与代码数量不等则整体拒绝导入 |
+
+两个入口最终均通过 `BoardStore.publish_provider_snapshot` 原子发布并受回归门禁保护。
+
+## 6. 读取路径、缓存失效与回退
+
+```mermaid
+flowchart TD
+    Req["查询请求 (/api/boards 或 rps_rotation)"] --> CheckApi{"入口类型"}
+
+    CheckApi -->|"API 双向查询"| Stat["读取 catalog / membership 文件签名 (mtime_ns, size)"]
+    Stat --> LockCheck{"加锁检查内存缓存"}
+    LockCheck -->|"as_of_date is None 且签名一致"| HitLatest["命中 _LATEST_CACHE 返回不可变 BoardIndex"]
+    LockCheck -->|"历史日期且签名一致"| HitHist["命中 _HIST_CACHE (LRU, 上限 8) 并 move_to_end"]
+    LockCheck -->|"未命中或签名变化"| Build["锁外读取 Parquet 构建新 BoardIndex"]
+    Build --> StoreCache["加锁写入缓存 (历史超 8 条逐出最久未用)"]
+    StoreCache --> Return["返回 O(1) 哈希索引结果"]
+
+    CheckApi -->|"rps_rotation (kind=concept)"| MapTTL{"检查 _map_cache (TTL 600s + bs_sig)"}
+    MapTTL -->|"命中"| ReturnMap["复用已缓存 (map_df, count)"]
+    MapTTL -->|"未命中/过期"| ReadBS["调用 BoardStore.get_membership_df(provider=ifind, category=concept)"]
+    ReadBS --> NonEmpty{"是否非空?"}
+    NonEmpty -->|"是 (自动排除 883* index_sample)"| CacheBS["写入 _map_cache 并返回"]
+    NonEmpty -->|"否 (未落盘/空)"| Fallback["平滑回退 ExtConfigStore (跳过 gxquotes.concept.members)"]
+    Fallback --> CacheBS
+```
+
+并发与缓存特性：
+
+- `BoardIndex` 为 `frozen=True` 的不可变快照，`by_board` 与 `by_symbol` 均存排序去重后的 `tuple[str, ...]`，避免读写线程撕裂。
+- 磁盘 Parquet 读取放在 `_CACHE_LOCK` 锁外执行，避免阻塞并发命中缓存的请求。
+- 发布完成后 `BoardStore.publish_provider_snapshot` 自动调用 `invalidate(prov)`，下次读取即使在同一时间戳精度内也会重新加载。
+- `_HIST_CACHE` 使用 `OrderedDict` 实现 LRU，上限 `_HIST_CACHE_MAX = 8`。
+- `rps_rotation._load_concept_map_df` 维护 600 秒缓存（`_map_cache` / `_map_ts` / `_map_bs_sig`），每次对 `kind="concept"` 校验 `BoardStore.get_snapshot_signature("ifind", None)`；`board_store` 发布新快照后立即刷新，不再等待 600s TTL 过期。`rps_rotation.invalidate_cache()` 清空 120 秒轮动矩阵结果缓存（`_cache` / `_cache_ts` / `_cache_days`）。
+
+## 7. 只读查询 API（`/api/boards`）
+
+路由注册于 `backend/app/main.py`（`app.include_router(boards.router)`），前缀 `/api/boards`，标签 `boards`。日期参数非法、`provider` 校验失败、`board_id` 格式错误或与路径 `provider` 不一致时均返回 HTTP `400`。
+
+| 方法与路径 | 查询参数 | 返回字段摘要 |
+| --- | --- | --- |
+| `GET /api/boards/providers` | 无 | `default_provider`、`providers[]`（含 `provider`、`is_default`、`sync_state`、`dates`） |
+| `GET /api/boards/aliases` | `board_id`、`mapping_scope`、`verify_status` | `total`、`rows[]` |
+| `GET /api/boards/diff` | `board_id_a`（必填）、`board_id_b`（必填）、`date` | `board_id_a`、`board_id_b`、`count_a`、`count_b`、`common_count`、`only_a_count`、`only_b_count`、`jaccard`、`only_a`、`only_b`、`common` |
+| `GET /api/boards/{provider}/catalog` | `category`（默认 `concept`，传 `all` 返回全部）、`date`、`q`、`include_inactive`（默认 `false`） | `provider`、`category`、`date`、`total`、`rows[]` |
+| `GET /api/boards/{provider}/members` | `board_id` 或 `raw_code`（二选一必填）、`category`（默认 `concept`）、`date` | `provider`、`board_id`、`date`、`total`、`symbols[]` |
+| `GET /api/boards/{provider}/stocks/{symbol}` | `category`（默认 `concept`，传 `all` 返回全部）、`date` | `provider`、`symbol`、`category`、`date`、`total`、`boards[]` |
+
+## 8. 源码与测试入口
+
+- [board_store.py](../../backend/app/services/board_store.py)：三表 Schema、门禁发布、不可变索引缓存、别名候选与跨源对比。
+- [ifind_client.py](../../backend/app/services/ifind_client.py)：iFinD QuantAPI 线程安全 HTTP 客户端与令牌单次刷新。
+- [ifind_board_collector.py](../../backend/app/services/ifind_board_collector.py)：`.TI` 概念目录/成分采集与 60 交易日幂等回补。
+- [gxquotes_board_adapter.py](../../backend/app/services/gxquotes_board_adapter.py)：中焯概念数据适配器与 `ext_gn_gx` 导入。
+- [boards.py](../../backend/app/api/boards.py)：`/api/boards` 只读路由。
+- [rps_rotation.py](../../backend/app/services/rps_rotation.py)：默认读 `board_store` 并在为空时回退 `ext_data`。
+- 单元测试：[test_board_store.py](../../backend/tests/test_board_store.py) · [test_ifind_board_collector.py](../../backend/tests/test_ifind_board_collector.py) · [test_gxquotes_board_adapter.py](../../backend/tests/test_gxquotes_board_adapter.py) · [test_boards_api.py](../../backend/tests/test_boards_api.py)。

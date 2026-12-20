@@ -16,6 +16,7 @@ from app.api import (
     alerts,
     analysis,
     backtest,
+    boards,
     chart_indicators,
     config_backup,
     data,
@@ -741,6 +742,7 @@ app.include_router(analysis.router)
 app.include_router(pipeline.router)
 app.include_router(position_policies.router)
 app.include_router(data.router)
+app.include_router(boards.router)
 app.include_router(ext_data.router)
 app.include_router(ext_pages.router)
 app.include_router(task_registry.router)

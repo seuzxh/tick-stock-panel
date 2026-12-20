@@ -26,6 +26,7 @@ from app.services.market_overview_builder import (
     _read_ext_rows,
     _symbol_keys,
 )
+from app.services.board_store import DEFAULT_BOARD_PROVIDER, BoardStore
 from app.services.ext_data import ExtConfigStore
 
 logger = logging.getLogger(__name__)
@@ -108,11 +109,43 @@ def _load_concept_map_df(repo, kind: str = "concept") -> tuple[pl.DataFrame, int
     缓存: 维度成分股是 snapshot, 进程内不变, 缓存 600s。按 kind 分别缓存。
     """
     now = time.time()
+    data_dir = repo.store.data_dir
+    bs_sig = (
+        BoardStore(data_dir).get_snapshot_signature(provider=DEFAULT_BOARD_PROVIDER, as_of_date=None)
+        if kind == "concept"
+        else None
+    )
     cached = _map_cache.get(kind)
-    if cached is not None and (now - _map_ts.get(kind, 0)) < 600:
+    if (
+        cached is not None
+        and (now - _map_ts.get(kind, 0)) < 600
+        and _map_bs_sig.get(kind) == bs_sig
+    ):
         return cached
 
-    data_dir = repo.store.data_dir
+    # 优先读取统一多源 board_store 的默认主源 (ifind), 自动排除 index_sample (883*)。
+    # 未落盘时平滑回退到旧 ext_data 链路，避免影响现有测试与未迁移环境。
+    if kind == "concept":
+        bs_df = BoardStore(data_dir).get_membership_df(
+            provider=DEFAULT_BOARD_PROVIDER,
+            category="concept",
+        )
+        if not bs_df.is_empty():
+            map_df = (
+                bs_df.select([
+                    pl.col("symbol").cast(pl.Utf8).str.to_uppercase().alias("_sym_up"),
+                    pl.col("board_name").cast(pl.Utf8).alias(kind),
+                ])
+                .drop_nulls()
+                .filter(pl.col(kind).str.strip_chars() != "")
+                .unique()
+            )
+            payload = (map_df, int(map_df[kind].n_unique()))
+            _map_cache[kind] = payload
+            _map_ts[kind] = now
+            _map_bs_sig[kind] = bs_sig
+            return payload
+
     store = ExtConfigStore(data_dir)
     pairs: list[tuple[str, str]] = []
     members_seen: set[str] = set()
@@ -146,12 +179,14 @@ def _load_concept_map_df(repo, kind: str = "concept") -> tuple[pl.DataFrame, int
     payload = (map_df, len(members_seen))
     _map_cache[kind] = payload
     _map_ts[kind] = now
+    _map_bs_sig[kind] = bs_sig
     return payload
 
 
 # 维度映射缓存: {kind: (map_df, count)}。按 kind 隔离(概念/行业分别缓存)。
 _map_cache: dict[str, tuple[pl.DataFrame, int]] = {}
 _map_ts: dict[str, float] = {}
+_map_bs_sig: dict[str, tuple | None] = {}
 
 
 def build_rps_rotation(repo, days: int = 12, kind: str = "concept", level: int | None = None) -> dict:

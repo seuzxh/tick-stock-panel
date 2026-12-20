@@ -26,6 +26,7 @@
 - [个股板块关系接口](gxquotes/stock-board-relations.md)
 - [成交明细接口](gxquotes/trade-detail.md)
 - [行情接口清单与新行情源接入对照](market-data-interface-catalog.md)
+- [多源板块-股票统一存储（board_store）](../architecture/multi-source-board-store.md)
 - [页面插件开发指南 (Page Pack SDK v1)](page-sdk.md)
 - [数据源插件开发指南](plugin-development.md)
 - [代码二次开发与 AI 扩展指南](secondary-development.md)

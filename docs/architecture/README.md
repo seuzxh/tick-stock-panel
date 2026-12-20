@@ -12,6 +12,7 @@
 - [Tivelo Data 独立引擎与工作台兼容层](code-guide/tivelo-data.md)
 - [关联与聚合分析处理流程](market-data-analysis-flow.md)
 - [行情数据架构与 gxquotes 接入](market-data-architecture.md)
+- [多源板块-股票统一存储（board_store）](multi-source-board-store.md)
 - [日线与分钟 K 线处理流程](market-data-kline-flow.md)
 - [实时行情与指标处理流程](market-data-realtime-flow.md)
 - [Tivelo 引擎](tivelo/README.md)

@@ -23,27 +23,16 @@ def _bundled_source(source, *, factors=False):
             ErrorCode.SOURCE_UNAVAILABLE, "Selected bundled stock source is unavailable"
         )
     try:
-        if source.expected_provider == "fuyao":
-            from tivelo_data.fuyao_daily import FuyaoDailyConfig as Config
+        from tivelo_data.tdx_daily import TdxQuantDailyConfig as Config
 
-            from app.plugins.fuyao.provider import get_api_key
+        from app.plugins.tdxquant.provider import get_api_key
 
-            if factors:
-                from tivelo_data.fuyao_factors import FuyaoFactorProvider as Provider
-            else:
-                from tivelo_data.fuyao_daily import FuyaoDailyProvider as Provider
+        if factors:
+            from tivelo_data.tdx_factors import TdxQuantFactorProvider as Provider
         else:
-            from tivelo_data.tdx_daily import TdxQuantDailyConfig as Config
-
-            from app.plugins.tdxquant.provider import get_api_key
-
-            if factors:
-                from tivelo_data.tdx_factors import TdxQuantFactorProvider as Provider
-            else:
-                from tivelo_data.tdx_daily import TdxQuantDailyProvider as Provider
+            from tivelo_data.tdx_daily import TdxQuantDailyProvider as Provider
     except ModuleNotFoundError as exc:
         if exc.name not in {
-            "tivelo_data.fuyao_factors",
             "tivelo_data.tdx_factors",
             "tivelo_market_cn",
             "httpx",
@@ -132,7 +121,7 @@ def open_factor_source(store, source):
         from .ifind_factors import IFindFactorObservation
 
         return IFindFactorObservation(source, now=lambda: datetime.now(UTC))
-    if source.expected_provider in ("fuyao", "tdxquant"):
+    if source.expected_provider == "tdxquant":
         return _bundled_source(source, factors=True)
     handle = custom_sources.get_provider(source.expected_provider)
     if handle.builtin or not isinstance(handle.config, CustomSourceConfig):
@@ -165,7 +154,7 @@ def open_daily_source(store, source):
         from .gx_daily import GXDailyObservation
 
         return GXDailyObservation(source, now=lambda: datetime.now(UTC))
-    if source.expected_provider in ("fuyao", "tdxquant"):
+    if source.expected_provider == "tdxquant":
         return _bundled_source(source)
     if not custom_sources.provider_has_dataset(source.expected_provider, "daily"):
         raise DailySourceError(ErrorCode.UNSUPPORTED_CAPABILITY, "所选来源未提供可验证的引擎日 K 能力")

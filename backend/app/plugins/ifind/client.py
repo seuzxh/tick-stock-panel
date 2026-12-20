@@ -22,6 +22,7 @@ _DATA_URLS = {
     "basic_data_service": _API + "/basic_data_service",
     "date_sequence": _API + "/date_sequence",
     "data_pool": _API + "/data_pool",
+    "history_data": _API + "/history_data",
 }
 _INVALID_ACCESS_TOKEN = -1302
 

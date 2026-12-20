@@ -4,7 +4,11 @@ from __future__ import annotations
 from app.plugins.gxquotes.client import is_retired_url as is_retired_url
 
 RETIRED_ID = "tickflow"
-RETIRED_SECRETS = ("tickflow_api_key", "tickflow_base_url")
+FUYAO_KEY = "fuyao_api_key"
+RETIRED_SECRETS = ("tickflow_api_key", "tickflow_base_url", FUYAO_KEY)
+RETIRED_IDS = frozenset({RETIRED_ID, "fuyao"})
+CALENDAR_KEY = "trading_calendar_provider"
+IFIND_FIELDS = frozenset({"adj_factor_provider", "financial_data_provider", CALENDAR_KEY})
 CURRENT_VERSION = 3
 
 
@@ -13,7 +17,13 @@ class RetiredSourceError(ValueError):
 
 
 def is_retired(name: object) -> bool:
-    return str(name or "").strip().casefold() == RETIRED_ID
+    return str(name or "").strip().casefold() in RETIRED_IDS
+
+
+def fuyao_replacement(field: str, value: object) -> str | None:
+    if str(value or "").strip().casefold() != "fuyao":
+        return None
+    return "ifind" if field in IFIND_FIELDS else "gxquotes"
 
 
 def checked_version(saved: dict, legacy: bool) -> int:
@@ -38,5 +48,7 @@ def plan_routes(saved: dict, *, legacy: bool, factors_verified: bool) -> dict[st
         value = saved.get(field, implicit)
         if value is not None and not isinstance(value, str):
             raise ValueError("行情源配置损坏")
-        routes[field] = default if is_retired(value) else (value or "").strip()
+        routes[field] = (fuyao_replacement(field, value) or default) if is_retired(value) else (value or "").strip()
+    if calendar := fuyao_replacement(CALENDAR_KEY, saved.get(CALENDAR_KEY)):
+        routes[CALENDAR_KEY] = calendar
     return routes

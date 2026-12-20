@@ -90,7 +90,7 @@ function displayOfName(matrix: CapabilityMatrix | undefined, name: string): stri
     const hit = cap.candidates.find(c => c.name === name) ?? cap.pending.find(c => c.name === name)
     if (hit) return hit.display
   }
-  return ({ gxquotes: 'GXQuotes', akshare: 'AKShare', baostock: 'BaoStock' } as Record<string, string>)[name] ?? name
+  return ({ gxquotes: 'GXQuotes', akshare: 'AKShare', baostock: 'BaoStock', ifind: 'iFinD' } as Record<string, string>)[name] ?? name
 }
 
 /** 乐观更新: 把一组偏好字段变更应用到矩阵缓存 (每能力独立路由, current 即生效) */
@@ -206,7 +206,7 @@ function CapabilityCard({ cap, pendingKey, onSelect }: {
 }
 
 /** 能力路由区 (页面主视图): 每个能力一张卡, 点候选标签即刻切换 (乐观更新) */
-function CapabilityRoutingSection() {
+function CapabilityRoutingSection({ calendarPending }: { calendarPending: boolean }) {
   const qc = useQueryClient()
   const matrix = useQuery({ queryKey: QK.capabilityMatrix, queryFn: api.capabilityMatrix })
   const [pendingKey, setPendingKey] = useState<string | null>(null)
@@ -254,15 +254,16 @@ function CapabilityRoutingSection() {
   const list = matrix.data?.capabilities ?? []
   const defaults = matrixRoutes(list, 'default')
   const migration = matrix.data?.migration
-  const [preview, setPreview] = useState<CapabilityMatrix['migration']>()
+  const [previewRevision, setPreviewRevision] = useState<string>()
+  const preview = migration?.revision === previewRevision ? migration : undefined
   const migrate = useMutation({
     mutationFn: (revision: string) => api.migrateGX(revision),
     onError: (error: Error & { status?: number }) => {
-      if (error.status === 409) setPreview(undefined)
+      if (error.status === 409) setPreviewRevision(undefined)
     },
     onSuccess: () => {
-      setPreview(undefined)
-      toast('已迁移至 GXQuotes', 'success')
+      setPreviewRevision(undefined)
+      toast('数据源迁移完成', 'success')
     },
     onSettled: () => {
       invalidateRouting()
@@ -311,25 +312,29 @@ function CapabilityRoutingSection() {
         (各源按自身可用性过滤, 详见下方数据源介绍); 未就绪的源置灰提示。
       </p>
 
-      {migration?.pending && list.length > 0 && (
+      {migration?.pending && !matrix.isError && list.length > 0 && (
         <div className="mb-4 rounded-btn bg-elevated p-3 text-xs space-y-2">
           <p>旧行情配置待迁移。请先备份数据目录并预留空间，迁移期间会暂停行情写入并检查历史价格。</p>
           {migrate.isError && <p className="text-danger" role="alert">{migrate.error.message}</p>}
-          {!preview || preview.revision !== migration.revision ? (
-            <button className="text-accent" disabled={!!pendingKey || matrix.isFetching || migrate.isPending} onClick={() => {
+          {!preview ? (
+            <button className="text-accent" disabled={!!pendingKey || matrix.isFetching || migrate.isPending || calendarPending} onClick={() => {
               migrate.reset()
-              setPreview(migration)
-            }}>预览迁移至 GXQuotes</button>
+              setPreviewRevision(migration.revision)
+            }}>预览数据源迁移</button>
           ) : (
-            <fieldset disabled={migrate.isPending} className="space-y-2">
-              <ul>{list.map(cap => {
-                if (!cap.field) return null
-                const next = preview.target[cap.field]
-                const action = !next ? '停用' : next === cap.current ? '保留' : '切换到'
-                return <li key={cap.field}>{cap.label}：{action} {next && displayOfName(matrix.data, next)}</li>
-              })}</ul>
+            <fieldset disabled={migrate.isPending || calendarPending} className="space-y-2">
+              <ul>
+                {list.map(cap => {
+                  if (!cap.field) return null
+                  const next = preview.target[cap.field]
+                  const action = !next ? '停用' : next === cap.current ? '保留' : '切换到'
+                  return <li key={cap.field}>{cap.label}：{action} {next && displayOfName(matrix.data, next)}</li>
+                })}
+                {preview.target.trading_calendar_provider === 'ifind' && <li>交易日历：切换到 iFinD</li>}
+              </ul>
+              <p>迁移成功后会清除已停用数据源的本地凭据，环境变量保持不变。</p>
               {preview.blockers.map(reason => <p className="text-danger" key={reason}>{reason}</p>)}
-              <button className="mr-4" onClick={() => setPreview(undefined)}>取消</button>
+              <button className="mr-4" onClick={() => setPreviewRevision(undefined)}>取消</button>
               <button className="text-accent" disabled={!!preview.blockers.length || matrix.isFetching} onClick={() => migrate.mutate(preview.revision)}>
                 {migrate.isPending ? '正在迁移，请耐心等待…' : '确认迁移'}
               </button>
@@ -605,7 +610,10 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
     mutationFn: (value: TradingCalendarProvider) => api.updateTradingCalendar(value),
     onSuccess: async saved => {
       qc.setQueryData<Preferences>(QK.preferences, prev => prev && { ...prev, ...saved })
-      await qc.invalidateQueries({ queryKey: QK.preferences })
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: QK.preferences }),
+        qc.invalidateQueries({ queryKey: QK.capabilityMatrix }),
+      ])
     },
   })
 
@@ -686,7 +694,7 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
     <div className="space-y-5 max-w-5xl">
       {/* ===== 上区: 能力路由 (能力为主视图, 点标签切换提供方) ===== */}
       <GXGatewaySection />
-      <CapabilityRoutingSection />
+      <CapabilityRoutingSection calendarPending={calendar.isPending} />
       <section className="rounded-card border border-border bg-surface p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -700,7 +708,7 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
             value={prefs.data?.trading_calendar_provider ?? ''}
             onChange={e => calendar.mutate(e.target.value as TradingCalendarProvider)}
           >
-            {([['baostock', 'BaoStock'], ['fuyao', 'Fuyao'], ['ifind', 'iFinD']] as const).map(([name, label]) => {
+            {([['baostock', 'BaoStock'], ['ifind', 'iFinD']] as const).map(([name, label]) => {
               const plugin = pluginMap.get(name)
               const available = plugin?.available && (name !== 'ifind' || plugin.origin === 'builtin')
               return (

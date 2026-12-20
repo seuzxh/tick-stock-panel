@@ -90,7 +90,7 @@ def _active_source() -> tuple[str, bytes] | None:
         return None
     # Include the effective key (a digest only) to notice rotation by the
     # settings API, deployment environment or an external editor.
-    if provider in ("fuyao", "ifind"):
+    if provider == "ifind":
         try:
             key = secrets_store.get_env_backed_secret(f"{provider}_api_key", f"{provider.upper()}_API_KEY")
             return provider, hashlib.sha256(key.encode()).digest()
@@ -139,26 +139,7 @@ def _calendar_provider(name: str):
     return custom.get_provider(name)
 
 
-def _fuyao_range() -> CalendarRange | None:
-    days = _calendar_provider("fuyao").trading_days()
-    # Legacy Fuyao doesn't report interval boundaries. Infer coverage only
-    # between the first and last authoritative open dates.
-    if not days or any(type(day) is not date for day in days):
-        return None
-    return CalendarRange(min(days), max(days), frozenset(days))
-
-
-def _probe_fuyao(now: datetime) -> bool | None:
-    try:
-        result = _fuyao_range()
-        return result.verdict(now.date()) if result is not None else None
-    except Exception:  # noqa: BLE001 — legacy plugin failure leaves the day unknown
-        return None
-
-
 def _probe_day(name: str, now: datetime) -> bool | None:
-    if name == "fuyao":
-        return _probe_fuyao(now)
     try:
         verdict = _calendar_provider(name).trading_day_on(now.date())
         return verdict if type(verdict) is bool else None
@@ -186,7 +167,7 @@ def is_trading_day(now: datetime | None = None) -> bool | None:
         if epoch != _CACHE_EPOCH:
             return None
         # 「未知」(None) 也是一个结论, 同样按 TTL 缓存 —— 它正是 _TTL_UNKNOWN_S 要
-        # 挡住的场景 (fuyao 日历不可用时, 轮询每拍都会重打一次探测)。
+        # 挡住的场景 (日历源不可用时, 轮询每拍都会重打一次探测)。
         # _CACHE.day 只在探测写回时设置, 因此「当天已探过」用它判定即可。
         if (
             _CACHE.source == source and _CACHE.day == now.date()
@@ -229,8 +210,6 @@ def _ttl_of(verdict: bool | None) -> float:
 
 def _fetch_range(name: str, start: date, end: date) -> CalendarRange | None:
     try:
-        if name == "fuyao":
-            return _fuyao_range()
         days = _calendar_provider(name).trading_days(start, end)
         if isinstance(days, (set, frozenset)) and all(
             type(day) is date and start <= day <= end for day in days

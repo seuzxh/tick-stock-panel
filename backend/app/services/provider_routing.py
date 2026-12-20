@@ -117,7 +117,7 @@ def migration_preview(root: Path) -> dict:
     path = root / "user_data" / "preferences.json"
     saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     version = legacy_market.checked_version(saved, root == _unversioned_root)
-    pending = version < 3 or any(legacy_market.is_retired(saved.get(k)) for k in DEFAULT_ROUTES)
+    market_pending = version < 3 or any(legacy_market.is_retired(saved.get(k)) for k in DEFAULT_ROUTES)
     target = legacy_market.plan_routes(
         saved, legacy=version == 1, factors_verified=bool(DEFAULT_ROUTES["adj_factor_provider"]),
     )
@@ -134,15 +134,26 @@ def migration_preview(root: Path) -> dict:
         url = local or os.getenv("KLINE_API_BASE_URL", settings.kline_api_base_url).strip()
         origin = "local" if local else ("env" if url else "none")
     blockers = []
-    if pending and "gxquotes" in target.values():
+    if market_pending and "gxquotes" in target.values():
         try:
             gateway.validate_url(url)
         except (ValueError, RuntimeError, gateway.httpx.InvalidURL):
             blockers.append("请先配置可用的 GXQuotes 网关")
-    state = [version, {k: saved[k] for k in DEFAULT_ROUTES if k in saved}, target,
-             url, origin, minute_adjust.minute_basis_is_raw(root)]
+    if any(legacy_market.fuyao_replacement(k, saved.get(k)) for k in legacy_market.IFIND_FIELDS):
+        from app.data_providers import custom
+
+        required = {"adj_factor" if key == "adj_factor_provider" else "financial"
+                    for key in ("adj_factor_provider", "financial_data_provider")
+                    if legacy_market.fuyao_replacement(key, saved.get(key))}
+        if not any(p["name"] == "ifind" and p.get("origin") == "builtin" and p.get("available")
+                   and required.issubset(p.get("datasets", [])) for p in custom.list_plugins()):
+            blockers.append("请先配置内置 iFinD 并确认所需数据能力可用")
+    state = [version, {k: saved[k] for k in (*DEFAULT_ROUTES, legacy_market.CALENDAR_KEY) if k in saved}, target,
+             url, origin, minute_adjust.minute_basis_is_raw(root), blockers]
     revision = hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
-    return {"pending": pending, "revision": revision, "target": target, "blockers": blockers}
+    calendar_only = not market_pending and legacy_market.CALENDAR_KEY in target
+    return {"pending": market_pending or calendar_only, "calendar_only": calendar_only,
+            "revision": revision, "target": target, "blockers": blockers}
 
 
 def initialize_routes(root: Path) -> dict:
@@ -353,19 +364,23 @@ def _publish_routes(state, expected_revision: str, route_updates: dict | None) -
         _recover_interrupted(root)
         preview = migration_preview(root)
         upgrading = route_updates is None
-        if preview["pending"] != upgrading or expected_revision != preview["revision"]:
+        calendar_only = preview["calendar_only"]
+        if (preview["pending"] != upgrading and not calendar_only) or expected_revision != preview["revision"]:
             raise MigrationBlockedError("行情源设置已变更，请刷新后重新确认")
-        if preview["blockers"]:
+        if upgrading and preview["blockers"]:
             raise MigrationBlockedError(preview["blockers"][0])
         target = {**preview["target"], **(route_updates or {})}
-        rows = build_capability_matrix(target)["capabilities"] if upgrading else []
+        if not upgrading:
+            target.pop(legacy_market.CALENDAR_KEY, None)
+        market_upgrade = upgrading and not calendar_only
+        rows = build_capability_matrix(target)["capabilities"] if market_upgrade else []
         if any(r["effective"] == "gxquotes" and not r["usable"] for r in rows):
             raise MigrationBlockedError("请先配置并验证内置 GXQuotes 网关，再迁移行情源")
 
         from app.plugins.gxquotes import gateway
 
         config = gateway.configured_gateway()
-        if upgrading and "gxquotes" in target.values():
+        if market_upgrade and "gxquotes" in target.values():
             try:
                 gateway.probe(config[0], public_only=config[1] != "env")
             except Exception:  # noqa: BLE001 — never expose upstream addresses or credentials
@@ -376,21 +391,21 @@ def _publish_routes(state, expected_revision: str, route_updates: dict | None) -
         previous.mkdir(parents=True)
         try:
             prefs = preferences.load()
-            keys = {*DEFAULT_ROUTES, "provider_routes_version", "last_fetch_ms"}
+            keys = {*DEFAULT_ROUTES, legacy_market.CALENDAR_KEY, "provider_routes_version", "last_fetch_ms"}
             snapshot = {k: prefs[k] for k in keys if k in prefs}
             atomic_write_text(previous / "routes.json", json.dumps(snapshot), durable=True)
             atomic_write_text(job / "publishing", job.name, durable=True)
             _sync_directory(job.parent)
             _sync_directory(root)
             tables = []
-            if upgrading and not minute_adjust.minute_basis_is_raw(root):
+            if market_upgrade and not minute_adjust.minute_basis_is_raw(root):
                 _stage_minutes(root, job)
                 tables.extend(_MINUTE_TABLES)
             # Never combine historical factors from different origins. Keep the old
             # partitions as private backups and publish raw prices until backfill.
             old_factor = (prefs.get("adj_factor_provider", legacy_market.RETIRED_ID if routing_version(prefs) == 1 else "")
                           if upgrading else preferences.get_adj_factor_provider())
-            if (old_factor or "") != target["adj_factor_provider"]:
+            if (not upgrading or market_upgrade) and (old_factor or "") != target["adj_factor_provider"]:
                 tables.extend(_stage_raw_history(root, job))
                 for name in _FACTORS:
                     if (root / name).is_symlink():
@@ -410,10 +425,13 @@ def _publish_routes(state, expected_revision: str, route_updates: dict | None) -
                     from app.enriched_generation import bump_enriched_generation
                     bump_enriched_generation(root, _HISTORY[table])
             # Implicit defaults remain implicit. Research jobs require an explicit selection.
-            updates = (route_updates if route_updates is not None else
-                       {k: v for k, v in target.items() if k in prefs or v != DEFAULT_ROUTES[k]})
-            preferences.save({**updates, "provider_routes_version": 3,
-                              "provider_migration_id": job.name, "last_fetch_ms": 0})
+            if upgrading and calendar_only:
+                updates = {legacy_market.CALENDAR_KEY: target[legacy_market.CALENDAR_KEY]}
+            else:
+                routes = (route_updates if route_updates is not None else
+                          {k: v for k, v in target.items() if k in prefs or v != DEFAULT_ROUTES.get(k)})
+                updates = {**routes, "last_fetch_ms": 0}
+            preferences.save({**updates, "provider_routes_version": 3, "provider_migration_id": job.name})
         except Exception:
             # A failed directory sync can leave the new file visible. Never roll back
             # its partitions or remove the recovery journal until persistence is certain.

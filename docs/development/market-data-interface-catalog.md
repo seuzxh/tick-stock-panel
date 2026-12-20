@@ -22,7 +22,7 @@
 | 基本面 | M09 `financial`，历史指标、三大报表、历史股本 | 缺完整报告期、公告日和股本变动历史 | 公告后增量，定期核对更正 | 已由 AKShare 接入，见[免费补源核对](#free-sources) |
 | 低频行情 | M02 `daily`，原始日 K | [10002](gxquotes/daily-kline.md)，`klinetype=500`、`cqtype=0` | 收盘后同步 | 已接入 |
 | 低频行情 | M03 `adj_factor`，单次除权事件 | 尚未验证独立事件序列，K 线复权选项无法直接代替 | 除权日更新，定期回补 | 已由 BaoStock 接入沪深 A 股 |
-| 低频行情 | X04 交易日历 | 可选择 BaoStock 或 Fuyao | 按年度预取，休市调整时更新 | 独立入口，见 §5 |
+| 低频行情 | X04 交易日历 | 可选择 BaoStock 或 iFinD | 按年度预取，休市调整时更新 | 独立入口，见 §5 |
 | 分钟行情 | M05 `minute`，历史 1/5/15/30/60 分钟 K | [10002](gxquotes/minute-kline.md)，`klinetype` 依次为 501、502、565、566、567 | 按需回补、盘后校验 | 已接入 |
 | 分钟行情 | M06 `full_minute`，当日全市场 1 分钟 K | [10000，属性 501](gxquotes/full-minute.md)，最新窗口与断档修复 | 每分钟增量，定期修复 | 已接入，自动刷新面向股票 |
 | 高频行情（L1） | M04 `realtime`，全市场快照与按码补拉 | [10000 标量属性](gxquotes/realtime-snapshot.md)，595 为行情时间 | 盘中轮询，按需补拉 | 已接入 |
@@ -207,19 +207,19 @@ BaoStock 的 `adj_factor` 适用于沪深 A 股。匿名只读查询 `query_adju
 
 “已声明”表示仓库中的实现或清单提供了入口，**不表示当前账号有权限、全资产覆盖或已在部署中启用**。“未声明”只描述本项目适配器，不评价供应商所有产品能力。
 
-| 能力 | 公开数据插件 | Fuyao 插件 | TdxQuant 插件 | GXQuotes 内置插件 |
+| 能力 | 公开数据插件 | iFinD 内置插件 | TdxQuant 插件 | GXQuotes 内置插件 |
 | --- | --- | --- | --- | --- |
 | `instruments` | 未声明 | 未声明 | 未声明 | 已声明，股票/ETF/普通指数 |
-| `daily` | 未声明 | 已声明，股票日线 | 已声明 | 已声明，原价 |
-| `adj_factor` | BaoStock，沪深 A 股 | 已声明，除权事件推导 | 已声明，除权事件推导 | 未声明 |
-| `realtime` | 未声明 | 已声明，A 股及指数补拉 | 已声明，含按码与指数补拉 | 已声明，含按码与指数补拉 |
+| `daily` | 未声明 | 未声明 | 已声明 | 已声明，原价 |
+| `adj_factor` | BaoStock，沪深 A 股 | 已声明，af2 相邻比值推导 | 已声明，除权事件推导 | 未声明 |
+| `realtime` | 未声明 | 已声明，L1 快照及指数补拉（无五档） | 已声明，含按码与指数补拉 | 已声明，含按码与指数补拉 |
 | `minute` | 未声明 | 未声明 | 已声明 | 已声明，1/5/15/30/60 分钟 |
 | `full_minute` | 未声明 | 未声明 | 已声明 | 已声明 |
 | `depth5` | 未声明 | 未声明 | 已声明 | 已声明 |
 | `trade_detail` | 未声明 | 未声明 | 未声明 | 已声明，当日 L1 聚合明细 |
-| `financial` | AKShare，五表 | 已声明；`shares` 返回空，`metrics` 仅最新一期 | 未声明 | 未声明 |
+| `financial` | AKShare，五表 | 已声明，三表与指标；`shares` 返回空 | 未声明 | 未声明 |
 
-证据见[能力矩阵](../../backend/app/data_providers/capabilities.py)、[AKShare](../../backend/app/plugins/akshare/plugin.yaml)、[BaoStock](../../backend/app/plugins/baostock/plugin.yaml)、[Fuyao](../../backend/app/plugins/fuyao/plugin.yaml)、[TdxQuant](../../backend/app/plugins/tdxquant/plugin.yaml) 和 [GXQuotes](../../backend/app/plugins/gxquotes/plugin.yaml) 的插件清单。
+证据见[能力矩阵](../../backend/app/data_providers/capabilities.py)、[AKShare](../../backend/app/plugins/akshare/plugin.yaml)、[BaoStock](../../backend/app/plugins/baostock/plugin.yaml)、[iFinD](../../backend/app/plugins/ifind/plugin.yaml)、[TdxQuant](../../backend/app/plugins/tdxquant/plugin.yaml) 和 [GXQuotes](../../backend/app/plugins/gxquotes/plugin.yaml) 的插件清单。
 
 ### 4.1 已有上游接口到项目能力的映射
 
@@ -229,9 +229,8 @@ BaoStock 的 `adj_factor` 适用于沪深 A 股。匿名只读查询 `query_adju
 | --- | --- | --- |
 | AKShare | 巨潮股本与公司资料、新浪三大报表、东方财富指标 | 具体方法与日期语义见 §1.4 |
 | BaoStock | query_adjust_factor、query_trade_dates、query_profit_data | 沪深股票除权事件、交易日历、季度股本核对 |
-| Fuyao | `/api/a-share/prices/snapshot`、`/api/a-share-index/prices/snapshot` | 股票快照、指数补拉 |
-| Fuyao | 历史日线请求及 `/api/dump/market-dumps/{dump_kind}/download-url` | 日线全量/近端文件、除权事件文件；由适配器选择同源取数路径 |
-| Fuyao | `/api/a-share/financials/{endpoint}`、`/api/a-share/financials/indicators`、估值快照 | 财务子表和部分指标补全 |
+| iFinD | `real_time_quotation` (THS_RQ) | 股票/ETF/指数实时快照（L1，不含五档）；涨跌幅与换手率为百分数值，适配层 ÷100 |
+| iFinD | `date_sequence` (ths_af2_stock)、`basic_data_service` 三表与指标 | 复权因子（相邻比值）、财务三表与指标、交易日历 |
 | TdxQuant | Client 的 `stock_universe/snapshot_batch/his_dats/divid_factors` | 内部证券池、快照/盘口、日线/分钟、除权事件；这是封装方法名，不是 HTTP URL |
 | GXQuotes | `Action=10006` | 证券目录 |
 | GXQuotes | `Action=10002`，日线属性 500，分钟 501/502/565–567 | 日线和历史分钟，显式请求原价 |
@@ -239,7 +238,7 @@ BaoStock 的 `adj_factor` 适用于沪深 A 股。匿名只读查询 `query_adju
 | GXQuotes | `Action=10003`，属性 504 | 当日 L1 聚合成交明细 |
 | GXQuotes | `10007/906`、`10005`、`10000/900/901/923` | 板块目录、成分、个股所属板块；均为可选方法 |
 
-来源：[Fuyao Client](../../backend/app/plugins/fuyao/client.py)、[TdxQuant Client](../../backend/app/plugins/tdxquant/client.py)、[GXQuotes 接口导航](gxquotes/README.md)。GXQuotes 协议映射为【文档确认】，依据仓库各接口页所引 TZT《行情3.0接口总览 v207》《通用业务接口文档 v197》对应 Action 章节及《股票属性 ID v1.229》第 2 章。各接口实测范围以第 1 节及对应验证记录为准。原始协议值与 SDK 已解码值应分别转换，避免重复缩放。
+来源：[iFinD Client](../../backend/app/plugins/ifind/client.py)、[TdxQuant Client](../../backend/app/plugins/tdxquant/client.py)、[GXQuotes 接口导航](gxquotes/README.md)。GXQuotes 协议映射为【文档确认】，依据仓库各接口页所引 TZT《行情3.0接口总览 v207》《通用业务接口文档 v197》对应 Action 章节及《股票属性 ID v1.229》第 2 章。各接口实测范围以第 1 节及对应验证记录为准。原始协议值与 SDK 已解码值应分别转换，避免重复缩放。
 
 ## 5. 通用路由之外的项目需求
 
@@ -247,18 +246,18 @@ BaoStock 的 `adj_factor` 适用于沪深 A 股。匿名只读查询 `query_adju
 
 | ID | 数据需求 | 当前实现与输出 | 接入边界 |
 | --- | --- | --- | --- |
-| X01 | 板块目录 | GXQuotes `get_board_catalog(category)`；Fuyao 扩展预设拉取概念/行业目录 | GXQuotes 类别为 `industry/concept/region/style`；不同供应商分类体系不保证等价 |
-| X02 | 板块成分 | GXQuotes `get_board_members(category, code)`；Fuyao 目录→逐板块成员 fanout | 验证完整成员快照、退板/空板及页间变化；不能只追加而不移除旧成员 |
-| X03 | 个股所属板块 | GXQuotes `get_stock_boards(symbols)`；Fuyao fanout 反转为股票→板块名称列表 | 保留来源、类别和代码；显示名称不能作为跨供应商唯一 ID |
-| X04 | 交易日历 | Fuyao `trading_days()`，`trading_day` 专用服务消费 | 未纳入通用矩阵；覆盖范围外返回未知，不能从“无 K 线”推断休市 |
+| X01 | 板块目录 | GXQuotes `get_board_catalog(category)`；iFinD `ifind.boards` 采集器生成同花顺二级行业/概念目录 | GXQuotes 类别为 `industry/concept/region/style`；不同供应商分类体系不保证等价 |
+| X02 | 板块成分 | GXQuotes `get_board_members(category, code)`；iFinD `data_pool` 目录逐板块成员 | 验证完整成员快照、退板/空板及页间变化；不能只追加而不移除旧成员 |
+| X03 | 个股所属板块 | GXQuotes `get_stock_boards(symbols)`；iFinD 采集器反转为股票→板块名称列表 | 保留来源、类别和代码；显示名称不能作为跨供应商唯一 ID |
+| X04 | 交易日历 | BaoStock/iFinD `trading_days(start, end)` 与 `trading_day_on(day)`，`trading_day` 专用服务消费 | 未纳入通用矩阵；覆盖范围外返回未知，不能从“无 K 线”推断休市 |
 | X05 | 龙虎榜、集合竞价基准 | AKShare 日榜专题；旧竞价基准仍关闭 | 总榜、机构榜、营业部榜已接通；独立于通用行情路由 |
 | X06 | 资金流、排行等其他扩展表 | 通用扩展数据配置与拉取机制可承接 | 按具体导入配置确认字段和来源；不是已注册的统一行情能力，也不能据此声称已接入全部专题数据 |
 
-板块现状：Fuyao 内置概念/行业预设位于 [ext_presets.py](../../backend/app/services/ext_presets.py)，使用 `/api/a-share-index/catalog/ths-index-list` 与 `/api/a-share-index/constituents/ths-stock-list`，由 [fanout](../../backend/app/services/ext_fanout.py) 反转映射，再进入扩展数据流程。GXQuotes 的三个方法已经实现，但尚无通用矩阵项、自动刷新和发布任务；仅安装插件不会替换现有板块表。
+板块现状：内置概念/行业预设位于 [ext_presets.py](../../backend/app/services/ext_presets.py)，出厂绑定 `ifind.boards` 采集器（[boards.py](../../backend/app/plugins/ifind/boards.py)），按股票目录生成同花顺二级行业与概念指数标签，复用扩展表五列、调度和整批替换；旧 fuyao HTTP 配方仅保留指纹用于存量迁移，不再发起请求。GXQuotes 的三个板块方法也已实现，但尚无通用矩阵项、自动刷新和发布任务；仅安装插件不会替换现有板块表。
 
 GXQuotes 板块身份使用 `gxquotes:<category>:<code>` 和原生市场信息，不能伪装为 `.SH/.SZ` 普通证券。后续接入其他源时，先约定身份映射与快照发布，再接入页面和策略。详细字段见 [板块目录](gxquotes/board-catalog.md)、[成分](gxquotes/board-members.md)、[反向关系](gxquotes/stock-board-relations.md)。
 
-日历现状：工作台 [trading_day.py](../../backend/app/services/trading_day.py) 在工作日仅消费已配置的 Fuyao 日历，周末直接判休市；GXQuotes 指数日线只提供行情日期线索。独立研究调度另使用日历预设，两者不能混称同一个 Provider 接口。
+日历现状：工作台 [trading_day.py](../../backend/app/services/trading_day.py) 在工作日仅消费已配置的 BaoStock（默认）或 iFinD 日历，周末直接判休市；GXQuotes 指数日线只提供行情日期线索。独立研究调度另使用日历预设，两者不能混称同一个 Provider 接口。
 
 复盘现状：`dragon_tiger.py` 已通过 AKShare 三接口恢复总榜、机构榜和营业部榜，使用按来源隔离的原子日缓存及有真实日期的回退；旧缓存不读取。`auction_benchmark.py` 仍返回 `source_unavailable`，不恢复退役来源。切换 `realtime` 不改变这两个专题。完整状态、缺失值、缓存与验收证据见[龙虎榜与竞价专题状态](../validation/gxquotes-market-recap.md)。
 

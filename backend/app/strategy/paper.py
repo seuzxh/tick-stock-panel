@@ -35,6 +35,8 @@ import uuid
 from datetime import date as _date
 from datetime import datetime
 from datetime import time as _time
+from decimal import Decimal
+from math import isfinite
 from pathlib import Path
 
 import polars as pl
@@ -526,11 +528,21 @@ def replay_positions(
     acc = get_account(data_dir, account_id)
     cash = float(acc["initial_cash"]) if acc else 0.0
     positions: dict[str, dict] = {}
-    for f in fills if fills is not None else load_fills(data_dir, account_id):
+    cash = _replay_fills(positions, fills if fills is not None else load_fills(data_dir, account_id), cash)
+    return positions, round(cash, 2)
+
+
+def _replay_fills(positions: dict, fills: list[dict], cash: float, *, strict: bool = False) -> float:
+    for f in fills:
         kind = f.get("kind", "fill")
         symbol = f["symbol"]
         if kind == "corp_action":
             pos = positions.get(symbol)
+            if strict and (
+                not pos or pos["qty"] <= 0 or type(f["factor"]) not in (int, float)
+                or not isfinite(f["factor"]) or f["factor"] <= 0 or not isfinite(pos["qty"] * f["factor"])
+            ):
+                raise ValueError("模拟盘台账除权记录无效")
             if pos is None:
                 continue
             factor = float(f["factor"])
@@ -541,6 +553,12 @@ def replay_positions(
             pos["available_qty"] = round(sum(lot["qty"] for lot in pos["lots"]), 6)
             continue
         side, qty, price, fee = f["side"], int(f["qty"]), float(f["price"]), float(f.get("fee", 0))
+        if strict and (
+            kind != "fill" or side not in ("buy", "sell") or type(f["qty"]) is not int or qty <= 0
+            or not isfinite(price) or price <= 0 or not isfinite(fee) or fee < 0
+            or (side == "sell" and qty > positions.get(symbol, {}).get("qty", 0))
+        ):
+            raise ValueError("模拟盘台账成交记录无效")
         if side == "buy":
             cash -= qty * price + fee
             pos = positions.setdefault(symbol, {
@@ -573,7 +591,83 @@ def replay_positions(
             if pos["qty"] == 0:
                 pos["avg_cost"] = 0.0
         pos["available_qty"] = _available_of(pos)
-    return positions, round(cash, 2)
+    return cash
+
+
+def preview_entitlements(
+    data_dir: Path, account_id: str, symbol: str, events: list[dict],
+) -> list[dict | None]:
+    """仅按已实施分红的登记日收盘持仓试算税前现金和理论送转股数，不结算。"""
+    root = accounts_base(data_dir) / validate_account_id(account_id)
+    # _root 会创建目录或迁移旧账户，load_fills 会忽略坏行；试算必须只读且不能缺行。
+    with PAPER_LOCK:
+        try:
+            account = json.loads((root / "account.json").read_text(encoding="utf-8"))
+            cash = float(account["initial_cash"])
+            if account.get("id", account_id) != account_id or not isfinite(cash) or cash <= 0:
+                raise ValueError
+        except (OSError, KeyError, TypeError, ValueError, OverflowError):
+            raise ValueError("模拟盘账户不存在或已损坏") from None
+        try:
+            ledger = (root / "fills.jsonl").read_text(encoding="utf-8")
+        except FileNotFoundError:
+            ledger = ""
+        except (OSError, UnicodeError):
+            raise ValueError("无法读取模拟盘台账") from None
+
+    today = cn_today()
+    record_dates = []
+    for event in events:
+        record, ex = event.get("record_date"), event.get("trade_date")
+        eligible = event["kind"] == "dividend" and record and ex and record < ex <= today
+        record_dates.append(record if eligible else None)
+    dates = {day for day in record_dates if day is not None}
+    by_day: dict[_date, list[dict]] = {}
+    positions: dict[str, dict] = {}
+    quantities = {}
+    orders = set()
+    adjustments = set()
+    try:
+        for line in ledger.splitlines():
+            if not line.strip():
+                continue
+            fill = json.loads(line)
+            day = _date.fromisoformat(fill["date"])
+            if not isinstance(fill["symbol"], str) or not fill["symbol"] or day.isoformat() != fill["date"]:
+                raise ValueError
+            if fill.get("kind") == "corp_action":
+                key = (fill["symbol"], day)
+                if key in adjustments:
+                    raise ValueError
+                adjustments.add(key)
+            if order := fill.get("order_id"):
+                if order in orders:
+                    raise ValueError
+                orders.add(order)
+            by_day.setdefault(day, []).append(fill)
+        for day in sorted(dates | by_day.keys()):
+            cash = _replay_fills(positions, by_day.get(day, []), cash, strict=True)
+            if day in dates:
+                position = positions.get(symbol)
+                if position and position["asset_type"] != "stock":
+                    raise ValueError
+                quantities[day] = position["qty"] if position else 0
+    except (KeyError, TypeError, ValueError, OverflowError):
+        raise ValueError("模拟盘台账异常，无法完整重放登记日持仓") from None
+
+    results = []
+    for event, record in zip(events, record_dates, strict=True):
+        if record is None:
+            results.append(None)
+            continue
+        qty = Decimal(str(quantities[record]))
+        dividend, bonus = event.get("dividend"), event.get("bonus")
+        results.append({
+            "quantity": quantities[record],
+            "cash": float(qty * Decimal(str(dividend))) if dividend is not None else None,
+            "shares": float(qty * Decimal(str(bonus))) if bonus is not None else None,
+        })
+    return results
 
 
 def sell_capacity(

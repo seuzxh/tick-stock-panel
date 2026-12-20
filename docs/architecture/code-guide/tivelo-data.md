@@ -13,7 +13,7 @@
 | `records.py`、`publications.py` | 记录处理、发布日志和消费游标 |
 | `adapters/`、`legacy/` | 工作台 v1 显式适配与旧 Provider/存储辅助契约 |
 | `repository_daily.py`、`repository_minute.py`、`repository_factors.py` | 从工作台仓库导入对应数据的适配 |
-| `tdx_*.py`、`fuyao_*.py` | 数据源相关采集与连接实现 |
+| `tdx_*.py` | 通达信数据源相关采集与连接实现 |
 | `native_source.py`、`native_session.py`、`_source_process.py` | 原生数据源会话和进程相关机制 |
 | `extension_capture.py` | 扩展表的观察与历史输入采集 |
 | `export.py`、`jsonl.py`、`cli.py`、`http/` | 快照导出、JSONL、命令行与 HTTP 接口 |

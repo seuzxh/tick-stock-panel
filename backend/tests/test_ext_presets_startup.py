@@ -1,13 +1,14 @@
 """内置概念/行业 preset 启动契约。
 
-出厂即带【完整可用的拉取配方】(URL / 鉴权 / 两级请求 fanout), 不是空壳 —
-「数据」页展开表 → 拉取 就能看到一份真实可跑的配方, 供接入自有源照抄。
+出厂即带【完整可用的采集器配方】(绑定内置 ifind.boards ExtCollector), 不是空壳 —
+「数据」页展开表 → 拉取 即可由采集器生成标签, 复用同一套调度与存储链路。
 
 ensure_builtin_presets 的契约:
   - 只创建/补齐 config.json, 不拉取数据 (数据由调度器或用户手动触发)
   - 创建仅发生在首次安装 (播种标记缺失); 已播种后删除的内置表不复活
-  - 空壳 / 历代出厂配方 → 补齐/替换为当前配方 (不受播种标记限制)
-  - 用户自定义过 pull (URL 非出厂值) 或 description → 一律不碰
+  - 空壳 / 历代出厂 HTTP 配方 (含旧 fuyao fanout 配方) → 替换为采集器配方,
+    同时保留启用状态与调度时刻 (不受播种标记限制)
+  - 用户自定义过 pull (非出厂 URL、非采集器) 或 description → 一律不碰
   - 失败只记 warning, 不阻断启动
 """
 from __future__ import annotations
@@ -20,30 +21,25 @@ from app.services.ext_presets import (
     _RETIRED_FACTORY_PULLS,
     _concept_preset,
     _industry_preset,
+    _legacy_fuyao_pull,
     ensure_builtin_presets,
 )
 
 _PRESET_IDS = ("ext_gn_ths", "ext_hy_ths")
 
 
-def test_builtin_presets_ship_with_complete_pull() -> None:
-    """出厂 preset 自带完整拉取配方: URL / 鉴权 / 两级请求一应俱全。"""
+def test_builtin_presets_ship_with_collector_recipe() -> None:
+    """出厂 preset 绑定 ifind.boards 采集器, 不再内嵌任何 HTTP URL / 鉴权。"""
     for preset in (_concept_preset(), _industry_preset()):
         pull = preset.pull
         assert pull is not None, f"{preset.id} 出厂未带拉取配方"
-        assert pull.url.startswith("https://"), f"{preset.id} 缺少第一级 URL"
-        assert pull.response_path, f"{preset.id} 缺少响应路径"
-        assert pull.auth and pull.auth.get("type") == "header", f"{preset.id} 缺少鉴权配置"
-        # 凭据复用 fuyao 行情插件, 用户只需在一处填 Key
-        assert pull.auth.get("key_ref") == "fuyao_api_key", f"{preset.id} 未复用 fuyao 凭据"
-
-        fanout = pull.fanout
-        assert fanout, f"{preset.id} 缺少两级拉取配方"
-        assert fanout["url"].startswith("https://"), f"{preset.id} fanout 缺少第二级 URL"
-        for key in ("param", "id_field", "member_id_field",
-                    "symbol_col", "name_col", "value_col"):
-            assert fanout.get(key), f"{preset.id} fanout 缺少 {key}"
-        assert fanout.get("separator"), f"{preset.id} fanout 缺少拼接符"
+        assert pull.collector == "ifind.boards", f"{preset.id} 未绑定 ifind.boards 采集器"
+        assert pull.collector_params and pull.collector_params.get("board_type") in {
+            "industry", "concept"
+        }, f"{preset.id} 缺少板块类型参数"
+        assert not pull.url, f"{preset.id} 采集器配方不应带 HTTP URL"
+        assert not pull.auth, f"{preset.id} 采集器复用 iFinD 凭据, 不应内嵌鉴权"
+        assert not pull.fanout, f"{preset.id} 采集器配方不应带 fanout"
 
 
 def test_ensure_builtin_presets_writes_complete_configs(tmp_path: Path) -> None:
@@ -55,8 +51,7 @@ def test_ensure_builtin_presets_writes_complete_configs(tmp_path: Path) -> None:
         config = store.get(cid)
         assert config is not None, f"{cid} 配置未创建"
         assert config.pull is not None, f"{cid} 出厂配方未写入"
-        assert config.pull.url, f"{cid} 第一级 URL 为空"
-        assert config.pull.fanout, f"{cid} 两级配方未写入"
+        assert config.pull.collector == "ifind.boards", f"{cid} 采集器配方未写入"
 
 
 # ------------------------------------------------------- 只播种一次 (不复活)
@@ -100,7 +95,7 @@ def test_partial_install_fills_missing_once_then_stops(tmp_path: Path) -> None:
 
 
 def test_ensure_builtin_presets_fills_empty_shell(tmp_path: Path) -> None:
-    """空壳配置 (无 pull, #199 之后的形态) → 补齐为完整配方。"""
+    """空壳配置 (无 pull) → 补齐为采集器配方。"""
     asyncio.run(ensure_builtin_presets(tmp_path))
     store = ExtConfigStore(tmp_path)
     config = store.get("ext_gn_ths")
@@ -112,7 +107,7 @@ def test_ensure_builtin_presets_fills_empty_shell(tmp_path: Path) -> None:
 
     refreshed = ExtConfigStore(tmp_path).get("ext_gn_ths")
     assert refreshed is not None and refreshed.pull is not None
-    assert refreshed.pull.fanout, "空壳配置未被补齐为完整配方"
+    assert refreshed.pull.collector == "ifind.boards", "空壳配置未被补齐为采集器配方"
 
 
 def test_ensure_builtin_presets_keeps_custom_user_pull(tmp_path: Path) -> None:
@@ -136,24 +131,65 @@ def test_ensure_builtin_presets_keeps_custom_user_pull(tmp_path: Path) -> None:
 
 
 def test_ensure_builtin_presets_replaces_retired_factory_pulls(tmp_path: Path) -> None:
-    """pull.url 命中历代废弃出厂值 → 替换为带 fanout 的当前配方。"""
+    """历代出厂 HTTP 配方 (含旧 fuyao fanout 配方) → 替换为采集器配方。"""
     asyncio.run(ensure_builtin_presets(tmp_path))
     store = ExtConfigStore(tmp_path)
 
     for cid in _PRESET_IDS:
         config = store.get(cid)
         assert config is not None
-        for retired in _RETIRED_FACTORY_PULLS[cid]:
-            config.pull = PullConfig(url=retired["url"], enabled=True)
+        for retired_url in _RETIRED_FACTORY_PULLS[cid]:
+            config.pull = PullConfig(url=retired_url, enabled=True)
             store.upsert(config)
 
             asyncio.run(ensure_builtin_presets(tmp_path))
 
             refreshed = ExtConfigStore(tmp_path).get(cid)
             assert refreshed is not None and refreshed.pull is not None
-            assert refreshed.pull.fanout, (
-                f"{cid} 旧出厂配方 {retired['url']} 未替换为带 fanout 的当前配方"
+            assert refreshed.pull.collector == "ifind.boards", (
+                f"{cid} 旧出厂配方 {retired_url} 未替换为采集器配方"
             )
+
+
+def test_legacy_fuyao_fanout_recipe_is_replaced(tmp_path: Path) -> None:
+    """带完整 fanout 的 fuyao 出厂配方同样退役, 升级为采集器配方。"""
+    asyncio.run(ensure_builtin_presets(tmp_path))
+    store = ExtConfigStore(tmp_path)
+    config = store.get("ext_gn_ths")
+    assert config is not None
+    config.pull = _legacy_fuyao_pull(config.id)
+    store.upsert(config)
+
+    asyncio.run(ensure_builtin_presets(tmp_path))
+
+    refreshed = ExtConfigStore(tmp_path).get("ext_gn_ths")
+    assert refreshed is not None and refreshed.pull is not None
+    assert refreshed.pull.collector == "ifind.boards"
+    assert not refreshed.pull.fanout and not refreshed.pull.auth
+
+
+def test_factory_upgrade_preserves_enabled_state_and_schedule(tmp_path: Path) -> None:
+    """出厂配方升级为采集器时保留用户/扩展设定的停用状态与调度时刻。"""
+    asyncio.run(ensure_builtin_presets(tmp_path))
+    store = ExtConfigStore(tmp_path)
+    config = store.get("ext_gn_ths")
+    assert config is not None
+    config.pull = PullConfig(
+        url=_RETIRED_FACTORY_PULLS["ext_gn_ths"][0],
+        enabled=False,
+        schedule_time="18:30",
+        schedule_period="daily",
+    )
+    store.upsert(config)
+
+    asyncio.run(ensure_builtin_presets(tmp_path))
+
+    refreshed = ExtConfigStore(tmp_path).get("ext_gn_ths")
+    assert refreshed is not None and refreshed.pull is not None
+    assert refreshed.pull.collector == "ifind.boards"
+    assert refreshed.pull.enabled is False, "升级不应重新启用被 gx 扩展停用的概念预设"
+    assert refreshed.pull.schedule_time == "18:30"
+    assert refreshed.pull.schedule_period == "daily"
 
 
 def test_ensure_builtin_presets_syncs_retired_factory_description(tmp_path: Path) -> None:

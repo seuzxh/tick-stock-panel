@@ -179,6 +179,10 @@ def get_env_backed_secret(field: str, env_name: str) -> str:
 
     界面保存的本地凭据优先于环境变量。
     """
+    from app.services.legacy_market import RETIRED_SECRETS
+
+    if any(str(name).strip().casefold() in RETIRED_SECRETS for name in (field, env_name)):
+        return ""
     val = load().get(field)
     if val:
         return str(val).strip()

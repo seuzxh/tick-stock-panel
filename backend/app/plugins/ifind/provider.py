@@ -62,6 +62,11 @@ class Provider:
             asset_type=asset_type, as_of=cn_today(), on_chunk_done=on_chunk_done, cancel=self._cancel,
         )
 
+    def get_factor_details(self, symbol: str, year: int) -> list[dict]:
+        from .actions import fetch_factor_details
+
+        return fetch_factor_details(self._client, self.trading_days, symbol, year, as_of=cn_today())
+
     def get_financials(
         self, table: str, symbols: list[str], latest_only: bool = True,
     ) -> pl.DataFrame:

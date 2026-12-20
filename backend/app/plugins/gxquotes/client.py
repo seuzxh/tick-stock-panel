@@ -17,7 +17,7 @@ def is_retired_url(url: str) -> bool:
     except (ValueError, UnicodeError):
         return True
     host = host.casefold().rstrip(".")
-    return host == "tickflow.org" or host.endswith(".tickflow.org")
+    return any(host == domain or host.endswith("." + domain) for domain in ("tickflow.org", "fuyao.aicubes.cn"))
 
 
 class GatewayError(RuntimeError):

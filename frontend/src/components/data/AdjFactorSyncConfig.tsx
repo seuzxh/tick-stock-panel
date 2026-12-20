@@ -4,11 +4,13 @@ import { Loader2, Download, Info } from 'lucide-react'
 import { api } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { MissingCapChip } from '@/lib/capability-labels'
+import { AdjFactorDetailsPanel } from './AdjFactorDetailsPanel'
 
 // 除权因子独立同步面板 (数据画像卡齿轮弹窗, 模式与 MinuteSyncConfig 一致)。
 // hasCap: 路由矩阵判定除权因子能力可用 (生效源含插件/自定义源);
-export function AdjFactorSyncConfig({ hasCap, providerDisplay, onJobStart }: {
+export function AdjFactorSyncConfig({ hasCap, providerDisplay, eventDetails, onJobStart }: {
   hasCap: boolean
+  eventDetails?: boolean
   providerDisplay: string | null
   onJobStart?: (jobId: string) => void
 }) {
@@ -63,6 +65,7 @@ export function AdjFactorSyncConfig({ hasCap, providerDisplay, onJobStart }: {
         </div>
         {!hasCap && <p className="text-xs text-muted">因子来源不可用。请在数据源设置中检查来源和覆盖范围。</p>}
       </div>
+      {hasCap && eventDetails && <AdjFactorDetailsPanel />}
     </div>
   )
 }

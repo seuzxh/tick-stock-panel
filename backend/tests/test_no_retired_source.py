@@ -25,6 +25,10 @@ def test_distribution_dependencies():
     "text",
     [
         "import tickflow",
+        "from app.plugins.fuyao import Provider",
+        "URL = 'https://fuyao.aicubes.cn/api'",
+        'key = "FUYAO_API_KEY"',
+        'name = "fu" + "yao"',
         "URL = 'https://api.tickflow.org'",
         "from tickflow import Client",
         'importlib.import_module("tick" + "flow")',

@@ -404,7 +404,7 @@ class DataProvidersIn(BaseModel):
 
 
 class TradingCalendarIn(BaseModel):
-    trading_calendar_provider: Literal["baostock", "fuyao", "ifind", ""]
+    trading_calendar_provider: Literal["baostock", "ifind", ""]
 
 
 class PluginKeyIn(BaseModel):
@@ -592,9 +592,10 @@ def get_capability_matrix() -> dict:
 
     matrix = build_capability_matrix(current_routing())
     migration = migration_preview(settings.data_dir)
-    if migration["pending"]:
+    if migration["pending"] and not migration["calendar_only"]:
         for row in matrix["capabilities"]:
             row["usable"] = False
+            row["event_details"] = False
     return {**matrix, "migration": migration}
 
 
@@ -1114,7 +1115,7 @@ def update_realtime_quotes(req: RealtimeQuotesPrefs, request: Request) -> dict:
     """保存全局实时行情开关。
 
     无实时能力时开关回弹强制关闭;
-    starter+ 或自定义实时源(如 fuyao)为全市场实时。前端据此把开关置灰 / 回弹。
+    starter+ 或自定义实时源为全市场实时。前端据此把开关置灰 / 回弹。
     """
     from app.services import preferences
     qs = getattr(request.app.state, "quote_service", None)

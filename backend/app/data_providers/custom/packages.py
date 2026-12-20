@@ -22,7 +22,12 @@ from packaging.version import Version
 
 from app.config import settings
 from app.services.fs_utils import atomic_write_text
-from app.services.legacy_market import RetiredSourceError, is_retired
+from app.services.legacy_market import (
+    RETIRED_SECRETS,
+    RetiredSourceError,
+    is_retired,
+    is_retired_url,
+)
 from app.services.package_archive import MAX_EXPANDED as MAX_EXPANDED
 from app.services.package_archive import MAX_UPLOAD as MAX_UPLOAD
 from app.services.package_archive import compatibility, read_code_archive
@@ -156,7 +161,11 @@ def validate_manifest(doc: dict):
             raise ValueError(f"{key} 必须是文本且不超过 200 字符")
     if doc.get("api_key_env") and not re.fullmatch(r"[A-Z][A-Z0-9_]{0,127}", doc["api_key_env"]):
         raise ValueError("api_key_env 必须是大写环境变量名")
+    if doc.get("api_key_env", "").casefold() in RETIRED_SECRETS:
+        raise RetiredSourceError("行情源凭据已停用")
     for key in ("homepage", "key_manage_url", "register_url"):
+        if doc.get(key) and is_retired_url(doc[key]):
+            raise RetiredSourceError("行情源地址已停用")
         if doc.get(key) and not doc[key].startswith("https://"):
             raise ValueError(f"{key} 必须使用 HTTPS")
     if "usage_notes" in doc and (not isinstance(doc["usage_notes"], list) or any(not isinstance(x, str) for x in doc["usage_notes"])):
@@ -419,6 +428,8 @@ def manage(name: str, action: str, *, reset_routes: bool = False) -> dict:
 # because ZIP metadata varies and the editable state.json is not proof of identity.
 _GX_FILES = ("README.md", "boards.py", "client.py", "normalize.py", "plugin.yaml", "provider.py", "universe.py")
 _GX_DIGESTS = {
+    "3baa27bfa4979d409e41b20cc7878afcdda925a401fe46d86803d6154aab2d95",
+    "0057f6668c78198a12a2760c1ad7220afde946ed4154b5c0617504a3004d2136",
     "d082274f5c6e3ebf7d8f49244643c9dc9d767c4cc37026503fb89a4251d7436e",
     "59b8fac88fbd3140c0ba2dae77decea2d1c035753c80d6be2b4d452f7248572c",
     "7a154fb7d58f37fd7cdefd8573bb6cfe157d1d5b00660675fb4644e7cd7b8f0b",

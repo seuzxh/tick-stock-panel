@@ -4,7 +4,7 @@
 
 ## TSP 要求什么
 
-Fuyao 适配器先按证券、除权日合并同日拆行，汇总每股派息、送转及配股比例，再用上一实际收盘价 `P` 计算参考价和单事件因子。下列公式中，`D` 为每股现金，`S` 为每股送转数，`A` 为每股配股数，`K` 为每股配股价格。参考价取至分，按 half-up 舍入。[FuyaoProvider.get_adj_factors、_load_adj_events 与 _ref_price](../../backend/app/plugins/fuyao/provider.py)
+Fuyao 适配器先按证券、除权日合并同日拆行，汇总每股派息、送转及配股比例，再用上一实际收盘价 `P` 计算参考价和单事件因子。下列公式中，`D` 为每股现金，`S` 为每股送转数，`A` 为每股配股数，`K` 为每股配股价格。参考价取至分，按 half-up 舍入。旧实现见 `a318a3e4` 的 `backend/app/plugins/fuyao/provider.py`，方法 `get_adj_factors`、`_load_adj_events` 和 `_ref_price`。
 
 ```text
 R = round_half_up((P - D + A × K) / (1 + S + A), 2)
@@ -87,6 +87,27 @@ TDX 将每十股字段转为每股后使用同一公式。同步层保留可空�
 ```
 
 历史行情端点为 `history_data`。其余请求区间为 300346.SZ 的 2022-05-09 至 05-10、300492.SZ 的 2025-06-10 至 06-11，以及 600030.SH 的 2022-01-18 至 01-27。报告期字段为空仅描述该次响应，判定某标的整段期间确无事件还需要完整的事件清单。
+
+## 2026-12-20 分红送配接口复核
+
+本次复核公开手册和上述已留存样本，未调用付费账户。按十进制复算四个案例，`ths_af2_stock` 相邻比值均与 `P/R` 一致（误差小于 `1e-12`）。茅台按每参与股实际派息扣减的 1408.19 元与除息参考价 1408.26 元不同，故不得用价格比反推派息，也不应用每股派息重算并替换已验证的因子。
+
+| 用途 | 取数和验收边界 |
+| --- | --- |
+| 已知报告期或配股年度的明细 | [基础数据](https://quantapi.51ifind.com/gwstatic/static/ds_web/quantapi-web/help-center/manual.html)按上表分别查询，按证券和实际除权日核对。`dividend` 为每股税前实发金额，`bonus` 为红股与转增的每股合计，`allot`、`allot_price` 分别为每股配股数、每股认购价格。缺值未确认前不补零。`prev_close` 取除权前最后一笔实际交易日原始收盘，不取除权日的参考前收。 |
+| 按日期范围枚举事件 | [专题报表示例](https://quantapi.51ifind.com/gwstatic/static/ds_web/quantapi-web/example.html)中的 `p03291` 是板块成分，不是权益分派。`report_query` 是公告检索，不能直接充当结构化事件。需从超级命令导出实际 `data_pool` 报表请求、返回列、日期筛选口径及空结果样本，不能把累计因子变化日当成完整事件清单。 |
+| 模拟盘和历史研究 | 另核实施公告时间、股权登记日、派息日、股份上市日及配股认购安排。除权日不等于到账日，认购权不等于自动持股。保留价格因子与账务隔离，未核实前不发布事件或更改持仓。 |
+
+## 2026-12-21 已实施分红送配查询及回填
+
+**范围为沪深单股、指定报告年度的已结束季度和当年配股。** 正式账号已核验 `basic_data_service`、`history_data` 和 `get_trade_dates`，没有验证完整的专题报表。指标字典明确除权除息日、配股除权日不支持日期序列；`ths_dividend_ps_before_tax_stock` 日期序列在 2025-06-24 至 27 日茅台样本中全部为 null，不能据此判定 26 日没有派息。试用账号基础函数、历史行情和日期序列为最近五年，实际权限随部署变化。
+
+- 分红按报告期逐期查：`ths_dividend_progress_stock` 要求「实施方案」；`ths_dividend_implement_ad_stock`、`ths_dividend_equity_rd_stock`、`ths_interest_paid_date_stock`、`ths_listed_td_of_bonus_shares_stock` 分别是实施公告、股权登记、派息、红股上市日期。含特别分红的 `ths_dividend_ps_before_tax_inspe_stock` 与普通派息不一致时不能归并到一个除息日。
+- 配股按年度查：`ths_allot_progess_stock`（官方代码拼写）要求「已实施」。`ths_allot_ad_stock`、`ths_payment_sd_stock`、`ths_payment_ed_stock`、`ths_allot_listing_date_stock` 为公告、缴款起止和上市日。中信证券 2022 样本为 01-14 公告、01-19 至 25 缴款、01-27 除权、02-15 上市。未证实登记日；`ths_place_rights_r_d_stock` 属增发，不能当配股登记日。
+- 每事件向前查 30 个自然日的原价 `close,volume,pre_close`，核对从最后一个有成交量的交易日至除权日的市场日历。中信证券停牌日收盘沿用 25.70，成交量为空。缺少前锚或日历不全时不回填。单次等差前收只试算 `(原价前收 − 每股税前派息) / (1 + 每股送转)`，不进行历史序列重算，不代替参考价。
+- 管理会话 `POST /api/pipeline/adj-factor/details` 首次传 `symbol`、`year` 和可选 `account`，确认时带回 `expected_revision`，重新查询并核对。仅对已有内置 `ifind:af2-price.v1` 的匹配记录补空值，按 `ex_factor` 与 `原价前收 / 除权日参考前收` 相对误差不超过 `1e-10` 验证。已写明细在同源同价格比同步时保留，价格比变化时失效。查询不重写价格，不向历史研究注入新账务事件。
+
+实测 `600519.SH`、`300492.SZ` 的 2024 年、`600030.SH` 的 2022 年各返回两条，`688795.SH` 的 2024 年返回空；适配器共 32 次正式数据请求、588 单元格。另在隔离临时库用 `300492.SZ` 真实价格链和管理接口查验：2025-06-10 登记 300 股试算现金 16.50 元、送转 120 股，2025-06-11 的本地因子匹配后回填 1 条，1 月另一条未匹配不补写。DuckDB 复读确认 `ex_factor=1.4007567397130696` 不变，台账重放不变。该次联调共 22 次数据请求、351 单元格；两项计数不含开发期的其他字段核验。
 
 ## 完整账务和历史版本仍需的证据
 

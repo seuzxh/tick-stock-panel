@@ -306,7 +306,8 @@ def test_archive_paths_and_payload_limits(isolated, filename):
 
 
 def test_manifest_contract_and_dependency_compatibility(isolated):
-    for changes in ({"plugin_api_version": 9}, {"entry": "app.other:Provider"}, {"datasets": ["invented"]}):
+    for changes in ({"plugin_api_version": 9}, {"entry": "app.other:Provider"}, {"datasets": ["invented"]},
+                    {"api_key_env": "FUYAO_API_KEY"}, {"homepage": "https://fuyao.aicubes.cn"}):
         with pytest.raises(ValueError):
             packages.inspect_archive(bundle(**changes))
     data = bundle(requires_python=">=99")

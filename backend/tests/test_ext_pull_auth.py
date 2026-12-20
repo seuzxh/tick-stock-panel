@@ -43,6 +43,42 @@ def _auth_config(auth: dict | None, **pull_kwargs) -> ExtConfig:
 # PullConfig.auth 序列化
 # ---------------------------------------------------------------------------
 
+def test_retired_source_rejected_before_auth_or_request(monkeypatch):
+    import httpx
+
+    monkeypatch.setenv("FUYAO_API_KEY", "retired")
+    monkeypatch.setattr(httpx.AsyncClient, "request", lambda *a, **kw: pytest.fail("connected"))
+    url = "https://fuyao.aicubes.cn/data"
+    for pull in (
+        PullConfig(url=url),
+        PullConfig(url="https://example.org", fanout={"url": url}),
+        PullConfig(url="https://example.org", auth={"type": "header", "key_ref": "fuyao_api_key"}),
+    ):
+        with pytest.raises(ValueError, match="停用"):
+            asyncio.run(ext_pull._request_json(pull, "demo"))
+
+
+def test_detect_url_checks_redirect_before_sending(monkeypatch):
+    import httpx
+    from fastapi import HTTPException
+
+    from app.api.ext_data import DetectUrlReq, detect_url
+
+    calls = []
+    retired = "https://fuyao.aicubes.cn/data"
+
+    def handler(request):
+        calls.append(request.url.host)
+        return httpx.Response(302, headers={"Location": retired})
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(handler), **kw))
+    for url in (retired, "https://example.org"):
+        with pytest.raises(HTTPException, match="停用"):
+            asyncio.run(detect_url(DetectUrlReq(url=url)))
+    assert calls == ["example.org"]
+
+
 def test_pull_config_auth_roundtrip() -> None:
     auth = {"type": "bearer", "header": "X-Api-Key", "param": "token"}
     pull = PullConfig.from_dict(PullConfig(url="https://x.test", auth=auth).to_dict())
@@ -273,6 +309,23 @@ def test_configure_pull_omitted_auth_preserves_existing(monkeypatch, tmp_path) -
 
     configure_pull(req, "demo", PullConfigReq(url="https://x.test/d", auth={"type": "none"}))
     assert store.get("demo").pull.auth == {"type": "none", "header": "Authorization", "param": "token"}
+
+
+def test_configure_new_source_drops_retired_auth_and_fanout(monkeypatch, tmp_path):
+    from fastapi import HTTPException
+
+    from app.services.ext_presets import _legacy_fuyao_pull
+
+    monkeypatch.setattr("app.api.ext_data.pull_scheduler.refresh", lambda *a, **kw: None)
+    store = _make_config(tmp_path)
+    config = store.get("demo")
+    config.pull = _legacy_fuyao_pull("ext_gn_ths")
+    store.upsert(config)
+    with pytest.raises(HTTPException, match="停用"):
+        configure_pull(_request(tmp_path), "demo", PullConfigReq(url=config.pull.url, enabled=True))
+    configure_pull(_request(tmp_path), "demo", PullConfigReq(url="https://example.org", enabled=True))
+    saved = store.get("demo").pull
+    assert not saved.auth and not saved.fanout
 
 
 def test_configure_pull_persists_pagination_fields(monkeypatch, tmp_path) -> None:

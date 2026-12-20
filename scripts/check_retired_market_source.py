@@ -55,7 +55,8 @@ SKIP_DIRS = {
     ".ruff_cache",
     ".git",
 }
-FORBIDDEN = re.compile(r"tick[-_ ]?flow|tiers[._-]yaml", re.I)
+FORBIDDEN = re.compile(r"tick[-_ ]?flow|tiers[._-]yaml|fuyao_api_key|fuyao\.aicubes\.cn", re.I)
+RUNTIME_FORBIDDEN = re.compile(FORBIDDEN.pattern + r"|\bfuyao\b|扶摇", re.I)
 # Exact compatibility statements. Additional code even on these lines is rejected.
 ALLOWED = {
     # Exact archived documentation references; runtime checks remain unchanged.
@@ -81,11 +82,18 @@ ALLOWED = {
     "backend/app/market_install_check.py": {'if (resources / "tiers.yaml").exists():'},
     "backend/app/services/ai_provider.py": {'patterns = ("tsp-codex-run-*", "tickflow-codex-run-*")'},
     "backend/app/plugins/gxquotes/client.py": {
-        'return host == "tickflow.org" or host.endswith(".tickflow.org")',
+        'return any(host == domain or host.endswith("." + domain) for domain in ("tickflow.org", "fuyao.aicubes.cn"))',
+    },
+    "backend/app/services/ext_presets.py": {
+        '_LEGACY_FUYAO_HOST = "fuyao.aicubes.cn"',
+        'auth={"type": "header", "header": "X-api-key", "key_ref": "fuyao_api_key"},',
     },
     "backend/app/services/legacy_market.py": {
         'RETIRED_ID = "tickflow"',
-        'RETIRED_SECRETS = ("tickflow_api_key", "tickflow_base_url")',
+        'FUYAO_KEY = "fuyao_api_key"',
+        'RETIRED_IDS = frozenset({RETIRED_ID, "fuyao"})',
+        'if str(value or "").strip().casefold() != "fuyao":',
+        'RETIRED_SECRETS = ("tickflow_api_key", "tickflow_base_url", FUYAO_KEY)',
     },
     "backend/app/services/data_dir_upgrade.py": {
         'candidates = [data_dir.parent / "TickFlowStockPanel_Data",',
@@ -138,7 +146,8 @@ def constant_text(node):
 def scan(root: Path):
     for path in candidates(root):
         name = path.relative_to(root).as_posix()
-        if FORBIDDEN.search(name):
+        forbidden = FORBIDDEN if path.suffix == ".md" else RUNTIME_FORBIDDEN
+        if forbidden.search(name):
             yield name, 0
         try:
             text = path.read_text(encoding="utf-8")
@@ -149,7 +158,7 @@ def scan(root: Path):
         hits = {
             n
             for n, line in enumerate(lines, 1)
-            if FORBIDDEN.search(line) and line.strip() not in allowed
+            if forbidden.search(line) and line.strip() not in allowed
         }
         if path.suffix in {".py", ".spec"}:
             try:
@@ -167,7 +176,7 @@ def scan(root: Path):
                     else:
                         continue
                     if (
-                        FORBIDDEN.search(value)
+                        forbidden.search(value)
                         and lines[node.lineno - 1].strip() not in allowed
                     ):
                         hits.add(node.lineno)

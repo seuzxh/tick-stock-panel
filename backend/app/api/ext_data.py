@@ -1194,13 +1194,22 @@ def configure_pull(request: Request, config_id: str, body: PullConfigReq):
     old_pull = config.pull
     # auth.key_ref / fanout: UI 未暴露的键在保存时沿用旧值, 避免一次普通保存
     # 就把出厂配方里的凭据引用与两级请求配方抹掉。
+    from app.services.legacy_market import RETIRED_SECRETS, is_retired_url
+
     old_auth = (old_pull.auth or {}) if old_pull else {}
+    if str(old_auth.get("key_ref", "")).strip().casefold() in RETIRED_SECRETS:
+        old_auth = {}
     if body.auth is not None:
         new_auth: dict | None = body.auth.model_dump()
         if new_auth and old_auth.get("key_ref") and not new_auth.get("key_ref"):
             new_auth["key_ref"] = old_auth["key_ref"]
     else:
-        new_auth = old_pull.auth if old_pull else None
+        new_auth = old_auth or None
+    fanout = body.fanout if body.fanout is not None else (old_pull.fanout if old_pull else None)
+    if body.fanout is None and old_pull and body.url != old_pull.url and is_retired_url((fanout or {}).get("url", "")):
+        fanout = None
+    if body.enabled and (is_retired_url(body.url) or is_retired_url((fanout or {}).get("url", ""))):
+        raise HTTPException(400, "扩展数据源地址已停用，请更换拉取配置")
     # 会话 Cookie 不能当服务间长期凭据: 保存时就拒绝, 让问题在配置阶段暴露,
     # 而不是等 24 小时会话过期后定时拉取集体 401。
     if new_auth:
@@ -1247,7 +1256,7 @@ def configure_pull(request: Request, config_id: str, body: PullConfigReq):
         page_size=body.page_size,
         page_start=body.page_start,
         max_pages=body.max_pages,
-        fanout=body.fanout if body.fanout is not None else (old_pull.fanout if old_pull else None),
+        fanout=fanout,
         last_run=old_pull.last_run if old_pull else None,
         last_status=old_pull.last_status if old_pull else None,
         last_message=old_pull.last_message if old_pull else None,
@@ -1658,8 +1667,16 @@ async def detect_url(body: DetectUrlReq):
     if method not in ("GET", "POST"):
         raise HTTPException(400, "仅支持 GET / POST")
 
+    from app.services.legacy_market import is_retired_url
+
+    async def check_source(request: httpx.Request) -> None:
+        if is_retired_url(str(request.url)):
+            raise ValueError("扩展数据源地址已停用")
+
     try:
-        async with httpx.AsyncClient(timeout=body.timeout_seconds, follow_redirects=True) as client:
+        async with httpx.AsyncClient(
+            timeout=body.timeout_seconds, follow_redirects=True, event_hooks={"request": [check_source]},
+        ) as client:
             headers = body.headers or {}
             kwargs: dict = {"headers": headers}
             if method == "POST" and body.body:

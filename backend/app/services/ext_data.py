@@ -572,16 +572,19 @@ class ExtConfigStore:
             _load_all_cache[str(self._base)] = (sig, copy.deepcopy(configs))
         return configs
 
+    def get_raw(self, config_id: str) -> dict | None:
+        try:
+            raw = json.loads(self._config_path(config_id).read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                raise ValueError("扩展表配置必须为对象")
+            return raw
+        except FileNotFoundError:
+            return None
+
     def get(self, config_id: str) -> ExtConfig | None:
         try:
-            cp = self._config_path(config_id)
-        except ValueError:
-            return None
-        if not cp.exists():
-            return None
-        try:
-            raw = json.loads(cp.read_text(encoding="utf-8"))
-            return ExtConfig.from_dict(raw)
+            raw = self.get_raw(config_id)
+            return ExtConfig.from_dict(raw) if raw is not None else None
         except Exception:
             return None
 
@@ -603,12 +606,13 @@ class ExtConfigStore:
                     directory.rmdir()
             raise
 
-    def upsert(self, config: ExtConfig, *, keep_strategy_cache: bool = False) -> None:
+    def upsert(self, config: ExtConfig, *, keep_strategy_cache: bool = False, original: dict | None = None) -> None:
         config.updated_at = datetime.now().isoformat()
         cp = self._config_path(config.id)
         cp.parent.mkdir(parents=True, exist_ok=True)
+        document = {**(original or {}), **config.to_dict()}
         atomic_write_text(
-            cp, json.dumps(config.to_dict(), ensure_ascii=False, indent=2),
+            cp, json.dumps(document, ensure_ascii=False, indent=2),
         )
         # 字段集/模式变化会改变扩展列集合: 失效扩展帧缓存与策略结果缓存。
         # 定时拉取循环的 last_run/next_run 例行回写传 keep_strategy_cache=True,

@@ -97,7 +97,7 @@ def worker_entry(task, events, cancel):
                 check_workspace(store)
                 custom_sources.load_all(include_plugins=False)
                 if (
-                    (source.kind != "tsp_minute" and source.expected_provider in ("fuyao", "tdxquant"))
+                    (source.kind != "tsp_minute" and source.expected_provider == "tdxquant")
                     or (source.kind == "tsp_daily" and source.expected_provider == "gxquotes")
                     or (source.kind == "tsp_factors" and source.expected_provider in ("baostock", "ifind"))
                 ):

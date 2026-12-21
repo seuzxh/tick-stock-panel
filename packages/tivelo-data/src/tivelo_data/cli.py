@@ -86,22 +86,14 @@ def _stock_source(args):
     vendor = profile.partition("-")[0]
     factors = profile.endswith("-factors")
     try:
-        if profile not in {"fuyao", "fuyao-factors", "tdxquant", "tdxquant-factors"}:
+        if profile not in {"tdxquant", "tdxquant-factors"}:
             raise TiveloError(ErrorCode.UNSUPPORTED_CAPABILITY, "Unsupported stock acquisition profile")
-        if vendor == "fuyao":
-            from .fuyao_daily import FuyaoDailyConfig as Config
+        from .tdx_daily import TdxQuantDailyConfig as Config
 
-            if factors:
-                from .fuyao_factors import FuyaoFactorProvider as Provider
-            else:
-                from .fuyao_daily import FuyaoDailyProvider as Provider
-        elif vendor == "tdxquant":
-            from .tdx_daily import TdxQuantDailyConfig as Config
-
-            if factors:
-                from .tdx_factors import TdxQuantFactorProvider as Provider
-            else:
-                from .tdx_daily import TdxQuantDailyProvider as Provider
+        if factors:
+            from .tdx_factors import TdxQuantFactorProvider as Provider
+        else:
+            from .tdx_daily import TdxQuantDailyProvider as Provider
     except ModuleNotFoundError as exc:
         if exc.name not in {"httpx", "tdxaidata", "tivelo_market_cn"}:
             raise
@@ -230,8 +222,6 @@ def main(argv=None, *, map_paths=None) -> int:
         *(
             (f"{op}-{vendor}", op)
             for vendor in (
-                "fuyao",
-                "fuyao-factors",
                 "tdxquant",
                 "tdxquant-factors",
             )
@@ -261,7 +251,7 @@ def main(argv=None, *, map_paths=None) -> int:
             )
             continue
         is_http = name.endswith(("-http", "-http-factors", "-http-minute"))
-        if is_http or name.endswith(("-fuyao", "-tdxquant", "-factors")):
+        if is_http or name.endswith(("-tdxquant", "-factors")):
             command.set_defaults(
                 open_source=_http_source if is_http else _stock_source, operation=operation
             )

@@ -20,13 +20,13 @@ def _bare() -> QuoteService:
 
 def test_custom_provider_min_interval_1s(monkeypatch):
     """插件和自定义源使用相同下限。"""
-    _route(monkeypatch, "fuyao")
+    _route(monkeypatch, "gxquotes")
     assert _bare().get_min_interval() == 1.0
 
 
 def test_custom_provider_clamp_allows_1s(monkeypatch):
-    """fuyao 路由下设置 1s 不再被抬到 6s; 超过上限仍被压回。"""
-    _route(monkeypatch, "fuyao")
+    """所选源路由下设置 1s 不再被抬到 6s; 超过上限仍被压回。"""
+    _route(monkeypatch, "gxquotes")
     qs = _bare()
     assert qs._clamp_interval(1.0) == 1.0
     assert qs._clamp_interval(0.5) == 1.0

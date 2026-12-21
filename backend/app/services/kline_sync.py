@@ -574,6 +574,14 @@ def _merge_adj_factor_store(
         | ((pl.col("ex_factor") - pl.col("ex_factor_old")).abs() > 1e-9)
     )
     changed_symbols = sorted(set(diffed["symbol"].to_list()))
+    if provider == adj_factor_store.IFIND_PRICE_ID and all(c in existing.columns for c in ADJ_DETAIL_COLS):
+        # Only retain manually verified details when the price observation is identical.
+        keys = ["symbol", "trade_date", "ex_factor"]
+        verified = existing.filter(pl.any_horizontal(pl.col(c).is_not_null() for c in ADJ_DETAIL_COLS))
+        if not verified.is_empty():
+            new_data = new_data.join(verified.select(*keys, *ADJ_DETAIL_COLS), on=keys, how="left").with_columns(
+                pl.coalesce(c, f"{c}_right").alias(c) for c in ADJ_DETAIL_COLS
+            ).select(*keys, *ADJ_DETAIL_COLS)
     merged = pl.concat([existing, new_data], how="diagonal").unique(
         subset=["symbol", "trade_date"], keep="last",
     ).sort(["symbol", "trade_date"])

@@ -70,7 +70,7 @@ docker compose up --build -d
 ```bash
 git clone https://github.com/shy3130/tick-stock-panel.git
 cd tick-stock-panel
-cp .env.example .env       # 按需填写 KLINE_API_BASE_URL
+cp .env.example .env       # 默认 KLINE_API_BASE_URL=http://101.230.91.21:7778，按需修改
 ./dev.sh                   # Windows: .\dev.ps1
 ```
 

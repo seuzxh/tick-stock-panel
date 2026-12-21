@@ -1,4 +1,4 @@
-"""实时行情开关的 HTTP 契约: fuyao 按自身能力启用, 数据门禁仍生效。"""
+"""实时行情开关的 HTTP 契约: 按所选源声明的 realtime 能力启用, 数据门禁仍生效。"""
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
@@ -19,10 +19,10 @@ ENDPOINT = "/api/settings/preferences/realtime-quotes"
 
 @pytest.fixture()
 def quote_api(monkeypatch, tmp_path):
-    saved = {"realtime_data_provider": "fuyao", "realtime_quotes_enabled": False}
+    saved = {"realtime_data_provider": "gxquotes", "realtime_quotes_enabled": False}
     monkeypatch.setattr(preferences, "load", lambda: saved.copy())
     monkeypatch.setattr(preferences, "save", lambda updates: saved.update(updates))
-    monkeypatch.setattr(custom, "provider_has_dataset", lambda name, cap: (name, cap) == ("fuyao", "realtime"))
+    monkeypatch.setattr(custom, "provider_has_dataset", lambda name, cap: (name, cap) == ("gxquotes", "realtime"))
     service = QuoteService()
     # 真实运行 enable/disable 与持久化流程, 隔离后台网络和交易日探测。
     monkeypatch.setattr(service, "_poll_loop", lambda: None)
@@ -41,7 +41,7 @@ def quote_api(monkeypatch, tmp_path):
     service.stop()
 
 
-def test_fuyao_enables_with_declared_realtime(quote_api, monkeypatch):
+def test_gxquotes_enables_with_declared_realtime(quote_api, monkeypatch):
     client, service, saved, _ = quote_api
 
     response = client.put(ENDPOINT, json={"realtime_quotes_enabled": True})
@@ -59,7 +59,7 @@ def test_fuyao_enables_with_declared_realtime(quote_api, monkeypatch):
     assert saved["realtime_quotes_enabled"] is False
 
 
-def test_fuyao_still_requires_local_data(quote_api):
+def test_realtime_still_requires_local_data(quote_api):
     client, service, saved, repo = quote_api
     repo.latest_daily_date = lambda: None
 
@@ -71,7 +71,7 @@ def test_fuyao_still_requires_local_data(quote_api):
     assert saved["realtime_quotes_enabled"] is False
 
 
-def test_fuyao_waits_for_history_repair(quote_api, monkeypatch):
+def test_realtime_waits_for_history_repair(quote_api, monkeypatch):
     client, service, saved, _ = quote_api
     day = datetime.now(CN_TZ).date() - timedelta(days=1)
     monkeypatch.setattr(data_integrity, "scan_recent_integrity", lambda root: [

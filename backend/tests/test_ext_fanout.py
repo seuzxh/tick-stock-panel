@@ -71,7 +71,7 @@ _CONSTITUENTS_BY_CODE = {
 def _concept_config(url_tag: str = "cn_concept", **fanout_overrides) -> ExtConfig:
     """测试用概念表配置: 结构与出厂预设同构, 便于断言 schema。"""
     fanout = {
-        "url": f"https://fuyao.aicubes.cn{_CONSTITUENTS}",
+        "url": f"https://boards.example.test{_CONSTITUENTS}",
         "param": "thscode",
         "id_field": "thscode",
         "label_field": "name",
@@ -100,7 +100,7 @@ def _concept_config(url_tag: str = "cn_concept", **fanout_overrides) -> ExtConfi
         symbol_map={"type": "mapped", "col": "股票代码"},
         code_map={"type": "computed", "from": "symbol", "method": "strip_exchange"},
         pull=PullConfig(
-            url=f"https://fuyao.aicubes.cn{_CATALOG}?tag={url_tag}",
+            url=f"https://boards.example.test{_CATALOG}?tag={url_tag}",
             response_path="data.item",
             auth={"type": "header", "header": "X-api-key"},
             fanout=fanout,

@@ -139,7 +139,7 @@ def _merge_report_history(*frames: pl.DataFrame) -> pl.DataFrame:
     """按 (symbol, period_end) 合并各报告期, 同期多行逐列取最新非空值。
 
     语义(区分"覆盖"与"填空"): 每列独立取 announce_date 最新的非空值 —
-    新同步行有值则覆盖旧值, 新行缺的列(如 fuyao 不提供的字段)由旧行补齐,
+    新同步行有值则覆盖旧值, 新行缺的列(如部分源不提供的字段)由旧行补齐,
     该合并仅用于最新展示，历史查询逐版选取整行。
     无 announce_date 的帧按输入顺序, 后写优先(与旧行为 keep="last" 一致);
     公告日为空视为最旧, 不得压过带公告日的行。

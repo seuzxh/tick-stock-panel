@@ -12,25 +12,35 @@ def test_only_supported_profiles(capsys):
         main(["--help"])
     help_text = capsys.readouterr().out
     assert result.value.code == 0 and "tickflow" not in help_text.lower()
-    assert all(x in help_text for x in ("plan-repository", "sync-http", "import-fuyao"))
-    for module in ("tickflow_daily", "tickflow_connection", "tickflow_factors"):
+    assert "fuyao" not in help_text.lower()
+    assert all(x in help_text for x in ("plan-repository", "sync-http", "import-tdxquant"))
+    for module in (
+        "tickflow_daily", "tickflow_connection", "tickflow_factors",
+        "fuyao_daily", "fuyao_factors", "legacy.fuyao_history",
+    ):
         assert importlib.util.find_spec("tivelo_data." + module) is None
 
 
-@pytest.mark.parametrize("profile", ["unknown", "tickflow", "tickflow-factors", "fuyao-unknown"])
+@pytest.mark.parametrize(
+    "profile",
+    ["unknown", "tickflow", "tickflow-factors", "fuyao", "fuyao-factors", "fuyao-unknown"],
+)
 def test_unknown_profiles_do_not_dispatch_to_a_different_adapter(profile):
     with pytest.raises(TiveloError) as error:
         _stock_source(SimpleNamespace(command="plan-" + profile))
     assert error.value.code == ErrorCode.UNSUPPORTED_CAPABILITY
 
 
-def test_retired_label_remains_readable_without_capture(tmp_path, make_bar, make_engine, monkeypatch):
+@pytest.mark.parametrize("retired_source", ["tickflow", "fuyao"])
+def test_retired_label_remains_readable_without_capture(
+    tmp_path, make_bar, make_engine, monkeypatch, retired_source
+):
     import socket
 
     from tivelo_contracts.data import BarQuery
     from tivelo_data import DataEngine
 
-    row = make_bar(source_id="tickflow")
+    row = make_bar(source_id=retired_source)
     engine, _, plan = make_engine([row], source_id=row.source_id)
     version = engine.publish(engine.sync(plan))
     snapshot = engine.create_snapshot((version.version_id,))

@@ -373,7 +373,6 @@ function DataSourceStep({ onNext, onBack }: { onNext: () => void; onBack: () => 
 
   const customCount = (sources.data?.custom ?? []).length
 
-  const fyPlugin = plugins.find(p => p.name === 'fuyao')
   const tdxPlugin = plugins.find(p => p.name === 'tdxquant')
 
   // 内联 Key 配置 (先探后存): 验证通过才落盘
@@ -408,18 +407,6 @@ function DataSourceStep({ onNext, onBack }: { onNext: () => void; onBack: () => 
 
 
   const rows: SourceRow[] = [
-
-    {
-      name: 'fuyao',
-      display: fyPlugin?.display_name || 'fuyao',
-      env: fyPlugin?.api_key_env || 'FUYAO_API_KEY',
-      datasets: fyPlugin?.datasets ?? [],
-      icon: { Comp: Landmark, cls: 'bg-bear/10 text-bear' },
-      configured: !!fyPlugin?.api_key_masked,
-      masked: fyPlugin?.api_key_masked ?? '',
-      desc: '同花顺金融数据 API。保存后可在设置中按需选择。',
-      link: { label: '前往官网申请 Key', url: 'https://fuyao.aicubes.cn' },
-    },
     {
       name: 'tdxquant',
       display: tdxPlugin?.display_name || 'TdxQuant',

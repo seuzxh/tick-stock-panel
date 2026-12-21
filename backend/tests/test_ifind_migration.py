@@ -1,10 +1,11 @@
+import asyncio
 import json
 
 import pytest
 
 from app.services import ifind_migration as migration
 from app.services.ext_data import ExtConfigStore
-from app.services.ext_presets import get_preset
+from app.services.ext_presets import _legacy_fuyao_pull, get_preset
 
 
 @pytest.fixture(autouse=True)
@@ -19,8 +20,10 @@ def write_prefs(root, **updates):
     return path.read_bytes()
 
 
-def install_config(root, config_id, *, mutate=None):
+def install_legacy_fuyao_board(root, config_id, *, mutate=None):
+    """安装退役前的 fuyao HTTP 出厂板块配置 (当前预设已切到 ifind.boards)。"""
     config = get_preset(config_id)
+    config.pull = _legacy_fuyao_pull(config_id)
     if mutate:
         mutate(config)
     ExtConfigStore(root).upsert(config)
@@ -30,34 +33,40 @@ def install_config(root, config_id, *, mutate=None):
 def test_preview_is_read_only_and_separates_retained_dependencies(tmp_path):
     original = write_prefs(
         tmp_path, adj_factor_provider="fuyao", financial_data_provider="tdxquant",
-        daily_data_provider="fuyao", custom_setting={"keep": True},
+        daily_data_provider="fuyao", minute_data_provider="tdxquant",
+        custom_setting={"keep": True},
     )
-    industry = install_config(tmp_path, "ext_hy_ths")
+    industry = install_legacy_fuyao_board(tmp_path, "ext_hy_ths")
 
     def change_concept(config):
-        config.pull.fanout["retries"] = 9
+        config.pull.url = "https://example.com/my-own-concepts"
 
-    concept = install_config(tmp_path, "ext_gn_ths", mutate=change_concept)
+    concept = install_legacy_fuyao_board(tmp_path, "ext_gn_ths", mutate=change_concept)
     before = {p: p.read_bytes() for p in [
         tmp_path / "user_data/preferences.json",
-        tmp_path / "ext_data/ext_hy_ths/config.json",
-        tmp_path / "ext_data/ext_gn_ths/config.json",
+        tmp_path / "ext_data/ext_hy_ths" / "config.json",
+        tmp_path / "ext_data/ext_gn_ths" / "config.json",
     ]}
 
     preview = migration.build_preview(tmp_path)
 
-    assert {(a["type"], a.get("key") or a.get("config_id")) for a in preview["actions"]} == {
-        ("preference", "adj_factor_provider"),
-        ("preference", "financial_data_provider"),
-        ("ext_pull", "ext_hy_ths"),
+    assert {(a["type"], a.get("key") or a.get("config_id"), a.get("to")) for a in preview["actions"]} == {
+        ("preference", "adj_factor_provider", "ifind"),
+        ("preference", "financial_data_provider", "ifind"),
+        ("preference", "daily_data_provider", "gxquotes"),
+        ("ext_pull", "ext_hy_ths", "ifind.boards"),
     }
-    assert any(item["key"] == "daily_data_provider" for item in preview["retained"])
+    # tdxquant 仍是受支持在线源, 行情路由不迁移; 自定义 URL 的板块配方保留。
+    assert any(
+        item["key"] == "minute_data_provider" and item["reason"] == "supported_source_not_retired"
+        for item in preview["retained"]
+    )
     assert any(item.get("config_id") == "ext_gn_ths" and item["reason"] == "custom_or_changed_recipe" for item in preview["retained"])
     assert preview["blockers"] == []
     assert all(path.read_bytes() == content for path, content in before.items())
     assert original == before[tmp_path / "user_data/preferences.json"]
-    assert industry == before[tmp_path / "ext_data/ext_hy_ths/config.json"]
-    assert concept == before[tmp_path / "ext_data/ext_gn_ths/config.json"]
+    assert industry == before[tmp_path / "ext_data/ext_hy_ths" / "config.json"]
+    assert concept == before[tmp_path / "ext_data/ext_gn_ths" / "config.json"]
 
 
 def test_apply_preserves_schedule_and_is_idempotent_for_same_revision(tmp_path):
@@ -68,7 +77,7 @@ def test_apply_preserves_schedule_and_is_idempotent_for_same_revision(tmp_path):
         config.pull.schedule_time = "18:30"
         config.pull.schedule_period = "daily"
 
-    install_config(tmp_path, "ext_hy_ths", mutate=schedule)
+    install_legacy_fuyao_board(tmp_path, "ext_hy_ths", mutate=schedule)
     first = migration.build_preview(tmp_path)
 
     result = migration.apply_migration(tmp_path, first["revision"])
@@ -101,7 +110,7 @@ def test_stale_revision_is_rejected(tmp_path):
 
 def test_gx_concept_and_deleted_preset_are_not_migrated_or_revived(tmp_path):
     write_prefs(tmp_path)
-    install_config(tmp_path, "ext_hy_ths")
+    install_legacy_fuyao_board(tmp_path, "ext_hy_ths")
     gx_dir = tmp_path / "ext_data" / "ext_gn_gx"
     gx_dir.mkdir(parents=True)
     (gx_dir / "config.json").write_text("{}")
@@ -118,7 +127,7 @@ def test_running_pull_blocks_apply(tmp_path):
     def running(config):
         config.pull.last_status = "running"
 
-    install_config(tmp_path, "ext_hy_ths", mutate=running)
+    install_legacy_fuyao_board(tmp_path, "ext_hy_ths", mutate=running)
     preview = migration.build_preview(tmp_path)
     assert any("运行" in blocker for blocker in preview["blockers"])
     with pytest.raises(migration.MigrationBlockedError):
@@ -127,8 +136,8 @@ def test_running_pull_blocks_apply(tmp_path):
 
 def test_partial_write_failure_restores_preferences_and_board_files(tmp_path, monkeypatch):
     original_prefs = write_prefs(tmp_path, adj_factor_provider="fuyao")
-    industry = install_config(tmp_path, "ext_hy_ths")
-    concept = install_config(tmp_path, "ext_gn_ths")
+    industry = install_legacy_fuyao_board(tmp_path, "ext_hy_ths")
+    concept = install_legacy_fuyao_board(tmp_path, "ext_gn_ths")
     preview = migration.build_preview(tmp_path)
     write = migration.atomic_write_text
 
@@ -167,7 +176,7 @@ def _prefs_bytes(root):
 
 
 def test_internal_id_cannot_redirect_write(tmp_path):
-    raw = json.loads(install_config(tmp_path, "ext_hy_ths"))
+    raw = json.loads(install_legacy_fuyao_board(tmp_path, "ext_hy_ths"))
     raw["id"] = "other"
     path = tmp_path / "ext_data/ext_hy_ths/config.json"
     path.write_text(json.dumps(raw))
@@ -189,7 +198,7 @@ def test_internal_id_cannot_redirect_write(tmp_path):
 def test_reject_links_before_writing(tmp_path, name):
     root = tmp_path / "workspace"
     write_prefs(root, financial_data_provider="fuyao")
-    install_config(root, "ext_hy_ths")
+    install_legacy_fuyao_board(root, "ext_hy_ths")
     revision = migration.build_preview(root)["revision"]
     path = root / name
     outside = tmp_path / "outside"
@@ -208,7 +217,7 @@ def test_revision_binds_workspace_gx_and_unrelated_preferences(tmp_path, change)
 
     root = tmp_path / "workspace"
     write_prefs(root, financial_data_provider="fuyao")
-    install_config(root, "ext_gn_ths")
+    install_legacy_fuyao_board(root, "ext_gn_ths")
     revision = migration.build_preview(root)["revision"]
     if change == "workspace":
         root = shutil.copytree(root, tmp_path / "copy")
@@ -237,7 +246,7 @@ def test_running_financial_state_blocks_apply(tmp_path, table):
 @pytest.mark.parametrize("field", ["fields", "symbol_map", "code_map", "market_level", "mode",
                                   "pull.since_param", "pull.timeout_seconds", "pull.future"])
 def test_custom_raw_recipe_is_retained(tmp_path, field):
-    raw = json.loads(install_config(tmp_path, "ext_hy_ths"))
+    raw = json.loads(install_legacy_fuyao_board(tmp_path, "ext_hy_ths"))
     target = raw["pull"] if field.startswith("pull.") else raw
     target[field.split(".")[-1]] = {
         "fields": [], "market_level": True, "mode": "timeseries", "pull.timeout_seconds": 11,
@@ -245,15 +254,77 @@ def test_custom_raw_recipe_is_retained(tmp_path, field):
     path = tmp_path / "ext_data/ext_hy_ths/config.json"
     path.write_text(json.dumps(raw))
     assert migration.build_preview(tmp_path)["actions"] == []
+    from app.services.ext_presets import ensure_builtin_presets
+
+    before = path.read_bytes()
+    asyncio.run(ensure_builtin_presets(tmp_path))
+    assert path.read_bytes() == before
 
 
-def test_unknown_metadata_survives_apply(tmp_path):
-    raw = json.loads(install_config(tmp_path, "ext_hy_ths"))
+def test_offline_retirement_cleans_only_obsolete_key_after_confirmation(tmp_path, monkeypatch):
+    monkeypatch.delenv("IFIND_API_KEY")
+    write_prefs(tmp_path, daily_data_provider=" FuYao ")
+    path = tmp_path / "user_data/secrets.json"
+    path.write_text(json.dumps({"fuyao_api_key": "sensitive-old", "other": "sensitive-other"}))
+    preview = migration.build_preview(tmp_path)
+    assert not preview["blockers"] and "sensitive" not in json.dumps(preview)
+    assert "fuyao_api_key" in json.loads(path.read_text())
+    assert migration.apply_migration(tmp_path, preview["revision"])["status"] == "applied"
+    assert json.loads(path.read_text()) == {"other": "sensitive-other"}
+    assert json.loads((tmp_path / "user_data/preferences.json").read_text())["daily_data_provider"] == "gxquotes"
+    assert all(b"sensitive" not in p.read_bytes() for p in (tmp_path / "ifind_migrations").rglob("*.json"))
+    assert migration.apply_migration(tmp_path, preview["revision"])["status"] == "already_applied"
+
+
+def test_cleanup_failure_after_commit_can_be_retried_without_rewriting_routes(tmp_path, monkeypatch):
+    write_prefs(tmp_path, daily_data_provider="fuyao")
+    path = tmp_path / "user_data/secrets.json"
+    path.write_text('{"fuyao_api_key":"obsolete"}')
+    preview = migration.build_preview(tmp_path)
+    with monkeypatch.context() as patch:
+        def fail(*args):
+            raise OSError("fixture")
+
+        patch.setattr(migration, "_cleanup_key", fail)
+        with pytest.raises(migration.MigrationBlockedError, match="路由已迁移"):
+            migration.apply_migration(tmp_path, preview["revision"])
+    assert json.loads(_prefs_bytes(tmp_path))["daily_data_provider"] == "gxquotes"
+    retry = migration.build_preview(tmp_path)
+    assert not retry["actions"] and retry["remove_retired_key"]
+    migration.apply_migration(tmp_path, retry["revision"])
+    assert json.loads(path.read_text()) == {}
+
+
+def test_key_cleanup_requires_current_confirmation_and_preserves_other_secrets(tmp_path):
+    folder = tmp_path / "user_data"
+    folder.mkdir()
+    path = folder / "secrets.json"
+    path.write_text('{"fuyao_api_key":"prior"}')
+    old = migration.build_preview(tmp_path)
+    assert old["remove_retired_key"] and old["requires_confirmation"]
+    path.write_text('{"fuyao_api_key":"new", "ifind_api_key":"keep"}')
+    with pytest.raises(migration.MigrationBlockedError):
+        migration.apply_migration(tmp_path, old["revision"])
+    assert json.loads(path.read_text())["fuyao_api_key"] == "new"
+    migration.apply_migration(tmp_path, migration.build_preview(tmp_path)["revision"])
+    assert json.loads(path.read_text()) == {"ifind_api_key": "keep"}
+    assert not migration.build_preview(tmp_path)["requires_confirmation"]
+
+
+@pytest.mark.parametrize("startup", [True, False])
+def test_unknown_metadata_survives_apply(tmp_path, startup):
+    raw = json.loads(install_legacy_fuyao_board(tmp_path, "ext_hy_ths"))
     raw["extra"] = {"custom": True}
     path = tmp_path / "ext_data/ext_hy_ths/config.json"
     path.write_text(json.dumps(raw))
-    migration.apply_migration(tmp_path, migration.build_preview(tmp_path)["revision"])
+    if startup:
+        from app.services.ext_presets import ensure_builtin_presets
+
+        asyncio.run(ensure_builtin_presets(tmp_path))
+    else:
+        migration.apply_migration(tmp_path, migration.build_preview(tmp_path)["revision"])
     assert json.loads(path.read_bytes())["extra"] == {"custom": True}
+    assert ExtConfigStore(tmp_path).get("ext_hy_ths").pull.collector == "ifind.boards"
 
 
 def test_preview_does_not_create_directories_or_consult_global_secret_cache(tmp_path, monkeypatch):
@@ -261,7 +332,7 @@ def test_preview_does_not_create_directories_or_consult_global_secret_cache(tmp_
 
     monkeypatch.delenv("IFIND_API_KEY")
     monkeypatch.setattr(secrets_store, "load", lambda: pytest.fail("global credentials accessed"))
-    install_config(tmp_path, "ext_hy_ths")
+    install_legacy_fuyao_board(tmp_path, "ext_hy_ths")
     assert migration.build_preview(tmp_path)["blockers"]
     assert not (tmp_path / "user_data").exists()
     directory = tmp_path / "user_data"
@@ -282,6 +353,18 @@ def test_same_name_provider_blocks_apply(tmp_path, conflict):
         migration.apply_migration(tmp_path, revision)
 
 
+@pytest.mark.parametrize("field", ["minute_data_provider", "full_minute_data_provider"])
+def test_unverified_minute_history_requires_settings(tmp_path, field):
+    original = write_prefs(tmp_path, provider_routes_version=3, **{field: "fuyao"})
+    table = tmp_path / "kline_minute"
+    table.mkdir()
+    (table / "part.parquet").write_bytes(b"existing")
+    preview = migration.build_preview(tmp_path)
+    with pytest.raises(migration.MigrationBlockedError, match="分钟"):
+        migration.apply_migration(tmp_path, preview["revision"])
+    assert _prefs_bytes(tmp_path) == original
+
+
 def test_factor_history_requires_settings(tmp_path):
     original = write_prefs(tmp_path, adj_factor_provider="fuyao")
     path = tmp_path / "kline_etf_enriched/part.parquet"
@@ -296,7 +379,7 @@ def test_factor_history_requires_settings(tmp_path):
 @pytest.mark.parametrize("failure", ["last.json", "status.json"])
 def test_manifest_failure_rolls_back(tmp_path, monkeypatch, failure):
     original = write_prefs(tmp_path, financial_data_provider="fuyao")
-    industry = install_config(tmp_path, "ext_hy_ths")
+    industry = install_legacy_fuyao_board(tmp_path, "ext_hy_ths")
     revision = migration.build_preview(tmp_path)["revision"]
     write = migration.atomic_write_text
 
@@ -315,7 +398,7 @@ def test_manifest_failure_rolls_back(tmp_path, monkeypatch, failure):
 @pytest.mark.parametrize("change", [None, "user", "backup_link", "stale_temp", "metrics", "board"])
 def test_interrupted_migration_recovery(tmp_path, monkeypatch, change):
     original = write_prefs(tmp_path, financial_data_provider="fuyao")
-    install_config(tmp_path, "ext_hy_ths")
+    install_legacy_fuyao_board(tmp_path, "ext_hy_ths")
     revision = migration.build_preview(tmp_path)["revision"]
     write = migration.atomic_write_text
 
@@ -349,7 +432,7 @@ def test_interrupted_migration_recovery(tmp_path, monkeypatch, change):
             status.parent.mkdir(parents=True)
             status.write_text('{"state":"running"}')
         elif change == "board":
-            install_config(tmp_path, "ext_gn_ths", mutate=lambda config: setattr(config.pull, "last_status", "running"))
+            install_legacy_fuyao_board(tmp_path, "ext_gn_ths", mutate=lambda config: setattr(config.pull, "last_status", "running"))
         before = _prefs_bytes(tmp_path)
         with pytest.raises(migration.MigrationBlockedError, match="运行" if change in {"metrics", "board"} else None):
             migration.apply_migration(tmp_path, revision)

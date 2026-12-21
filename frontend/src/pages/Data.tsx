@@ -1203,9 +1203,11 @@ export function Data() {
 
       <AnimatePresence>
         {openSettings === 'adj_factor' && (
-          <SettingsModal title="除权因子 · 同步设置" onClose={() => setOpenSettings(null)}>
+          <SettingsModal title="除权因子 · 同步设置" width="max-w-xl" onClose={() => setOpenSettings(null)}>
             <AdjFactorSyncConfig
+              key={routeCap(matrix.data, 'adj_factor')?.effective}
               hasCap={hasAdjCap}
+              eventDetails={!matrix.isError && routeCap(matrix.data, 'adj_factor')?.event_details === true}
               providerDisplay={routeProviderDisplay(matrix.data, 'adj_factor')}
               onJobStart={(jobId) => { setActiveJobId(jobId); setOpenSettings(null) }}
             />

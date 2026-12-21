@@ -321,6 +321,78 @@ def test_paper_ignores_foreign_adjustment_source(tmp_path, monkeypatch):
     assert paper._factor_on(tmp_path, SYM, "stock", day.isoformat()) is None
 
 
+def test_preview_entitlements_uses_record_close_and_never_mutates(tmp_path, monkeypatch):
+    _cap_account(tmp_path)
+    paper.create_account(tmp_path, 50_000, account_id="other")
+    day = date(2025, 6, 10)
+    monkeypatch.setattr(paper, "cn_today", lambda: date(2025, 6, 20))
+    for i, (offset, side, qty) in enumerate([(-1, "buy", 300), (0, "sell", 100), (0, "buy", 100),
+                                              (1, "sell", 300), (2, "buy", 700)]):
+        paper._append_fill(tmp_path, {"date": (day + timedelta(days=offset)).isoformat(), "symbol": SYM,
+                                     "qty": qty, "side": side, "price": 10, "order_id": str(i)})
+    paper._append_fill(tmp_path, {"date": day.isoformat(), "symbol": SYM, "qty": 100,
+                                 "side": "buy", "price": 10}, "other")
+    event = {"kind": "dividend", "record_date": day, "trade_date": date(2025, 6, 11),
+             "dividend": 0.055, "bonus": 0.4, "ex_factor": 1.40075673971307}
+    events = [dict(event, record_date=day + timedelta(days=1), trade_date=day + timedelta(days=2)),
+              event, dict(event, kind="rights"), dict(event, record_date=None),
+              dict(event, dividend=None, bonus=0.12345), dict(event, bonus=None), dict(event, trade_date=None),
+              dict(event, trade_date=date(2025, 7, 2), record_date=date(2025, 7, 1))]
+
+    def snapshot():
+        return {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in tmp_path.rglob("*") if p.is_file()}
+
+    before = snapshot()
+    for _ in range(2):
+        assert paper.preview_entitlements(tmp_path, "default", SYM, events) == [
+            {"quantity": 0, "cash": 0, "shares": 0}, {"quantity": 300, "cash": 16.5, "shares": 120},
+            None, None, {"quantity": 300, "cash": None, "shares": 37.035},
+            {"quantity": 300, "cash": 16.5, "shares": None}, None, None,
+        ]
+    assert paper.preview_entitlements(tmp_path, "other", SYM, [event]) == [
+        {"quantity": 100, "cash": 5.5, "shares": 40},
+    ]
+    assert paper.preview_entitlements(tmp_path, "default", "000001.SZ", [event]) == [
+        {"quantity": 0, "cash": 0, "shares": 0},
+    ]
+    assert snapshot() == before
+
+
+def test_preview_entitlements_replays_previous_adjustments(tmp_path):
+    _cap_account(tmp_path)
+    paper._append_fill(tmp_path, {"date": "2024-01-05", "symbol": SYM, "side": "buy", "qty": 100, "price": 10})
+    paper._append_fill(tmp_path, {"date": "2024-02-02", "symbol": SYM, "kind": "corp_action", "factor": 1.25})
+    event = {"kind": "dividend", "record_date": date(2025, 6, 25), "trade_date": date(2025, 6, 26),
+             "dividend": 27.673, "bonus": None}
+    assert paper.preview_entitlements(tmp_path, "default", SYM, [event]) == [
+        {"quantity": 125, "cash": 3459.125, "shares": None},
+    ]
+
+
+@pytest.mark.parametrize("bad", ["{", "[]", '{"symbol":"600519.SH"}',
+                                 '{"symbol":"600519.SH","date":"2025-06-04","side":"sell","qty":200,"price":5}',
+                                 '{"symbol":"600519.SH","date":"2025-06-04","side":"buy","qty":1.1,"price":5}',
+                                 '{"symbol":"600519.SH","date":"2025-06-04","kind":"corp_action","factor":false}',
+                                 '{"symbol":"600519.SH","date":"2025-06-04","kind":"corp_action","factor":true}',
+                                 '{"symbol":"600519.SH","date":"2025-06-04","kind":"corp_action","factor":NaN}'])
+def test_preview_entitlements_rejects_corrupt_ledger(tmp_path, bad):
+    _cap_account(tmp_path)
+    paper._append_fill(tmp_path, {"date": "2025-06-03", "symbol": SYM, "side": "buy", "qty": 100, "price": 10})
+    with paper._fills_path(tmp_path).open("a", encoding="utf-8") as stream:
+        stream.write(bad + "\n")
+    event = {"kind": "dividend", "record_date": date(2025, 6, 25), "trade_date": date(2025, 6, 26),
+             "dividend": 0.01, "bonus": None}
+    with pytest.raises(ValueError, match="台账"):
+        paper.preview_entitlements(tmp_path, "default", SYM, [event])
+
+
+def test_preview_entitlements_rejects_missing_or_invalid_account_without_creating_it(tmp_path):
+    for account_id in ("../demo", "missing"):
+        with pytest.raises(ValueError, match="账户"):
+            paper.preview_entitlements(tmp_path, account_id, SYM, [])
+    assert not list(tmp_path.iterdir())
+
+
 def test_settlement_does_not_change_holdings_from_ifind_price_factors(tmp_path, monkeypatch):
     monkeypatch.setattr("app.services.preferences.get_adj_factor_provider", lambda: "ifind")
     monkeypatch.setattr("app.data_providers.custom.is_builtin", lambda _: True)

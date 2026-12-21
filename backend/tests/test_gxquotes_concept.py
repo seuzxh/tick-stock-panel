@@ -135,6 +135,30 @@ def test_package_installs_registers_collector_and_restarts(tmp_path):
         assert not ExtConfigStore(tmp_path).get('ext_gn_ths').pull.enabled
 
 
+def test_disable_on_older_host_matches_factory_only(tmp_path, monkeypatch):
+    from app.services import ext_presets
+    from app.services.ext_data import ExtConfigStore
+
+    store = ExtConfigStore(tmp_path)
+    store.upsert(ext_presets._concept_preset())
+    monkeypatch.delattr(ext_presets, 'is_factory_board')
+    extension.disable_ths_concept_preset(tmp_path)
+    assert not store.get('ext_gn_ths').pull.enabled
+
+
+def test_disable_keeps_customized_legacy_concept_recipe(tmp_path):
+    from app.services.ext_data import ExtConfigStore
+    from app.services.ext_presets import _concept_preset, _legacy_fuyao_pull
+
+    config = _concept_preset()
+    config.pull = _legacy_fuyao_pull(config.id)
+    config.pull.timeout_seconds = 52
+    store = ExtConfigStore(tmp_path)
+    store.upsert(config)
+    assert extension.disable_ths_concept_preset(tmp_path)['status'] == 'custom_preserved'
+    assert store.get(config.id).pull.enabled
+
+
 def test_legacy_data_and_pull_are_blocked_without_deleting(tmp_path):
     import asyncio
 

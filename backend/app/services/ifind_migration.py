@@ -1,4 +1,4 @@
-"""Offline, confirmed migration from remaining Fuyao/TDX routes to iFinD."""
+"""Offline, confirmed migration of legacy routes to iFinD and GXQuotes."""
 
 from __future__ import annotations
 
@@ -18,13 +18,11 @@ from app.data_providers.capabilities import DEFAULT_ROUTES
 from app.plugins.ifind.credentials import REFRESH_TOKEN_ENV, REFRESH_TOKEN_FIELD
 from app.services import provider_routing
 from app.services.ext_data import PullConfig
-from app.services.ext_presets import get_preset
+from app.services.ext_presets import is_factory_board
 from app.services.financial_versions import FINANCIAL_TABLES
 from app.services.fs_utils import atomic_write_text
+from app.services.legacy_market import CALENDAR_KEY, FUYAO_KEY, IFIND_FIELDS, fuyao_replacement
 
-CALENDAR_KEY = "trading_calendar_provider"
-_MIGRATABLE = {"adj_factor_provider", "financial_data_provider"}
-_OLD = {"fuyao", "tdxquant"}
 _BOARDS = {"ext_hy_ths": "industry", "ext_gn_ths": "concept"}
 _NON_RECIPE = {
     "enabled", "schedule_minutes", "schedule_seconds", "schedule_time",
@@ -99,18 +97,8 @@ def _provider_blocker(root: Path) -> str:
     return ""
 
 
-def _matches_factory(config_id: str, raw: dict) -> bool:
-    preset = get_preset(config_id)
-    if preset is None or preset.pull is None:
-        return False
-
-    def fingerprint(config):
-        keys = ("id", "mode", "fields", "market_level", "symbol_map", "code_map")
-        recipe = {key: config.get(key) for key in keys}
-        recipe["pull"] = {key: value for key, value in config["pull"].items() if key not in _NON_RECIPE}
-        return json.dumps(recipe, sort_keys=True)
-
-    return fingerprint(raw) == fingerprint(preset.to_dict())
+def _action_needs_ifind(action: dict) -> bool:
+    return action.get("to") in ("ifind", "ifind.boards")
 
 
 def _targets(root: Path) -> dict[str, Path]:
@@ -136,28 +124,31 @@ def _task_blockers(root: Path, snapshot: dict[str, bytes | None]) -> list[str]:
     return blockers
 
 
-def _preview(root: Path, snapshot: dict[str, bytes | None]) -> dict:
+def _preview(root: Path, snapshot: dict[str, bytes | None], *, after_cleanup: bool = False) -> dict:
     prefs = _object(snapshot["preferences"])
+    credentials = None if after_cleanup else _read(root / "user_data/secrets.json")
+    cleanup = FUYAO_KEY in _object(credentials)
     gx = _read(root / "ext_data/ext_gn_gx/config.json")
     actions = []
     retained = []
     blockers = _task_blockers(root, snapshot)
 
     for key, old in prefs.items():
-        if (key in DEFAULT_ROUTES or key == CALENDAR_KEY) and old is not None and not isinstance(old, str):
+        if key not in DEFAULT_ROUTES and key != CALENDAR_KEY:
+            continue
+        if old is not None and not isinstance(old, str):
             raise MigrationBlockedError("数据源偏好格式无效")
-        if key in _MIGRATABLE and old in _OLD:
-            actions.append({"type": "preference", "key": key, "from": old, "to": "ifind"})
-        elif key in DEFAULT_ROUTES and old in _OLD:
-            retained.append({"key": key, "from": old, "reason": "no_ifind_replacement"})
+        target = fuyao_replacement(key, old)
+        if old == "tdxquant":
+            if key not in IFIND_FIELDS:
+                retained.append({"key": key, "from": old, "reason": "supported_source_not_retired"})
+                continue
+            target = "ifind"
+        if target:
+            actions.append({"type": "preference", "key": key, "from": old, "to": target})
 
     if CALENDAR_KEY not in prefs:
         retained.append({"key": CALENDAR_KEY, "reason": "implicit_calendar_requires_explicit_choice"})
-    elif prefs.get(CALENDAR_KEY) in _OLD:
-        actions.append({
-            "type": "preference", "key": CALENDAR_KEY,
-            "from": prefs[CALENDAR_KEY], "to": "ifind",
-        })
 
     for config_id, board_type in _BOARDS.items():
         if snapshot[config_id] is None:
@@ -172,7 +163,7 @@ def _preview(root: Path, snapshot: dict[str, bytes | None]) -> dict:
             continue
         if config["pull"].get("collector") == "ifind.boards":
             continue
-        if _matches_factory(config_id, config):
+        if is_factory_board(config_id, config):
             actions.append({
                 "type": "ext_pull", "config_id": config_id,
                 "from": "fuyao_factory", "to": "ifind.boards", "board_type": board_type,
@@ -181,25 +172,33 @@ def _preview(root: Path, snapshot: dict[str, bytes | None]) -> dict:
         else:
             retained.append({"config_id": config_id, "reason": "custom_or_changed_recipe"})
 
+    if any(action.get("key") in ("minute_data_provider", "full_minute_data_provider") for action in actions):
+        for name in provider_routing._MINUTE_TABLES:
+            _checked(root / name)
+        if provider_routing.needs_minute_migration(root):
+            blockers.append("已有未校验的历史分钟数据，请先在设置页完成原价迁移")
     if any(action.get("key") == "adj_factor_provider" for action in actions):
         for name in (*provider_routing._FACTORS, *provider_routing._HISTORY):
             _checked(root / name)
         if provider_routing.factor_history_present(root):
             blockers.append("已有复权历史，请先在设置页执行复权因子切源迁移")
-    if actions and (reason := _provider_blocker(root)):
+    if any(_action_needs_ifind(action) for action in actions) and (reason := _provider_blocker(root)):
         blockers.append(reason)
     state = {
         "root": str(root), "actions": actions, "retained": retained, "blockers": blockers,
         "files": {name: _digest(data) if data is not None else None
                   for name, data in {**snapshot, "gx": gx}.items()},
     }
+    if cleanup:
+        state["credential_revision"] = _digest(credentials)
     revision = _digest(json.dumps(state, sort_keys=True).encode())
     return {
         "revision": revision,
+        "remove_retired_key": cleanup,
         "actions": actions,
         "retained": retained,
         "blockers": blockers,
-        "requires_confirmation": bool(actions),
+        "requires_confirmation": bool(actions) or cleanup,
         "scope": "offline workspace only; no historical research or market data rewrite",
     }
 
@@ -322,8 +321,15 @@ def _apply(root: Path, expected_revision: str) -> dict:
         raise MigrationBlockedError("；".join(preview["blockers"]))
     if expected_revision != preview["revision"]:
         raise MigrationBlockedError("配置已变更，请重新生成迁移预览")
+    secret_path = root / "user_data/secrets.json"
+    original_secrets = _read(secret_path) if preview["remove_retired_key"] else None
     if not preview["actions"]:
-        return {"status": "no_changes", "revision": preview["revision"]}
+        if original_secrets is None:
+            return {"status": "no_changes", "revision": preview["revision"]}
+        if _preview(root, _snapshot(root))["revision"] != expected_revision:
+            raise MigrationBlockedError("配置已变更，请重新生成迁移预览")
+        _cleanup_key(secret_path, original_secrets)
+        return {"status": "applied", "revision": build_preview(root)["revision"], "action_count": 1}
 
     job_id = uuid.uuid4().hex
     job_dir = _checked(last_path.parent / job_id)
@@ -361,19 +367,36 @@ def _apply(root: Path, expected_revision: str) -> dict:
             data = written[name]
             if data is None or _digest(data) != hashes["after"]:
                 raise MigrationBlockedError("迁移目标已变更，停止提交")
-        current = _preview(root, written)
-        if current["blockers"] or current["actions"] or _provider_blocker(root):
+        current = _preview(root, written, after_cleanup=original_secrets is not None)
+        ifind_still_required = any(_action_needs_ifind(action) for action in preview["actions"])
+        if current["blockers"] or current["actions"] or (
+            ifind_still_required and _provider_blocker(root)
+        ):
             raise MigrationBlockedError("迁移后核验失败")
         manifest = {
             "job_id": job_id, "status": "complete", "previous_revision": expected_revision,
-            "revision": current["revision"], "action_count": len(preview["actions"]),
+            "revision": current["revision"], "action_count": len(preview["actions"]) + int(preview["remove_retired_key"]),
         }
         _record(job_dir / "status.json", manifest)
         _record(last_path, manifest)
     except (OSError, MigrationBlockedError, ValueError, RuntimeError):
         _restore(root, journal)
         raise MigrationBlockedError("迁移执行失败，已恢复备份配置") from None
+    if original_secrets is not None:
+        try:
+            _cleanup_key(secret_path, original_secrets)
+        except (OSError, MigrationBlockedError) as exc:
+            raise MigrationBlockedError("路由已迁移，旧凭据清理未完成，请重新预览后重试") from exc
     return {**manifest, "status": "applied"}
+
+
+def _cleanup_key(path: Path, original: bytes) -> None:
+    # 凭据只在配置提交后清理，不进入迁移备份或恢复日志。
+    if _read(path) != original:
+        raise MigrationBlockedError("凭据已变更，请重新生成迁移预览")
+    values = _object(original)
+    values.pop(FUYAO_KEY)
+    _record(path, values)
 
 
 def apply_migration(root: Path, expected_revision: str) -> dict:

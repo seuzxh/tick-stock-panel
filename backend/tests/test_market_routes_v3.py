@@ -19,6 +19,25 @@ def test_only_retired_and_implicit_routes_change(version):
     assert routes["adj_factor_provider"] == ("baostock" if version == 1 else "")
 
 
+def test_retired_endpoint_and_credential_boundaries(monkeypatch):
+    from app import secrets_store
+    from app.data_providers.custom.provider import _token_from_env
+    from app.services.config_backup import _filter_retired, _validate_preferences
+
+    for url in ("https://FUYAO.aicubes.cn.:443", "https://sub.fuyao.aicubes.cn", "https://fuyao%2eaicubes.cn"):
+        assert is_retired_url(url)
+        with pytest.raises(GatewayError):
+            validate_url(url)
+    assert not is_retired_url("https://fuyao.aicubes.cn.example.org")
+    monkeypatch.setenv("FUYAO_API_KEY", "unused")
+    assert not _token_from_env("FUYAO_API_KEY")
+    assert not secrets_store.get_env_backed_secret("alias_api_key", "FUYAO_API_KEY")
+    data = {"FUYAO_API_KEY": "retired", "unrelated": True}
+    _filter_retired(data)
+    assert data == {"unrelated": True}
+    assert _validate_preferences(b'{"trading_calendar_provider":"fuyao"}') == {"trading_calendar_provider": "ifind"}
+
+
 def test_new_install_without_factor_proof():
     result = plan_routes({}, legacy=False, factors_verified=False)
     assert list(result.values()).count("gxquotes") == 7

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// 回归: fuyao 龙虎榜对退市整理期股/B股返回 thscode=null (ticker 有值),
+// 回归: 龙虎榜数据源对退市整理期股/B股返回 thscode=null (ticker 有值),
 // 复盘页龙虎榜卡片渲染/点击该行不得崩溃 (用户反馈: 展开龙虎榜即崩)。
 // 真实数据样本 (2026-10-29 榜单): 萃华退 002731 / 宁通信B 200468 / 动力B股 900920。
 import { act } from 'react'

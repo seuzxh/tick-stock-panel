@@ -852,7 +852,7 @@ export interface DragonTigerPayload {
   hot_money?: { trade_date?: string | null; count?: number | null; hot_money_items?: DragonTigerHotMoney[] }
 }
 
-// ===== 盘前风向标 (fuyao 专有, 复盘页) =====
+// ===== 盘前风向标 (复盘页, 旧源已退役) =====
 export interface AuctionScanPayload {
   state: 'success' | 'empty' | 'not_collected' | 'source_unavailable'
   trade_date: string | null
@@ -2276,7 +2276,7 @@ export interface PluginDataSourceItem {
   register_url?: string    // 插件详情中的「注册」链接
 }
 
-export type TradingCalendarProvider = 'baostock' | 'fuyao' | 'ifind' | ''
+export type TradingCalendarProvider = 'baostock' | 'ifind' | ''
 
 /** 数据源路由偏好字段 (每个能力一个, 与后端能力注册表一一对应) */
 export type ProviderField =
@@ -2308,12 +2308,41 @@ export interface CapabilityRoute {
   field: ProviderField | null                    // null = 不可路由能力
   default: string
   usable: boolean                                  // 生效源当前能否真正提供 (各页能力门控的统一判定)
+  event_details?: boolean
   current: string                                  // 原始偏好值
   current_display: string
   effective: string                                // 当前生效源 (独立路由, current 即生效)
   effective_display: string
   candidates: CapabilityCandidate[]                // 当前可用候选
   pending: CapabilityCandidate[]                   // 声明了该能力但未就绪的源 (置灰提示)
+}
+
+export interface AdjFactorEvent {
+  period: string
+  kind: 'dividend' | 'rights'
+  trade_date: string
+  announcement_date: string
+  record_date: string | null
+  pay_date: string | null
+  listing_date: string | null
+  payment_start: string | null
+  payment_end: string | null
+  dividend: number | null
+  bonus: number | null
+  allot: number | null
+  allot_price: number | null
+  prev_close: number | null
+  cash_adjusted_close: number | null
+  matched: boolean
+  entitlement: { quantity: number; cash: number | null; shares: number | null } | null
+}
+
+export interface AdjFactorDetails {
+  symbol: string
+  year: number
+  events: AdjFactorEvent[]
+  revision: string | null
+  written: number
 }
 
 export interface GXGateway {
@@ -2324,11 +2353,13 @@ export interface GXGateway {
   status: string
 }
 
+type MigrationTarget = Record<ProviderField, string> & { trading_calendar_provider?: 'ifind' }
+
 export interface CapabilityMatrix {
   migration?: {
     pending: boolean
     revision: string
-    target: Record<ProviderField, string>
+    target: MigrationTarget
     blockers: string[]
   }
   capabilities: CapabilityRoute[]
@@ -3149,7 +3180,7 @@ export const api = {
   }),
   clearGXGateway: () => request<GXGateway>('/api/settings/gxquotes/gateway', { method: 'DELETE', quiet: true }),
   migrateGX: (expectedRevision: string) =>
-    request<Partial<Record<ProviderField, string>>>('/api/settings/gxquotes/migrate', {
+    request<Partial<MigrationTarget>>('/api/settings/gxquotes/migrate', {
       method: 'POST', body: JSON.stringify({ expected_revision: expectedRevision }), timeoutMs: null, quiet: true,
     }),
   capabilityMatrix: () => request<CapabilityMatrix>('/api/settings/capability-matrix'),
@@ -4284,6 +4315,10 @@ export const api = {
   pipelineAdjFactorRun: () => request<{ job_id: string; reused: boolean }>(
     '/api/pipeline/adj-factor/run', { method: 'POST' },
   ),
+  adjFactorDetails: (input: { symbol: string; year: number; account?: string; expected_revision?: string }) =>
+    request<AdjFactorDetails>('/api/pipeline/adj-factor/details', {
+      method: 'POST', body: JSON.stringify(input), timeoutMs: COMPUTE_REQUEST_TIMEOUT_MS, quiet: true,
+    }),
   pipelineJob: (id: string) => request<PipelineJob>(`/api/pipeline/jobs/${id}`),
   /** 手动停止一个 running/pending 的同步任务 (协作式: 当前分块完成后线程自行退出) */
   pipelineJobCancel: (id: string) =>
@@ -4860,7 +4895,7 @@ export const api = {
   auctionScan: (date?: string) =>
     request<AuctionScanPayload>(`/api/market-recap/auction-scan${date ? `?date=${encodeURIComponent(date)}` : ''}`),
 
-  /** 盘前风向标 (fuyao 专有; 同花顺竞价筛选名单, 含当日/次日真实收益) */
+  /** 盘前风向标 (旧源已退役, 后端返回 source_unavailable) */
   auctionBenchmark: (date?: string) =>
     request<AuctionBenchmarkPayload>(
       `/api/market-recap/auction-benchmark${date ? `?date=${encodeURIComponent(date)}` : ''}`,
@@ -5610,7 +5645,7 @@ export interface ExtPullAuth {
   param?: string
   /**
    * 复用已有凭据而非本表专属 Key: 值为 secrets.json 的字段名
-   * (如 "fuyao_api_key")。UI 不暴露, 但保存时必须原样带回, 否则会把
+   * (如 "ifind_api_key")。UI 不暴露, 但保存时必须原样带回, 否则会把
    * 出厂配方里的凭据引用抹掉。
    */
   key_ref?: string

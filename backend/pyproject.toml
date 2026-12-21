@@ -7,7 +7,7 @@ license = { text = "MIT" }
 dependencies = [
     "tivelo-extensions>=0.1.0a1,<0.2",
     "tivelo-contracts[signatures]>=0.1.0a1,<0.2",
-    "tivelo-data[cn-http,cn-fuyao,cn-tdxquant]>=0.1.0a1,<0.2",
+    "tivelo-data[cn-http,cn-tdxquant]>=0.1.0a1,<0.2",
     "tivelo-market-cn>=0.1.0a1,<0.2",
     "tivelo-backtest>=0.1.0a1,<0.2",
     "keyring>=25,<27; sys_platform == 'darwin' or sys_platform == 'win32'",

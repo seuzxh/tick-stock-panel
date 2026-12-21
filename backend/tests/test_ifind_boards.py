@@ -175,11 +175,13 @@ def test_empty_universe_is_rejected_but_valid_empty_relations_publish_empty():
 
 def test_active_collector_with_empty_url_is_not_retired_factory_shell():
     from app.services.ext_data import PullConfig
-    from app.services.ext_presets import _is_retired_factory_pull
+    from app.services.ext_presets import get_preset, is_factory_board
 
-    pull = PullConfig(url="", collector="ifind.boards")
-    assert not _is_retired_factory_pull("ext_hy_ths", pull)
-    assert not _is_retired_factory_pull("ext_gn_ths", pull)
+    for name in ("ext_hy_ths", "ext_gn_ths"):
+        config = get_preset(name)
+        config.pull = PullConfig(url="", collector="ifind.boards")
+        assert not is_factory_board(name, config.to_dict())
+        assert not is_factory_board(name, config.to_dict(), include_current=True)
 
 
 def test_snapshot_replaces_departed_rows_and_writes_typed_empty(tmp_path):

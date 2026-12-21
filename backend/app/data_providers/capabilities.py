@@ -155,7 +155,9 @@ def build_capability_matrix(current: dict[str, str]) -> dict:
             "desc": cap["desc"],
             "field": cap["field"],
             "default": cap["default"],
-                "usable": usable,
+            "usable": usable,
+            "event_details": cap["id"] == "adj_factor" and usable and effective == "ifind"
+                             and custom_sources.is_builtin(effective),
             "current": effective,
             "current_display": _display_of(sources, effective),
             "effective": effective,

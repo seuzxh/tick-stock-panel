@@ -163,7 +163,7 @@ def test_repository_repeat_and_failure_preserve_catalog(context, tmp_path):
     assert repo.get_etf_instruments().to_dicts() == etf_before
 
 
-@pytest.mark.parametrize('provider_name', ['tickflow', 'fuyao', 'tdxquant', '', 'unknown'])
+@pytest.mark.parametrize('provider_name', ['tickflow', 'tdxquant', '', 'unknown'])
 @pytest.mark.parametrize('asset_type', ['index', 'etf'])
 def test_legacy_selection_is_rejected_before_any_request(context, monkeypatch, provider_name, asset_type):
     monkeypatch.setattr(preferences, 'configured_instruments_data_provider', lambda: provider_name)

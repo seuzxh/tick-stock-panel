@@ -2409,7 +2409,7 @@ wheels = [
 
 [[package]]
 name = "tick-stock-panel-backend"
-version = "0.4.4.post1"
+version = "0.4.4.post3"
 source = { editable = "." }
 dependencies = [
     { name = "apscheduler" },
@@ -2438,7 +2438,7 @@ dependencies = [
     { name = "tdxaidata" },
     { name = "tivelo-backtest" },
     { name = "tivelo-contracts", extra = ["signatures"] },
-    { name = "tivelo-data", extra = ["cn-fuyao", "cn-http", "cn-tdxquant"] },
+    { name = "tivelo-data", extra = ["cn-http", "cn-tdxquant"] },
     { name = "tivelo-extensions" },
     { name = "tivelo-market-cn" },
     { name = "uvicorn", extra = ["standard"] },
@@ -2500,7 +2500,7 @@ requires-dist = [
     { name = "tdxaidata", specifier = ">=1.2.2" },
     { name = "tivelo-backtest", editable = "../packages/tivelo-backtest" },
     { name = "tivelo-contracts", extras = ["signatures"], editable = "../packages/tivelo-contracts" },
-    { name = "tivelo-data", extras = ["cn-http", "cn-fuyao", "cn-tdxquant"], editable = "../packages/tivelo-data" },
+    { name = "tivelo-data", extras = ["cn-http", "cn-tdxquant"], editable = "../packages/tivelo-data" },
     { name = "tivelo-extensions", editable = "../packages/tivelo-extensions" },
     { name = "tivelo-extensions", extras = ["linux-desktop"], marker = "sys_platform == 'linux' and extra == 'desktop'", editable = "../packages/tivelo-extensions" },
     { name = "tivelo-market-cn", editable = "../packages/tivelo-market-cn" },
@@ -2571,10 +2571,6 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-cn-fuyao = [
-    { name = "httpx" },
-    { name = "tivelo-market-cn" },
-]
 cn-http = [
     { name = "httpx" },
     { name = "pyyaml" },
@@ -2588,7 +2584,6 @@ cn-tdxquant = [
 [package.metadata]
 requires-dist = [
     { name = "duckdb", specifier = ">=1.5,<2" },
-    { name = "httpx", marker = "extra == 'cn-fuyao'", specifier = ">=0.27,<1" },
     { name = "httpx", marker = "extra == 'cn-http'", specifier = ">=0.27,<1" },
     { name = "polars", specifier = ">=1.44,<1.45" },
     { name = "pyarrow", specifier = ">=24,<25" },
@@ -2597,12 +2592,11 @@ requires-dist = [
     { name = "tdxaidata", marker = "extra == 'cn-tdxquant'", specifier = "==1.2.2" },
     { name = "tivelo-contracts", editable = "../packages/tivelo-contracts" },
     { name = "tivelo-extensions", marker = "extra == 'extensions'", editable = "../packages/tivelo-extensions" },
-    { name = "tivelo-market-cn", marker = "extra == 'cn-fuyao'", editable = "../packages/tivelo-market-cn" },
     { name = "tivelo-market-cn", marker = "extra == 'cn-http'", editable = "../packages/tivelo-market-cn" },
     { name = "tivelo-market-cn", marker = "extra == 'cn-repository'", editable = "../packages/tivelo-market-cn" },
     { name = "tivelo-market-cn", marker = "extra == 'cn-tdxquant'", editable = "../packages/tivelo-market-cn" },
 ]
-provides-extras = ["extensions", "cn-repository", "cn-http", "cn-fuyao", "cn-tdxquant", "test"]
+provides-extras = ["extensions", "cn-repository", "cn-http", "cn-tdxquant", "test"]
 
 [[package]]
 name = "tivelo-extensions"

@@ -7,7 +7,7 @@ from app.services.quote_service import QuoteService
 
 
 @pytest.mark.parametrize(("name", "ready", "pending", "mode"), [
-    ("gxquotes", True, False, "full_market"), ("fuyao", True, False, "full_market"),
+    ("gxquotes", True, False, "full_market"), ("tdxquant", True, False, "full_market"),
     ("", True, False, "none"), ("unknown", False, False, "none"),
     ("gxquotes", True, True, "none"),
 ])

@@ -82,12 +82,11 @@ hiddenimports += collect_submodules("polars")
 # entry 又是 importlib 字符串动态导入 — 两条链路静态分析都看不见, 必须双声明:
 # datas 把清单 yaml 落盘 (frozen 下 plugins_dir() 恰好解析到 _internal/app/plugins),
 # hiddenimports 把 provider/client 塞进 PYZ。
-# 注: 其他内置插件如需进桌面包, 仿照 fuyao 双声明添加。
+# 注: 其他内置插件如需进桌面包, 按下方现有插件双声明添加。
 datas += [
     (str(ROOT / "backend" / "app" / "plugins" / "akshare" / "plugin.yaml"), "app/plugins/akshare"),
     (str(ROOT / "backend" / "app" / "plugins" / "baostock" / "plugin.yaml"), "app/plugins/baostock"),
     (str(ROOT / "backend" / "app" / "plugins" / "gxquotes" / "plugin.yaml"), "app/plugins/gxquotes"),
-    (str(ROOT / "backend" / "app" / "plugins" / "fuyao" / "plugin.yaml"), "app/plugins/fuyao"),
     (str(ROOT / "backend" / "app" / "plugins" / "ifind" / "plugin.yaml"), "app/plugins/ifind"),
     (str(ROOT / "backend" / "app" / "plugins" / "tdxquant" / "plugin.yaml"), "app/plugins/tdxquant"),
 ]
@@ -102,8 +101,6 @@ hiddenimports += [
     "app.plugins.gxquotes.boards",
     "app.plugins.gxquotes.normalize",
     "app.plugins.gxquotes.universe",
-    "app.plugins.fuyao.provider",
-    "app.plugins.fuyao.client",
     "app.plugins.ifind.provider",
     "app.plugins.tdxquant.auth_breaker",
     "app.plugins.tdxquant.provider",
@@ -197,9 +194,9 @@ hiddenimports += collect_submodules("tivelo_backtest")
 hiddenimports += collect_submodules("tivelo_extensions")
 # Built-in supplier plans use the same source-byte identity in editable, wheel and frozen installs.
 datas += collect_data_files("tivelo_data", include_py_files=True, includes=[
-    "fuyao_daily.py", "tdx_daily.py", "_source_process.py",
+    "tdx_daily.py", "_source_process.py",
     "adapters/stock_history.py", "adapters/cn_daily.py", "adapters/cn_observation.py", "adapters/v1.py",
-    "legacy/fuyao_history.py", "legacy/tdx_runtime.py", "legacy/frame.py", "legacy/pacing.py",
+    "legacy/tdx_runtime.py", "legacy/frame.py", "legacy/pacing.py",
 ])
 datas += collect_data_files("tivelo_market_cn", includes=["calendar_presets/*.json", "quantity_presets/*.json", "fee_presets/*.json", "price_presets/*.json"])
 datas += collect_data_files("tzdata")

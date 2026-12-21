@@ -460,10 +460,10 @@ export function ConfigButton({ onClick }: { onClick: () => void }) {
 /**
  * 内置预设 (概念/行业) 无数据时的空状态。
  *
- * 内置表出厂即带完整拉取配方 (URL / 鉴权 / 两级请求), 此处按钮直接走通用
- * 拉取端点 (POST /api/ext-data/{id}/pull/run), 与「数据」页的「执行」同一路径。
+ * 内置表出厂即绑定 ifind.boards 采集器, 此处按钮直接走通用拉取端点
+ * (POST /api/ext-data/{id}/pull/run), 与「数据」页的「执行」同一路径。
  *
- * 拉取需 fuyao 凭据 (X-api-key)。未配置时后端返回明确文案, 此处识别后
+ * 采集需 iFinD 凭据 (refresh token)。未配置时后端返回明确文案, 此处识别后
  * 额外给一个直达设置页的入口, 免得用户自己摸到「设置 → 数据源」。
  */
 export function PresetFetchState({
@@ -505,12 +505,12 @@ export function PresetFetchState({
               <p className="flex items-start gap-1.5 text-xs text-warning">
                 <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" />
                 <span>
-                  该数据源需要 <span className="font-mono font-medium">fuyao API Key</span>
+                  该数据源需要 <span className="font-mono font-medium">iFinD refresh token</span>
                   ；其余功能不受影响。
                 </span>
               </p>
               <Link
-                to="/settings?tab=data-sources&highlight=fuyao"
+                to="/settings?tab=data-sources&highlight=ifind"
                 className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline"
               >
                 前往 设置 → 数据源 配置 <ArrowRight className="h-3 w-3" />

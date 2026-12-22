@@ -101,15 +101,18 @@ def _load_concept_map_df(
     *,
     provider: str = DEFAULT_BOARD_PROVIDER,
     as_of_date: date | None = None,
+    level: int | None = None,
 ) -> tuple[pl.DataFrame, int]:
     """构建并缓存 {symbol_upper → 维度成员} 的已展开 polars 映射表。
 
     kind: "concept"(概念) 或 "industry"(行业)。
-    - kind == "concept" 时优先读取统一 ``board_store``（默认 ``provider="ifind"``，
+    - kind == "concept" / "industry" 时优先读取统一 ``board_store``（默认 ``provider="ifind"``，
       自动排除 ``index_sample`` 与 ``featured``）；指定 ``as_of_date`` 时优先读该日
-      分区，不存在则显式回退 ``latest``；``board_store`` 尚无数据时仅默认源回退旧
+      分区，不存在则显式回退 ``latest``；``board_store`` 尚无对应分类数据时仅默认源回退旧
       ``ext_data`` 链路。
-    - kind == "industry" 维持现有 ``ext_data`` 链路。
+    - ``kind == "industry"`` 且 ``board_store`` 存在层级（``level`` 非空）时:
+      传入 ``level=1/2/3`` 精确过滤；未传 ``level`` 且存在 ``level=2`` 时默认取二级避免混级，
+      扁平行业（如中焯 ``level=None``）则返回全部。
 
     返回 (map_df, member_count):
       - map_df: 两列 (_sym_up: 大写 symbol, <kind>: 维度成员名), 已 explode。
@@ -118,11 +121,12 @@ def _load_concept_map_df(
     """
     prov = validate_provider(provider)
     as_of_key = as_of_date.isoformat() if as_of_date else "latest"
-    cache_key = (kind, prov, as_of_key)
+    eff_level = level if kind == "industry" else None
+    cache_key = (kind, prov, as_of_key, eff_level)
 
     now = time.time()
     data_dir = repo.store.data_dir
-    bs_store = BoardStore(data_dir) if kind == "concept" else None
+    bs_store = BoardStore(data_dir) if kind in ("concept", "industry") else None
     effective_date = as_of_date
     bs_sig = None
     if bs_store is not None:
@@ -146,12 +150,39 @@ def _load_concept_map_df(
 
     # 优先读取统一多源 board_store, 自动排除 index_sample (883300..883304) 与 featured。
     if bs_store is not None:
-        bs_df = bs_store.get_membership_df(
+        bs_all_df = bs_store.get_membership_df(
             provider=prov,
-            category="concept",
+            category=kind,
             as_of_date=effective_date,
         )
-        if not bs_df.is_empty():
+        if not bs_all_df.is_empty():
+            if kind == "industry":
+                if eff_level is not None:
+                    bs_df = bs_store.get_membership_df(
+                        provider=prov,
+                        category="industry",
+                        as_of_date=effective_date,
+                        level=eff_level,
+                    )
+                else:
+                    # 未显式指定 level 时: 若存在二级行业则默认取 L2 避免 L1/L2/L3 混排；扁平源保留全量
+                    bs_l2 = bs_store.get_membership_df(
+                        provider=prov,
+                        category="industry",
+                        as_of_date=effective_date,
+                        level=2,
+                    )
+                    bs_df = bs_l2 if not bs_l2.is_empty() else bs_all_df
+            else:
+                bs_df = bs_all_df
+
+            if bs_df.is_empty():
+                empty = (pl.DataFrame(schema={"_sym_up": pl.Utf8, kind: pl.Utf8}), 0)
+                _map_cache[cache_key] = empty
+                _map_ts[cache_key] = now
+                _map_bs_sig[cache_key] = bs_sig
+                return empty
+
             map_df = (
                 bs_df.select([
                     pl.col("symbol").cast(pl.Utf8).str.to_uppercase().alias("_sym_up"),
@@ -210,10 +241,10 @@ def _load_concept_map_df(
     return payload
 
 
-# 维度映射缓存: {(kind, provider, as_of_key): (map_df, count)}。
-_map_cache: dict[tuple[str, str, str], tuple[pl.DataFrame, int]] = {}
-_map_ts: dict[tuple[str, str, str], float] = {}
-_map_bs_sig: dict[tuple[str, str, str], tuple | None] = {}
+# 维度映射缓存: {(kind, provider, as_of_key, level): (map_df, count)}。
+_map_cache: dict[tuple[str, str, str, int | None], tuple[pl.DataFrame, int]] = {}
+_map_ts: dict[tuple[str, str, str, int | None], float] = {}
+_map_bs_sig: dict[tuple[str, str, str, int | None], tuple | None] = {}
 
 
 def build_rps_rotation(
@@ -262,10 +293,10 @@ def build_rps_rotation(
         return _slice_cached(cached, days)
 
     # 1. 维度映射(symbol → 维度成员), 默认 provider 维持二参调用以兼容现有测试替身。
-    if prov == DEFAULT_BOARD_PROVIDER:
+    if prov == DEFAULT_BOARD_PROVIDER and (kind != "industry" or level is None):
         map_df, member_count = _load_concept_map_df(repo, kind)
     else:
-        map_df, member_count = _load_concept_map_df(repo, kind, provider=prov)
+        map_df, member_count = _load_concept_map_df(repo, kind, provider=prov, level=level)
     if map_df.is_empty():
         logger.info("rps_rotation: no %s data (ext dimension not fetched yet)", kind)
         return {"dates": [], "columns": {}, "concept_count": 0}
@@ -284,14 +315,19 @@ def build_rps_rotation(
     if joined.is_empty():
         return {"dates": [], "columns": {}, "concept_count": 0}
 
-    # 行业层级聚合: kind=industry 且指定 level 时, 把 "一级行业-二级行业-三级行业"
-    # 拆分取对应层级(level=2 → "二级行业"), 同级下多个三级会合并。
-    # 与 market_overview_builder._dimension_rank 的 level 口径完全一致。
+    # 行业层级聚合: 仅对旧 ext_data 的 "一级行业-二级行业-三级行业" 路径名按 "-" 拆分;
+    # board_store 已按 level 精确过滤，避免含 "-" 的正式行业名被误拆。
     if kind == "industry" and level is not None:
-        # polars: 按 "-" 拆分取第 level 段; 段数不足时取最后一段(兜底)
-        parts = pl.col(kind).str.split("-")
-        idx = pl.min_horizontal(pl.lit(level - 1), pl.col(kind).str.count_matches("-"))
-        joined = joined.with_columns(parts.list.get(idx).alias(kind))
+        data_dir = getattr(getattr(repo, "store", None), "data_dir", None)
+        from_board_store = (
+            data_dir is not None
+            and not BoardStore(data_dir).get_membership_df(provider=prov, category="industry").is_empty()
+        )
+        if not from_board_store:
+            # polars: 按 "-" 拆分取第 level 段; 段数不足时取最后一段(兜底)
+            parts = pl.col(kind).str.split("-")
+            idx = pl.min_horizontal(pl.lit(level - 1), pl.col(kind).str.count_matches("-"))
+            joined = joined.with_columns(parts.list.get(idx).alias(kind))
 
     # 4. 按 (date, <kind>) 聚合 avg change_pct —— 与 _dimension_rank 的简单平均口径一致
     agg = joined.group_by(["date", kind]).agg(

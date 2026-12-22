@@ -95,6 +95,7 @@ def get_catalog(
     provider: str,
     category: str | None = Query("concept", description="分类过滤；传 all 返回全部"),
     as_of: str | None = Query(None, alias="date"),
+    level: int | None = Query(None, ge=1, le=3, description="层级过滤（1/2/3，主要用于行业树）"),
     q: str | None = Query(None, description="按代码或名称子串过滤"),
     include_inactive: bool = Query(False),
 ) -> dict:
@@ -108,6 +109,7 @@ def get_catalog(
             provider=prov,
             category=cat_filter,
             as_of_date=snap_date,
+            level=level,
             include_inactive=include_inactive,
         )
     except BoardStoreError as exc:
@@ -134,6 +136,7 @@ def get_membership(
     provider: str,
     category: str = Query("concept", description="分类过滤；传 all 返回全部"),
     as_of: str | None = Query(None, alias="date"),
+    level: int | None = Query(None, ge=1, le=3, description="层级过滤（1/2/3，主要用于行业树）"),
 ) -> dict:
     store = _store(request)
     snap_date = _parse_date(as_of)
@@ -145,6 +148,7 @@ def get_membership(
             provider=prov,
             category=cat_filter,
             as_of_date=snap_date,
+            level=level,
         )
         boards: list[dict] = []
         total_edges = 0
@@ -158,6 +162,8 @@ def get_membership(
                 "raw_code": row.get("raw_code") or "",
                 "name": row.get("name") or "",
                 "source_block_id": row.get("source_block_id"),
+                "level": row.get("level"),
+                "parent_id": row.get("parent_id"),
                 "member_count": len(symbols),
                 "symbols": symbols,
             })

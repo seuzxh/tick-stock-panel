@@ -184,11 +184,8 @@ def get_minute_intraday_refresh_interval() -> int:
                    int(load().get("minute_intraday_refresh_interval", 6))))
 
 
-# 监控中心个股通知 ext 字段默认配置 (与 ext_presets 内置预设对齐)
-_MONITOR_EXT_FIELDS_DEFAULT = {
-    "concept": "ext_gn_ths.所属概念",
-    "industry": "ext_hy_ths.所属同话顺行业",
-}
+# 监控中心个股通知 ext 字段默认配置 (内置板块预设已退场，默认空；用户可按需配置自定义 ext 表)
+_MONITOR_EXT_FIELDS_DEFAULT: dict[str, str] = {}
 
 
 def _normalize_ext_field(raw) -> dict | None:
@@ -225,8 +222,8 @@ def get_monitor_ext_fields() -> dict:
     raw = data.get("monitor_ext_fields")
     if raw is None:
         return {
-            "concept": {"field": _MONITOR_EXT_FIELDS_DEFAULT["concept"]},
-            "industry": {"field": _MONITOR_EXT_FIELDS_DEFAULT["industry"]},
+            "concept": _normalize_ext_field(_MONITOR_EXT_FIELDS_DEFAULT.get("concept")),
+            "industry": _normalize_ext_field(_MONITOR_EXT_FIELDS_DEFAULT.get("industry")),
         }
     return {
         "concept": _normalize_ext_field(raw.get("concept")),

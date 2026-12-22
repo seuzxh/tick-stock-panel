@@ -58,6 +58,7 @@ CATALOG_SCHEMA: dict[str, pl.DataType] = {
     "name": pl.Utf8,
     "display_name": pl.Utf8,
     "parent_id": pl.Utf8,
+    "level": pl.Int8,
     "source_block_id": pl.Utf8,
     "member_count": pl.Int32,
     "is_active": pl.Boolean,
@@ -65,8 +66,8 @@ CATALOG_SCHEMA: dict[str, pl.DataType] = {
     "observed_at": pl.Utf8,
 }
 
-# 兼容旧快照或未填充官方节点标识的调用方，缺省补 null
-_OPTIONAL_CATALOG_COLS = frozenset({"source_block_id"})
+# 兼容旧快照或未填充官方节点标识/层级的调用方，缺省补 null
+_OPTIONAL_CATALOG_COLS = frozenset({"source_block_id", "level"})
 
 MEMBERSHIP_SCHEMA: dict[str, pl.DataType] = {
     "board_id": pl.Utf8,
@@ -317,14 +318,30 @@ class BoardStore:
         *,
         write_date_partition: bool = True,
         update_latest: bool = True,
+        replace_categories: frozenset[str] | None = None,
         min_catalog_count: int = 1,
         min_catalog_ratio: float = 0.80,
         min_stock_ratio: float = 0.85,
         enforce_regression_guard: bool = True,
         extra_meta: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """校验并原子发布单个 ``provider`` 的目录表与成分边表快照。"""
+        """校验并原子发布单个 ``provider`` 的目录表与成分边表快照。
+
+        当 ``replace_categories`` 为 ``None`` 时保持全量替换语义；
+        传入分类集合时，对每个写入目标（日分区 / ``latest``）仅替换对应 ``category`` 的行，
+        保留其余分类（例如概念与行业分别独立采集与覆盖）。
+        """
         prov = validate_provider(provider)
+        replace_cats: frozenset[str] | None = None
+        if replace_categories is not None:
+            cleaned = frozenset(str(c).strip().lower() for c in replace_categories if str(c).strip())
+            if not cleaned:
+                raise BoardStoreError("replace_categories 不能为空集合")
+            invalid = cleaned - ALLOWED_CATEGORIES
+            if invalid:
+                raise BoardStoreError(f"replace_categories 包含不支持的分类: {sorted(invalid)}")
+            replace_cats = cleaned
+
         cat = _normalize_frame(
             catalog_df,
             CATALOG_SCHEMA,
@@ -354,6 +371,16 @@ class BoardStore:
             | (pl.col("symbol").str.strip_chars() == "")
         ).is_empty():
             raise BoardStoreError(f"provider={prov} membership 包含空 board_id 或空 symbol")
+
+        if replace_cats is not None:
+            cat_outside = cat.filter(pl.col("category").is_null() | ~pl.col("category").is_in(sorted(replace_cats)))
+            if not cat_outside.is_empty():
+                bad = sorted(set(str(x) for x in cat_outside["category"].to_list()))
+                raise BoardStoreError(f"catalog 含 replace_categories 之外的分类: {bad}")
+            mem_outside = mem.filter(pl.col("category").is_null() | ~pl.col("category").is_in(sorted(replace_cats)))
+            if not mem_outside.is_empty():
+                bad = sorted(set(str(x) for x in mem_outside["category"].to_list()))
+                raise BoardStoreError(f"membership 含 replace_categories 之外的分类: {bad}")
 
         # 统一大小写并去重排序（与 _build_index 统计口径一致；按 category, board_id, symbol 加速行组裁剪）
         cat = (
@@ -390,40 +417,115 @@ class BoardStore:
         if enforce_regression_guard and update_latest:
             prev = self.get_sync_state(prov)
             if prev:
-                prev_cat = int(prev.get("catalog_count") or 0)
-                prev_stocks = int(prev.get("stocks_covered") or 0)
-                if prev_cat > 0 and cat_count < prev_cat * min_catalog_ratio:
-                    raise BoardStoreError(
-                        f"provider={prov} 板块数骤降 ({cat_count} < {prev_cat} * {min_catalog_ratio:.2f})，保留旧快照"
+                if replace_cats is None:
+                    prev_cat = int(prev.get("catalog_count") or 0)
+                    prev_stocks = int(prev.get("stocks_covered") or 0)
+                    if prev_cat > 0 and cat_count < prev_cat * min_catalog_ratio:
+                        raise BoardStoreError(
+                            f"provider={prov} 板块数骤降 ({cat_count} < {prev_cat} * {min_catalog_ratio:.2f})，保留旧快照"
+                        )
+                    if prev_stocks > 0 and stocks_covered < prev_stocks * min_stock_ratio:
+                        raise BoardStoreError(
+                            f"provider={prov} 覆盖股票数骤降 ({stocks_covered} < {prev_stocks} * {min_stock_ratio:.2f})，保留旧快照"
+                        )
+                else:
+                    prev_cat_map = prev.get("category_counts") if isinstance(prev.get("category_counts"), dict) else {}
+                    prev_scoped = sum(int(prev_cat_map.get(c) or 0) for c in replace_cats)
+                    if prev_scoped > 0 and cat_count < prev_scoped * min_catalog_ratio:
+                        raise BoardStoreError(
+                            f"provider={prov} 分类 {sorted(replace_cats)} 板块数骤降 "
+                            f"({cat_count} < {prev_scoped} * {min_catalog_ratio:.2f})，保留旧快照"
+                        )
+
+        def _merge_target(
+            cat_path: Path,
+            mem_path: Path,
+        ) -> tuple[pl.DataFrame, pl.DataFrame]:
+            if replace_cats is None:
+                return cat, mem
+            cat_list = sorted(replace_cats)
+            merged_cat = cat
+            merged_mem = mem
+            if cat_path.is_file():
+                existing_cat = _normalize_frame(
+                    pl.read_parquet(cat_path, glob=False),
+                    CATALOG_SCHEMA,
+                    table_name="board_catalog",
+                    optional_cols=_OPTIONAL_CATALOG_COLS,
+                )
+                kept_cat = existing_cat.filter(
+                    pl.col("category").is_null() | ~pl.col("category").is_in(cat_list)
+                )
+                if not kept_cat.is_empty():
+                    merged_cat = (
+                        pl.concat([kept_cat, cat], how="vertical")
+                        .unique(subset=["board_id"], keep="last")
+                        .sort(["category", "raw_code"])
                     )
-                if prev_stocks > 0 and stocks_covered < prev_stocks * min_stock_ratio:
-                    raise BoardStoreError(
-                        f"provider={prov} 覆盖股票数骤降 ({stocks_covered} < {prev_stocks} * {min_stock_ratio:.2f})，保留旧快照"
+            if mem_path.is_file():
+                existing_mem = _normalize_frame(
+                    pl.read_parquet(mem_path, glob=False),
+                    MEMBERSHIP_SCHEMA,
+                    table_name="board_membership",
+                )
+                kept_mem = existing_mem.filter(
+                    pl.col("category").is_null() | ~pl.col("category").is_in(cat_list)
+                )
+                if not kept_mem.is_empty():
+                    merged_mem = (
+                        pl.concat([kept_mem, mem], how="vertical")
+                        .unique(subset=["board_id", "symbol"], keep="last")
+                        .sort(["category", "board_id", "symbol"])
                     )
+            if merged_cat is not cat or merged_mem is not mem:
+                merged_counts = merged_mem.group_by("board_id").len().rename({"len": "_actual_count"})
+                merged_cat = (
+                    merged_cat.drop("member_count")
+                    .join(merged_counts, on="board_id", how="left")
+                    .with_columns(pl.col("_actual_count").fill_null(0).cast(pl.Int32).alias("member_count"))
+                    .select(list(CATALOG_SCHEMA.keys()))
+                    .sort(["category", "raw_code"])
+                )
+            return merged_cat, merged_mem
 
         with _WRITE_LOCK:
+            state_cat = cat
+            state_mem = mem
             if write_date_partition:
-                _write_parquet_ensured(cat, self._catalog_path(prov, as_of_date))
-                _write_parquet_ensured(mem, self._membership_path(prov, as_of_date))
+                d_cat_path = self._catalog_path(prov, as_of_date)
+                d_mem_path = self._membership_path(prov, as_of_date)
+                d_cat, d_mem = _merge_target(d_cat_path, d_mem_path)
+                _write_parquet_ensured(d_cat, d_cat_path)
+                _write_parquet_ensured(d_mem, d_mem_path)
+                state_cat, state_mem = d_cat, d_mem
             if update_latest:
-                _write_parquet_ensured(cat, self._catalog_path(prov, None))
-                _write_parquet_ensured(mem, self._membership_path(prov, None))
+                l_cat_path = self._catalog_path(prov, None)
+                l_mem_path = self._membership_path(prov, None)
+                l_cat, l_mem = _merge_target(l_cat_path, l_mem_path)
+                _write_parquet_ensured(l_cat, l_cat_path)
+                _write_parquet_ensured(l_mem, l_mem_path)
+                state_cat, state_mem = l_cat, l_mem
 
             observed_at = cn_now().replace(microsecond=0).isoformat()
             state: dict[str, Any] = {
                 "provider": prov,
                 "as_of_date": as_of_date.isoformat(),
-                "catalog_count": cat_count,
-                "membership_rows": mem_rows,
-                "stocks_covered": stocks_covered,
+                "catalog_count": len(state_cat),
+                "membership_rows": len(state_mem),
+                "stocks_covered": int(state_mem["symbol"].n_unique()),
                 "category_counts": {
                     str(row["category"]): int(row["len"])
-                    for row in cat.group_by("category").len().to_dicts()
+                    for row in state_cat.group_by("category").len().to_dicts()
                 },
                 "updated_latest": update_latest,
                 "wrote_date_partition": write_date_partition,
                 "observed_at": observed_at,
             }
+            if replace_cats is not None:
+                state["replaced_categories"] = sorted(replace_cats)
+                state["batch_catalog_count"] = cat_count
+                state["batch_membership_rows"] = mem_rows
+                state["batch_stocks_covered"] = stocks_covered
             if extra_meta:
                 for key, value in extra_meta.items():
                     if key not in state:
@@ -539,12 +641,15 @@ class BoardStore:
         category: str | None = "concept",
         as_of_date: date | None = None,
         *,
+        level: int | None = None,
         include_inactive: bool = False,
     ) -> list[dict[str, Any]]:
         idx = self._get_index(provider, as_of_date)
         out: list[dict[str, Any]] = []
         for item in idx.catalog_by_id.values():
             if category is not None and item.get("category") != category:
+                continue
+            if level is not None and item.get("level") != level:
                 continue
             if not include_inactive and not item.get("is_active", True):
                 continue
@@ -590,6 +695,8 @@ class BoardStore:
         provider: str = DEFAULT_BOARD_PROVIDER,
         category: str | None = "concept",
         as_of_date: date | None = None,
+        *,
+        level: int | None = None,
     ) -> pl.DataFrame:
         """返回边表 DataFrame，供 RPS 轮动/主线/盘中切换批量 join。"""
         prov = validate_provider(provider)
@@ -599,6 +706,17 @@ class BoardStore:
         df = pl.read_parquet(path, glob=False)
         if category is not None:
             df = df.filter(pl.col("category") == category)
+        if level is not None and not df.is_empty():
+            cat_path = self._catalog_path(prov, as_of_date)
+            if not cat_path.is_file():
+                return _empty_frame(MEMBERSHIP_SCHEMA)
+            cat_df = pl.read_parquet(cat_path, glob=False)
+            if "level" not in cat_df.columns:
+                return _empty_frame(MEMBERSHIP_SCHEMA)
+            allowed = cat_df.filter(pl.col("level") == level).select("board_id").unique()
+            if allowed.is_empty():
+                return _empty_frame(MEMBERSHIP_SCHEMA)
+            df = df.join(allowed, on="board_id", how="semi")
         return df
 
     # ── alias_map 与跨源对比 ──

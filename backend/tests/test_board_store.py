@@ -18,7 +18,17 @@ from app.services.board_store import (
 )
 
 
-def _cat_row(provider: str, category: str, raw_code: str, name: str, d: date) -> dict:
+def _cat_row(
+    provider: str,
+    category: str,
+    raw_code: str,
+    name: str,
+    d: date,
+    *,
+    level: int | None = None,
+    parent_id: str | None = None,
+    source_block_id: str | None = None,
+) -> dict:
     return {
         "board_id": make_board_id(provider, category, raw_code),
         "provider": provider,
@@ -26,7 +36,9 @@ def _cat_row(provider: str, category: str, raw_code: str, name: str, d: date) ->
         "raw_code": raw_code,
         "name": name,
         "display_name": name,
-        "parent_id": None,
+        "parent_id": parent_id,
+        "level": level,
+        "source_block_id": source_block_id,
         "member_count": 0,
         "is_active": True,
         "as_of_date": d,
@@ -362,3 +374,209 @@ def test_stage1_consumers_use_board_store(tmp_path):
     )
     by_day = {str(r["date"]): r["leader_symbol"] for r in ml.to_dicts()}
     assert by_day == {"2026-12-17": "000032.SZ", "2026-12-18": "000034.SZ"}
+
+
+def test_replace_categories_preserves_other_categories_and_scoped_guard(tmp_path):
+    store = BoardStore(tmp_path)
+    d = date(2026, 12, 18)
+
+    # 1) 先写入概念 + 特色 + 样本股
+    concept_cat = pl.DataFrame(
+        [
+            _cat_row("ifind", "concept", "885728.TI", "人工智能", d, source_block_id="081001109008"),
+            _cat_row("ifind", "featured", "883436.TI", "周期", d, source_block_id="081001109004"),
+            _cat_row("ifind", "index_sample", "883300.TI", "沪深300样本股", d, source_block_id="081001109008"),
+        ],
+        schema=CATALOG_SCHEMA,
+    )
+    concept_mem = pl.DataFrame(
+        [
+            _mem_row("ifind", "concept", "885728.TI", "人工智能", "000032.SZ", d),
+            _mem_row("ifind", "featured", "883436.TI", "周期", "600519.SH", d),
+            _mem_row("ifind", "index_sample", "883300.TI", "沪深300样本股", "600519.SH", d),
+        ],
+        schema=MEMBERSHIP_SCHEMA,
+    )
+    st1 = store.publish_provider_snapshot(
+        "ifind",
+        concept_cat,
+        concept_mem,
+        d,
+        replace_categories=frozenset({"concept", "featured", "index_sample"}),
+    )
+    assert st1["category_counts"] == {"concept": 1, "featured": 1, "index_sample": 1}
+
+    # 2) 再单独写入 1/2/3 级行业（replace_categories={"industry"}），不得抹掉概念/特色/样本股
+    l1_bid = "ifind:industry:L1:食品饮料"
+    l2_bid = "ifind:industry:881273.TI"
+    ind_cat = pl.DataFrame(
+        [
+            _cat_row("ifind", "industry", "L1:食品饮料", "食品饮料", d, level=1, source_block_id="ths_industry_lt1"),
+            _cat_row("ifind", "industry", "881273.TI", "白酒", d, level=2, parent_id=l1_bid, source_block_id="081001109001001"),
+            _cat_row("ifind", "industry", "884188.TI", "白酒Ⅲ", d, level=3, parent_id=l2_bid, source_block_id="081001109001002"),
+            _cat_row("ifind", "industry", "L1:农业", "农业", d, level=1, source_block_id="ths_industry_lt1"),
+        ],
+        schema=CATALOG_SCHEMA,
+    )
+    ind_mem = pl.DataFrame(
+        [
+            _mem_row("ifind", "industry", "L1:食品饮料", "食品饮料", "600519.SH", d),
+            _mem_row("ifind", "industry", "881273.TI", "白酒", "600519.SH", d),
+            _mem_row("ifind", "industry", "884188.TI", "白酒Ⅲ", "600519.SH", d),
+            _mem_row("ifind", "industry", "L1:农业", "农业", "000713.SZ", d),
+        ],
+        schema=MEMBERSHIP_SCHEMA,
+    )
+    st2 = store.publish_provider_snapshot(
+        "ifind",
+        ind_cat,
+        ind_mem,
+        d,
+        replace_categories=frozenset({"industry"}),
+    )
+    assert st2["catalog_count"] == 7
+    assert st2["category_counts"] == {"concept": 1, "featured": 1, "index_sample": 1, "industry": 4}
+    assert st2["membership_rows"] == 7
+
+    # 3) level 过滤与 parent_id 保留
+    assert [b["raw_code"] for b in store.list_boards("ifind", category="industry", level=1)] == ["L1:农业", "L1:食品饮料"]
+    l2 = store.list_boards("ifind", category="industry", level=2)
+    assert len(l2) == 1 and l2[0]["raw_code"] == "881273.TI" and l2[0]["parent_id"] == l1_bid
+    assert store.get_membership_df("ifind", category="industry", level=3)["board_id"].to_list() == [
+        "ifind:industry:884188.TI"
+    ]
+    stock_ind = store.get_stock_boards("600519.SH", provider="ifind", category="industry")
+    assert {(b["level"], b["parent_id"]) for b in stock_ind} == {
+        (1, None),
+        (2, l1_bid),
+        (3, l2_bid),
+    }
+
+    # 4) 行业骤降应触发针对 industry 的回归门禁（不影响概念）
+    tiny_ind_cat = pl.DataFrame(
+        [_cat_row("ifind", "industry", "881273.TI", "白酒", d, level=2, parent_id=l1_bid)],
+        schema=CATALOG_SCHEMA,
+    )
+    tiny_ind_mem = pl.DataFrame(
+        [_mem_row("ifind", "industry", "881273.TI", "白酒", "600519.SH", d)],
+        schema=MEMBERSHIP_SCHEMA,
+    )
+    with pytest.raises(BoardStoreError, match="板块数骤降"):
+        store.publish_provider_snapshot(
+            "ifind",
+            tiny_ind_cat,
+            tiny_ind_mem,
+            d,
+            replace_categories=frozenset({"industry"}),
+        )
+    assert len(store.list_boards("ifind", category="industry")) == 4
+
+    # 5) 传入 replace_categories 之外的分类必须报错
+    with pytest.raises(BoardStoreError, match="之外的分类"):
+        store.publish_provider_snapshot(
+            "ifind",
+            concept_cat,
+            concept_mem,
+            d,
+            replace_categories=frozenset({"industry"}),
+        )
+
+    # 6) 重新发布概念（不带 industry）不得抹掉已存行业
+    store.publish_provider_snapshot(
+        "ifind",
+        concept_cat,
+        concept_mem,
+        d,
+        replace_categories=frozenset({"concept", "featured", "index_sample"}),
+    )
+    assert len(store.list_boards("ifind", category="industry")) == 4
+    assert len(store.list_boards("ifind", category="concept")) == 1
+
+
+def test_industry_consumers_use_board_store_with_levels(tmp_path):
+    from app.services import market_mainline, market_overview_builder
+    from app.services.sector_monitor import SectorMonitorService
+
+    store = BoardStore(tmp_path)
+    d = date(2026, 12, 18)
+    l1_bid = "ifind:industry:L1:食品饮料"
+    l2_bid = "ifind:industry:881273.TI"
+    ind_cat = pl.DataFrame(
+        [
+            _cat_row("ifind", "industry", "L1:食品饮料", "食品饮料", d, level=1, source_block_id="ths_industry_lt1"),
+            _cat_row("ifind", "industry", "881273.TI", "白酒", d, level=2, parent_id=l1_bid, source_block_id="081001109001001"),
+            _cat_row("ifind", "industry", "884188.TI", "白酒Ⅲ", d, level=3, parent_id=l2_bid, source_block_id="081001109001002"),
+        ],
+        schema=CATALOG_SCHEMA,
+    )
+    ind_mem = pl.DataFrame(
+        [
+            _mem_row("ifind", "industry", "L1:食品饮料", "食品饮料", "600519.SH", d),
+            _mem_row("ifind", "industry", "L1:食品饮料", "食品饮料", "000858.SZ", d),
+            _mem_row("ifind", "industry", "L1:食品饮料", "食品饮料", "000568.SZ", d),
+            _mem_row("ifind", "industry", "881273.TI", "白酒", "600519.SH", d),
+            _mem_row("ifind", "industry", "881273.TI", "白酒", "000858.SZ", d),
+            _mem_row("ifind", "industry", "881273.TI", "白酒", "000568.SZ", d),
+            _mem_row("ifind", "industry", "884188.TI", "白酒Ⅲ", "600519.SH", d),
+        ],
+        schema=MEMBERSHIP_SCHEMA,
+    )
+    store.publish_provider_snapshot("ifind", ind_cat, ind_mem, d, replace_categories=frozenset({"industry"}))
+
+    # GXQuotes 扁平行业（level=None）
+    gx_cat = pl.DataFrame(
+        [_cat_row("gxquotes", "industry", "991003", "电力", d, level=None, source_block_id="subtype=0")],
+        schema=CATALOG_SCHEMA,
+    )
+    gx_mem = pl.DataFrame(
+        [_mem_row("gxquotes", "industry", "991003", "电力", "600900.SH", d)],
+        schema=MEMBERSHIP_SCHEMA,
+    )
+    store.publish_provider_snapshot("gxquotes", gx_cat, gx_mem, d, replace_categories=frozenset({"industry"}))
+
+    repo = types.SimpleNamespace(store=types.SimpleNamespace(data_dir=tmp_path))
+
+    # 1) rps_rotation 按 level 精确过滤；扁平 gxquotes 返回全部
+    m_l1, c_l1 = rps_rotation._load_concept_map_df(repo, "industry", level=1)
+    m_l2, c_l2 = rps_rotation._load_concept_map_df(repo, "industry", level=2)
+    m_default, _ = rps_rotation._load_concept_map_df(repo, "industry")
+    m_l3, c_l3 = rps_rotation._load_concept_map_df(repo, "industry", level=3)
+    m_gx, c_gx = rps_rotation._load_concept_map_df(repo, "industry", provider="gxquotes")
+    assert c_l1 == 1 and set(m_l1["industry"].to_list()) == {"食品饮料"}
+    assert c_l2 == 1 and set(m_l2["industry"].to_list()) == {"白酒"}
+    assert set(m_default["industry"].to_list()) == {"白酒"}
+    assert c_l3 == 1 and set(m_l3["industry"].to_list()) == {"白酒Ⅲ"}
+    assert c_gx == 1 and m_gx.to_dicts() == [{"_sym_up": "600900.SH", "industry": "电力"}]
+
+    # 2) market_overview_builder._dimension_rank 读取 board_store 行业层级
+    rows = [{"symbol": "600519.SH", "name": "贵州茅台", "change_pct": 0.04, "amount": 500.0}]
+    rank_l2 = market_overview_builder._dimension_rank(rows, repo, "industry", level=2)
+    rank_l3 = market_overview_builder._dimension_rank(rows, repo, "industry", level=3)
+    assert [it["name"] for it in rank_l2["leading"]] == ["白酒"]
+    assert rank_l2["leading"][0]["source_field"] == "board_store:ifind"
+    assert [it["name"] for it in rank_l3["leading"]] == ["白酒Ⅲ"]
+
+    # 3) sector_monitor 读取 board_store 行业目录并保留 level & parent_id
+    targets = SectorMonitorService(repo).list_targets()["industry"]
+    assert {(t["name"], t["level"], t["parent_id"]) for t in targets} == {
+        ("食品饮料", 1, None),
+        ("白酒", 2, l1_bid),
+        ("白酒Ⅲ", 3, l2_bid),
+    }
+
+    # 4) market_mainline 行业主线按 L2 匹配 board_store 历史分区
+    e = tmp_path / "kline_daily_enriched" / f"date={d.isoformat()}"
+    e.mkdir(parents=True, exist_ok=True)
+    pl.DataFrame({
+        "date": [d, d, d],
+        "symbol": ["600519.SH", "000858.SZ", "000568.SZ"],
+        "consecutive_limit_ups": [3, 1, 2],
+        "amount": [500.0, 200.0, 100.0],
+    }).write_parquet(e / "part.parquet")
+    ml = market_mainline.compute_mainline_range(
+        repo, tmp_path, d, d, kind="industry",
+        filter_cfg={"min_members": 1, "max_members": 5000, "blacklist": []},
+        exclude_st=False,
+    )
+    assert ml.to_dicts()[0]["member"] == "白酒"
+    assert ml.to_dicts()[0]["leader_symbol"] == "600519.SH"

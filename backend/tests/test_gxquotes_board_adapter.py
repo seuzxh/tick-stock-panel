@@ -8,6 +8,7 @@ import pytest
 from app.services.board_store import BoardStore, BoardStoreError, invalidate_board_store_cache
 from app.services.gxquotes_board_adapter import (
     publish_gxquotes_from_items,
+    publish_gxquotes_industry_from_items,
     sync_gxquotes_from_ext_parquet,
 )
 
@@ -95,3 +96,37 @@ def test_sync_gxquotes_ignores_nan_and_infers_date(tmp_path):
     assert state["as_of_date"] == "2026-12-18"
     assert state["catalog_count"] == 1
     assert state["stocks_covered"] == 1
+
+
+def test_publish_gxquotes_industry_coexists_with_concept(tmp_path):
+    d = date(2026, 12, 18)
+    publish_gxquotes_from_items(
+        tmp_path,
+        catalog_items=[{"plate_code": "993583", "name": "人工智能"}],
+        members_by_plate={"993583": [{"symbol": "000032.SZ", "name": "深桑达A"}]},
+        as_of_date=d,
+    )
+    st = publish_gxquotes_industry_from_items(
+        tmp_path,
+        catalog_items=[{"plate_code": "991003", "name": "电力"}],
+        members_by_plate={"991003": [{"symbol": "600900.SH", "name": "长江电力"}]},
+        as_of_date=d,
+    )
+    assert st["category_counts"] == {"concept": 1, "industry": 1}
+
+    store = BoardStore(tmp_path)
+    assert [b["board_id"] for b in store.list_boards("gxquotes", category="concept")] == ["gxquotes:concept:993583"]
+    ind = store.list_boards("gxquotes", category="industry")
+    assert len(ind) == 1
+    assert ind[0]["board_id"] == "gxquotes:industry:991003"
+    assert ind[0]["source_block_id"] == "subtype=0"
+    assert ind[0]["level"] is None
+
+    # 再次发布概念不得抹掉行业
+    publish_gxquotes_from_items(
+        tmp_path,
+        catalog_items=[{"plate_code": "993583", "name": "人工智能"}],
+        members_by_plate={"993583": [{"symbol": "000032.SZ", "name": "深桑达A"}]},
+        as_of_date=d,
+    )
+    assert len(store.list_boards("gxquotes", category="industry")) == 1

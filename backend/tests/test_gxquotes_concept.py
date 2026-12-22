@@ -132,30 +132,24 @@ def test_package_installs_registers_collector_and_restarts(tmp_path):
         start_managed_extensions(app, ExtensionContext(1, tmp_path, SimpleNamespace()))
         assert app.state.extension_registry.get_ext_collector(service.COLLECTOR_ID)
         assert TestClient(app).get(extension.ROUTE_PREFIX + '/status').status_code == 200
-        assert not ExtConfigStore(tmp_path).get('ext_gn_ths').pull.enabled
+        assert ExtConfigStore(tmp_path).get('ext_gn_ths') is None
 
 
-def test_disable_on_older_host_matches_factory_only(tmp_path, monkeypatch):
-    from app.services import ext_presets
-    from app.services.ext_data import ExtConfigStore
+def test_disable_keeps_existing_legacy_concept_config(tmp_path):
+    from app.services.ext_data import ExtConfig, ExtConfigStore, ExtField, PullConfig
 
-    store = ExtConfigStore(tmp_path)
-    store.upsert(ext_presets._concept_preset())
-    monkeypatch.delattr(ext_presets, 'is_factory_board')
-    extension.disable_ths_concept_preset(tmp_path)
-    assert not store.get('ext_gn_ths').pull.enabled
-
-
-def test_disable_keeps_customized_legacy_concept_recipe(tmp_path):
-    from app.services.ext_data import ExtConfigStore
-    from app.services.ext_presets import _concept_preset, _legacy_fuyao_pull
-
-    config = _concept_preset()
-    config.pull = _legacy_fuyao_pull(config.id)
-    config.pull.timeout_seconds = 52
+    config = ExtConfig(
+        id='ext_gn_ths',
+        label='custom concept',
+        mode='snapshot',
+        fields=[ExtField('symbol')],
+        pull=PullConfig(url='https://example.org/concepts', enabled=True, timeout_seconds=52),
+    )
     store = ExtConfigStore(tmp_path)
     store.upsert(config)
-    assert extension.disable_ths_concept_preset(tmp_path)['status'] == 'custom_preserved'
+    result = extension.disable_ths_concept_preset(tmp_path)
+    assert result['status'] == 'custom_preserved'
+    assert result['enabled'] is True
     assert store.get(config.id).pull.enabled
 
 
@@ -166,9 +160,11 @@ def test_disable_preserves_legacy_snapshot_without_deleting(tmp_path):
     marker = tmp_path / 'ext_data/ext_gn_ths/part.parquet'
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.write_bytes(b'old snapshot')
-    extension.disable_ths_concept_preset(tmp_path)
-    cfg = ExtConfigStore(tmp_path).get('ext_gn_ths')
-    assert not cfg.pull.enabled
+    result = extension.disable_ths_concept_preset(tmp_path)
+    assert result['status'] == 'absent'
+    assert result['enabled'] is False
+    assert result['has_legacy_parquet'] is True
+    assert ExtConfigStore(tmp_path).get('ext_gn_ths') is None
     assert marker.read_bytes() == b'old snapshot'
 
 

@@ -147,10 +147,10 @@ export function Monitor() {
   // (路由源未就绪) — 监控/预警收不到最新价, 顶部提示去数据源配置。
   const { data: quoteStatus } = useQuoteStatus()
   const realtimeUnavailable = quoteStatus?.mode === 'none'
-  const monitorExtFields = prefs?.monitor_ext_fields ?? {
-    concept: { field: 'ext_gn_ths.所属概念' },
-    industry: { field: 'ext_hy_ths.所属同花顺行业' },
-  }
+  const monitorExtFields = useMemo(() => ({
+    concept: prefs?.monitor_ext_fields?.concept ?? null,
+    industry: prefs?.monitor_ext_fields?.industry ?? null,
+  }), [prefs?.monitor_ext_fields])
   const [extConfigOpen, setExtConfigOpen] = useState(false)
   const extColumnsParam = useMemo(() => {
     const parts = [monitorExtFields.concept?.field, monitorExtFields.industry?.field].filter(Boolean) as string[]

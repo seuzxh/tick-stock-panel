@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { AnimatePresence } from 'framer-motion'
 import {
   Activity,
@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import { PageHeader } from '@/components/PageHeader'
 import { EmptyState } from '@/components/EmptyState'
-import { AnalysisConfigDialog, DimensionHeatmap, PresetFetchState, type AnalysisFieldConfig } from '@/components/analysis-shared'
+import { AnalysisConfigDialog, DimensionHeatmap, type AnalysisFieldConfig } from '@/components/analysis-shared'
 import { StockPreviewDialog } from '@/components/StockPreviewDialog'
 import { toNavItems, type NavItem } from '@/lib/listNav'
 import { RpsRotationDialog } from '@/components/RpsRotationDialog'
@@ -26,14 +26,25 @@ import { cn } from '@/lib/cn'
 import { resolveDimension, type DimensionGroup, type StockRow } from '@/lib/analysis-adapter'
 import { SectorRotationCard } from '@/components/SectorRotationCard'
 
-const KEYWORDS = ['industry', '行业', 'sector', '申万', '中信']
 const CANDIDATE_FIELDS = ['industry', '行业', 'sector', '申万', '中信', '行业名称', 'industry_name', 'sector_name']
 const PAGE_LIMIT = 12000
 const MAX_RENDERED_INDUSTRIES = 120
 const MAX_RENDERED_STOCKS = 160
 
-/** 内置行业预设 id — 本页的数据来源与「未获取」引导按钮都锚定它 */
-const PRESET_INDUSTRY_ID = 'ext_hy_ths'
+const DEFAULT_BOARD_PROVIDER = 'ifind'
+const BOARD_PROVIDER_LABELS: Record<string, string> = {
+  ifind: 'iFinD',
+  gxquotes: '中焯 GXQuotes',
+}
+const INDUSTRY_LEVELS: { level: IndustryLevel; label: string }[] = [
+  { level: 1, label: '一级' },
+  { level: 2, label: '二级' },
+  { level: 3, label: '三级' },
+]
+
+function formatProviderLabel(provider: string): string {
+  return BOARD_PROVIDER_LABELS[provider] ?? provider
+}
 
 type SortMode = 'heat' | 'avgPct' | 'leader' | 'amount' | 'down'
 type IndustryLevel = 1 | 2 | 3
@@ -79,24 +90,6 @@ function saveConfig(c: AnalysisFieldConfig) {
   storage.industryAnalysisConfig.set(c)
 }
 
-// ===== 自动选取最佳数据源 =====
-
-function pickBestConfig(
-  configs: { id: string; label: string; description?: string; fields: { name: string; label: string }[] }[],
-): string {
-  // 内置预设优先: 关键词打分会被「描述里互相提及对方」污染 —— 概念表描述含
-  // "概念/行业页", 行业表描述含"板块", 导致本页可能选中概念表 (拿不到数据,
-  // 且「未获取」引导按钮因 id 不匹配而不渲染)。预设存在时直接用它。
-  if (configs.some(c => c.id === PRESET_INDUSTRY_ID)) return PRESET_INDUSTRY_ID
-  let best = '', bestScore = 0
-  for (const c of configs) {
-    const haystack = [c.id, c.label, c.description ?? '', ...c.fields.flatMap(f => [f.name, f.label])].join(' ').toLowerCase()
-    const score = KEYWORDS.reduce((n, k) => n + (haystack.includes(k) ? 1 : 0), 0)
-    if (score > bestScore) { bestScore = score; best = c.id }
-  }
-  return best
-}
-
 // ===== 工具函数 =====
 
 function symbolKeys(symbol: unknown): string[] {
@@ -110,6 +103,15 @@ function buildMarketMap(rows: MarketSnapshotRow[]) {
   const map = new Map<string, MarketSnapshotRow>()
   for (const r of rows) {
     for (const key of symbolKeys(r.symbol)) map.set(key, r)
+  }
+  return map
+}
+
+function buildExactMarketMap(rows: MarketSnapshotRow[]) {
+  const map = new Map<string, MarketSnapshotRow>()
+  for (const r of rows) {
+    const key = String(r.symbol ?? '').trim()
+    if (key) map.set(key, r)
   }
   return map
 }
@@ -165,8 +167,10 @@ function leaderScore(stock: MarketSnapshotRow) {
   return { score, parts }
 }
 
-function enrichStock(stock: StockRow, marketMap: Map<string, MarketSnapshotRow>): EnrichedStock {
-  const market = symbolKeys(stock.symbol ?? stock.code).map(k => marketMap.get(k)).find(Boolean) ?? {}
+function enrichStock(stock: StockRow, marketMap: Map<string, MarketSnapshotRow>, exactMatch = false): EnrichedStock {
+  const market = exactMatch
+    ? (marketMap.get(String(stock.symbol ?? '').trim()) ?? {})
+    : (symbolKeys(stock.symbol ?? stock.code).map(k => marketMap.get(k)).find(Boolean) ?? {})
   const merged = { ...stock, ...market } as MarketSnapshotRow & StockRow
   const ls = leaderScore(merged)
   return {
@@ -180,10 +184,10 @@ function enrichStock(stock: StockRow, marketMap: Map<string, MarketSnapshotRow>)
 
 // ===== 行业统计计算 =====
 
-function calcIndustryStat(group: DimensionGroup, marketMap: Map<string, MarketSnapshotRow>): IndustryStat {
+function calcIndustryStat(group: DimensionGroup, marketMap: Map<string, MarketSnapshotRow>, exactMatch = false): IndustryStat {
   const seen = new Set<string>()
   const stocks = group.stocks
-    .map(s => enrichStock(s, marketMap))
+    .map(s => enrichStock(s, marketMap, exactMatch))
     .filter(s => {
       const key = String(s.symbol ?? '')
       if (!key) return false
@@ -292,36 +296,64 @@ export function IndustryAnalysis() {
     setPreviewNavList(navList ?? [])
   }, [])
   const [showRps, setShowRps] = useState(false)
+  const [selectedProvider, setSelectedProvider] = useState<string | null>(null)
+  const industryLevel: IndustryLevel = fieldConfig.hierarchyLevel ?? 2
 
-  const configsQuery = useQuery({ queryKey: QK.extData, queryFn: api.extDataList })
+  const boardsProvidersQuery = useQuery({
+    queryKey: QK.boardsProviders,
+    queryFn: () => api.boardsProviders({ quiet: true }),
+    staleTime: 60_000,
+    retry: 1,
+  })
+  const providerItems = boardsProvidersQuery.data?.providers ?? []
+  const defaultProvider = boardsProvidersQuery.data?.default_provider || DEFAULT_BOARD_PROVIDER
+  const availableProviderIds = useMemo(
+    () => providerItems.map(p => p.provider),
+    [providerItems],
+  )
+  const activeProvider = useMemo(() => {
+    if (selectedProvider && availableProviderIds.includes(selectedProvider)) return selectedProvider
+    if (availableProviderIds.includes(defaultProvider)) return defaultProvider
+    return availableProviderIds[0] ?? defaultProvider
+  }, [selectedProvider, availableProviderIds, defaultProvider])
+  const hasBoardProvider = availableProviderIds.includes(activeProvider)
+
+  // 中焯 GXQuotes 行业为扁平结构（level 为 null），不传 level 参数以避免过滤掉全部行业
+  const isFlatProvider = activeProvider === 'gxquotes'
+  const queryLevel = isFlatProvider ? undefined : industryLevel
+
+  const membershipQuery = useQuery({
+    queryKey: QK.boardsMembership(activeProvider, 'industry', undefined, queryLevel),
+    queryFn: () => api.boardsMembership(activeProvider, { category: 'industry', level: queryLevel, quiet: true }),
+    enabled: hasBoardProvider,
+    staleTime: 60_000,
+    retry: 1,
+  })
+  const boardStoreBoards = membershipQuery.data?.boards ?? []
+  const usingBoardStore = hasBoardProvider && !membershipQuery.isError && boardStoreBoards.length > 0
+  const detectedFlat = boardStoreBoards.length > 0 && boardStoreBoards.every(b => b.level == null)
+  const isFlatIndustry = usingBoardStore ? detectedFlat : isFlatProvider
+  const boardsResolved =
+    boardsProvidersQuery.isError ||
+    (boardsProvidersQuery.isSuccess && !hasBoardProvider) ||
+    (hasBoardProvider && (membershipQuery.isError || (membershipQuery.isSuccess && boardStoreBoards.length === 0)))
+
+  const explicitConfigId = fieldConfig.configId ?? ''
+  const configsQuery = useQuery({
+    queryKey: QK.extData,
+    queryFn: api.extDataList,
+    enabled: (boardsResolved && !!explicitConfigId) || showConfig,
+  })
   const availableConfigs = configsQuery.data?.items ?? []
-  // 用户配置的 configId 可能已失效 (扩展数据被删除), 此时回退到自动选择,
-  // 避免用失效 ID 请求接口报错; 用户仍可点配置按钮重新选择。
-  const preferredConfigId = fieldConfig.configId || pickBestConfig(availableConfigs)
-  const preferredConfig = availableConfigs.find(c => c.id === preferredConfigId)
-  const activeConfigId = preferredConfig ? preferredConfigId : pickBestConfig(availableConfigs)
-  const activeConfig = availableConfigs.find(c => c.id === activeConfigId)
+  // 仅当用户在配置弹窗中显式选择了自定义扩展表时才回退到 ext_data
+  const activeConfig = explicitConfigId ? availableConfigs.find(c => c.id === explicitConfigId) : undefined
+  const activeConfigId = activeConfig?.id ?? ''
 
   const rowsQuery = useQuery({
     queryKey: QK.extDataRows(activeConfigId, undefined, PAGE_LIMIT),
     queryFn: () => api.extDataRows(activeConfigId, { limit: PAGE_LIMIT }),
-    enabled: !!activeConfigId,
+    enabled: boardsResolved && !!activeConfigId,
   })
-
-  // 内置行业预设 (ext_hy_ths) 无数据时的一键拉取: 走通用拉取端点
-  // (与「数据」页扩展表的「执行」同一路径, 配方由表的 pull 配置决定)
-  const queryClient = useQueryClient()
-  const fetchMutation = useMutation({
-    mutationFn: () => api.extDataPullRun(PRESET_INDUSTRY_ID),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QK.extData })
-      queryClient.invalidateQueries({ queryKey: QK.extDataRows(PRESET_INDUSTRY_ID, undefined, PAGE_LIMIT) })
-    },
-  })
-  // 是否处于「内置行业预设存在但无数据」状态 → 显示获取按钮
-  const needsIndustryFetch =
-    !!activeConfig && activeConfig.id === PRESET_INDUSTRY_ID &&
-    !rowsQuery.isLoading && (rowsQuery.data?.total ?? 0) === 0
 
   const marketQuery = useQuery({
     queryKey: QK.marketSnapshot,
@@ -329,20 +361,39 @@ export function IndustryAnalysis() {
     staleTime: 60_000,
   })
 
-  const marketMap = useMemo(() => buildMarketMap(marketQuery.data?.rows ?? []), [marketQuery.data?.rows])
+  const marketMap = useMemo(
+    () => (usingBoardStore
+      ? buildExactMarketMap(marketQuery.data?.rows ?? [])
+      : buildMarketMap(marketQuery.data?.rows ?? [])),
+    [usingBoardStore, marketQuery.data?.rows],
+  )
   const resolved = useMemo(
-    () => resolveDimension(rowsQuery.data, activeConfig, fieldConfig.dimensionField ? [fieldConfig.dimensionField, ...CANDIDATE_FIELDS] : CANDIDATE_FIELDS),
-    [rowsQuery.data, activeConfig, fieldConfig.dimensionField],
+    () => (usingBoardStore
+      ? { ok: true, structure: 'per_dimension' as const, dimensionField: 'name', groups: [] as DimensionGroup[], allStocks: [] as StockRow[], hint: undefined as string | undefined }
+      : resolveDimension(rowsQuery.data, activeConfig, fieldConfig.dimensionField ? [fieldConfig.dimensionField, ...CANDIDATE_FIELDS] : CANDIDATE_FIELDS)),
+    [usingBoardStore, rowsQuery.data, activeConfig, fieldConfig.dimensionField],
   )
 
-  const industryLevel = fieldConfig.hierarchyLevel ?? 2
-  const groups = useMemo(() => groupByIndustryLevel(resolved.groups, industryLevel), [resolved.groups, industryLevel])
+  const boardGroups = useMemo<DimensionGroup[]>(() => {
+    if (!usingBoardStore) return []
+    return boardStoreBoards.map(b => ({
+      key: b.name,
+      count: b.symbols.length,
+      stocks: b.symbols.map(symbol => ({ symbol })),
+      metrics: {},
+    }))
+  }, [usingBoardStore, boardStoreBoards])
+
+  const groups = useMemo(
+    () => (usingBoardStore ? boardGroups : groupByIndustryLevel(resolved.groups, industryLevel)),
+    [usingBoardStore, boardGroups, resolved.groups, industryLevel],
+  )
 
   const stats = useMemo(() => {
     return groups
-      .map(g => calcIndustryStat(g, marketMap))
+      .map(g => calcIndustryStat(g, marketMap, usingBoardStore))
       .filter(s => s.count > 0)
-  }, [groups, marketMap])
+  }, [groups, marketMap, usingBoardStore])
 
   const filteredStats = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -388,29 +439,142 @@ export function IndustryAnalysis() {
     setSelectedKey(null)
   }
 
-  if (configsQuery.isLoading) {
+  const handleLevelChange = (lvl: IndustryLevel) => {
+    if (lvl === industryLevel) return
+    const next: AnalysisFieldConfig = { ...fieldConfig, hierarchyLevel: lvl }
+    setFieldConfig(next)
+    saveConfig(next)
+    setSelectedKey(null)
+  }
+
+  const isRefreshing =
+    marketQuery.isFetching ||
+    (usingBoardStore
+      ? (boardsProvidersQuery.isFetching || membershipQuery.isFetching)
+      : rowsQuery.isFetching)
+
+  const handleRefresh = () => {
+    boardsProvidersQuery.refetch()
+    if (hasBoardProvider) membershipQuery.refetch()
+    if (!usingBoardStore && activeConfigId) rowsQuery.refetch()
+    marketQuery.refetch()
+  }
+
+  const providerSwitcher = providerItems.length > 0 ? (
+    <div
+      className="inline-flex items-center rounded-btn border border-border bg-base/60 p-0.5"
+      role="group"
+      aria-label="行业数据源"
+    >
+      {providerItems.map(item => {
+        const active = item.provider === activeProvider
+        const label = formatProviderLabel(item.provider)
+        return (
+          <button
+            key={item.provider}
+            type="button"
+            aria-pressed={active}
+            onClick={() => {
+              if (item.provider === activeProvider) return
+              setSelectedProvider(item.provider)
+              setSelectedKey(null)
+            }}
+            title={item.is_default ? `${label}（默认数据源）` : label}
+            className={cn(
+              'h-6 rounded-[5px] px-2.5 text-[11px] font-medium whitespace-nowrap transition-colors',
+              active
+                ? 'bg-accent text-white shadow-sm'
+                : 'text-secondary hover:text-foreground',
+            )}
+          >
+            {label}
+          </button>
+        )
+      })}
+    </div>
+  ) : null
+
+  const levelSwitcher = (
+    <div
+      className="inline-flex items-center rounded-btn border border-border bg-base/60 p-0.5"
+      role="group"
+      aria-label="行业层级"
+      title={isFlatIndustry ? '当前数据源行业为扁平结构，无一/三级分类' : '切换行业层级'}
+    >
+      {INDUSTRY_LEVELS.map(({ level, label }) => {
+        const disabled = isFlatIndustry && level !== 2
+        const active = isFlatIndustry ? level === 2 : industryLevel === level
+        const btnLabel = isFlatIndustry && level === 2 ? '扁平全量' : label
+        return (
+          <button
+            key={level}
+            type="button"
+            disabled={disabled}
+            aria-pressed={active}
+            onClick={() => {
+              if (disabled) return
+              handleLevelChange(level)
+            }}
+            title={disabled ? '当前数据源为扁平行业结构，无一/三级分类' : `${label}行业`}
+            className={cn(
+              'h-6 rounded-[5px] px-2 text-[11px] font-medium whitespace-nowrap transition-colors',
+              disabled
+                ? 'cursor-not-allowed text-muted/40'
+                : active
+                  ? 'bg-amber-500/20 text-amber-400 shadow-sm'
+                  : 'text-secondary hover:text-foreground',
+            )}
+          >
+            {btnLabel}
+          </button>
+        )
+      })}
+    </div>
+  )
+
+  const industryLevelLabel = isFlatIndustry ? '扁平行业' : `${industryLevel}级行业`
+  const subtitleText = usingBoardStore
+    ? `${industryLevelLabel} · ${marketQuery.data?.as_of ?? membershipQuery.data?.date ?? '最新'} · ${formatProviderLabel(activeProvider)} · ${stats.length} 个行业 · ${totalSymbols} 只标的`
+    : hasBoardProvider && membershipQuery.isLoading
+      ? `${industryLevelLabel} · ${marketQuery.data?.as_of ?? '最新'} · ${formatProviderLabel(activeProvider)} · 加载中...`
+      : hasBoardProvider
+        ? `${industryLevelLabel} · ${marketQuery.data?.as_of ?? rowsQuery.data?.date ?? '最新'} · ${formatProviderLabel(activeProvider)} 无数据（已回退扩展数据） · ${stats.length} 个行业 · ${totalSymbols} 只标的`
+        : `${industryLevelLabel} · ${marketQuery.data?.as_of ?? rowsQuery.data?.date ?? '最新'} · ${stats.length} 个行业 · ${totalSymbols} 只标的`
+
+  if (boardsProvidersQuery.isLoading || (boardsResolved && !usingBoardStore && !!explicitConfigId && configsQuery.isLoading)) {
     return <div className="flex h-full items-center justify-center"><RefreshCw className="h-5 w-5 animate-spin text-muted" /></div>
   }
 
-  if (!activeConfig) {
-    // 极端情况: 无任何行业配置。仍提供一键获取内置行业数据入口
+  if (boardsResolved && !usingBoardStore && !activeConfig) {
+    // board_store 无可用行业数据，且未配置自定义扩展表
     return (
       <>
         <div className="flex h-full flex-col">
           <PageHeader
             title="行业板块"
+            subtitle={hasBoardProvider ? `${formatProviderLabel(activeProvider)} 暂无行业数据` : '暂无可用数据源'}
             right={
-              <button onClick={() => setShowConfig(true)} className="p-1.5 text-muted hover:bg-surface hover:text-accent" title="配置数据源">
-                <Settings2 className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                {providerSwitcher}
+                {levelSwitcher}
+                <button
+                  onClick={handleRefresh}
+                  disabled={isRefreshing}
+                  className="p-1.5 text-muted hover:bg-surface disabled:opacity-50"
+                  title="刷新"
+                >
+                  <RefreshCw className={cn('h-4 w-4', isRefreshing && 'animate-spin')} />
+                </button>
+                <button onClick={() => setShowConfig(true)} className="p-1.5 text-muted hover:bg-surface hover:text-accent" title="配置数据源">
+                  <Settings2 className="h-4 w-4" />
+                </button>
+              </div>
             }
           />
-          <PresetFetchState
-            title="暂无行业数据"
-            hint="从同花顺获取行业分类数据后即可使用行业板块"
-            isLoading={fetchMutation.isPending}
-            error={fetchMutation.error}
-            onFetch={() => fetchMutation.mutate()}
+          <EmptyState
+            icon={Layers3}
+            title="暂无行业板块数据"
+            hint="请先同步行业板块数据到 board_store（iFinD / 中焯 GXQuotes），或点击右上角设置选择自定义扩展表。"
           />
         </div>
         <AnimatePresence>
@@ -420,15 +584,15 @@ export function IndustryAnalysis() {
     )
   }
 
-  const industryLevelLabel = `${industryLevel}级行业`
-
   return (
     <>
       <PageHeader
         title="行业板块"
-        subtitle={`${industryLevelLabel} · ${marketQuery.data?.as_of ?? rowsQuery.data?.date ?? '最新'} · ${stats.length} 个行业 · ${totalSymbols} 只标的`}
+        subtitle={subtitleText}
         right={
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1.5">
+            {providerSwitcher}
+            {levelSwitcher}
             {/* RPS 轮动: 打开行业涨幅轮动矩阵对话框 */}
             <button
               onClick={() => setShowRps(true)}
@@ -438,12 +602,12 @@ export function IndustryAnalysis() {
               <Repeat className="h-3.5 w-3.5" />涨幅RPS轮动分析
             </button>
             <button
-              onClick={() => { rowsQuery.refetch(); marketQuery.refetch() }}
-              disabled={rowsQuery.isFetching || marketQuery.isFetching}
+              onClick={handleRefresh}
+              disabled={isRefreshing}
               className="p-1.5 text-muted hover:bg-surface disabled:opacity-50"
               title="刷新"
             >
-              <RefreshCw className={cn('h-4 w-4', (rowsQuery.isFetching || marketQuery.isFetching) && 'animate-spin')} />
+              <RefreshCw className={cn('h-4 w-4', isRefreshing && 'animate-spin')} />
             </button>
             <button onClick={() => setShowConfig(true)} className="p-1.5 text-muted hover:bg-surface hover:text-accent" title="配置数据源">
               <Settings2 className="h-4 w-4" />
@@ -491,16 +655,8 @@ export function IndustryAnalysis() {
               />
               <IndustryFocus stat={selected} activeSymbol={previewSymbol} onStockClick={handleStockClick} />
             </div>
-          ) : rowsQuery.isLoading ? (
+          ) : (hasBoardProvider && membershipQuery.isLoading) || (!usingBoardStore && rowsQuery.isLoading) ? (
             <div className="rounded-2xl border border-border bg-surface px-6 py-16 text-center text-sm text-muted">正在计算行业强度...</div>
-          ) : needsIndustryFetch ? (
-            <PresetFetchState
-              title="未获取行业数据"
-              hint="内置行业数据源已就绪,点击下方按钮从同花顺获取行业分类数据"
-              isLoading={fetchMutation.isPending}
-              error={fetchMutation.error}
-              onFetch={() => fetchMutation.mutate()}
-            />
           ) : (
             <EmptyState icon={Layers3} title="未匹配到行业数据" hint={resolved.hint || '请检查扩展数据是否包含行业/板块相关字段'} />
           )}

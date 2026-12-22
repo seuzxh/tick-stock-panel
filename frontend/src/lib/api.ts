@@ -601,6 +601,8 @@ export interface BoardMembershipItem {
   raw_code: string
   name: string
   source_block_id: string | null
+  level?: number | null
+  parent_id?: string | null
   member_count: number
   symbols: string[]
 }
@@ -4420,10 +4422,11 @@ export const api = {
   boardsProviders: (opts?: { quiet?: boolean }) =>
     request<BoardProvidersResponse>('/api/boards/providers', { quiet: opts?.quiet }),
 
-  boardsMembership: (provider: string, opts?: { category?: string; date?: string; quiet?: boolean }) => {
+  boardsMembership: (provider: string, opts?: { category?: string; date?: string; level?: number; quiet?: boolean }) => {
     const qs = new URLSearchParams()
     qs.set('category', opts?.category ?? 'concept')
     if (opts?.date) qs.set('date', opts.date)
+    if (opts?.level != null) qs.set('level', String(opts.level))
     return request<BoardMembershipResponse>(
       `/api/boards/${encodeURIComponent(provider)}/membership?${qs.toString()}`,
       { quiet: opts?.quiet },

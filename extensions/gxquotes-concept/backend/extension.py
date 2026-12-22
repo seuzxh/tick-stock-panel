@@ -50,9 +50,6 @@ EXTENSION_API_VERSION = BACKEND_EXTENSION_API_VERSION
 ROUTE_PREFIX = f"/api/extensions/{EXTENSION_ID}"
 
 THS_PRESET_ID = "ext_gn_ths"
-_THS_DISABLED_NOTE = (
-    "已由 gxquotes.concept 停用同花顺概念自动拉取（避免与中焯概念混源；中焯概念请使用 ext_gn_gx 或 /gxquotes-concepts）"
-)
 
 
 def _error_response(exc: Exception) -> JSONResponse:
@@ -133,48 +130,17 @@ def ensure_gx_concept_config(data_dir: Path) -> ExtConfig:
 
 
 def disable_ths_concept_preset(data_dir: Path) -> dict[str, Any]:
-    """按 QUANT-119 §6.1 第 8 项决策停用同花顺概念出厂预设 ext_gn_ths 的自动拉取。
+    """检查遗留 ext_gn_ths 状态（宿主已退役内置板块预设 ext_presets，不再预写入或改动现有配置）。
 
-    注意 main.py 启动顺序：start_managed_extensions 运行在 ensure_builtin_presets 之前。
-    - 若为首次安装（.builtin_presets_seeded 尚不存在且 ext_gn_ths 未创建）：预写入带完整出厂
-      fanout 配方但 enabled=False 的 ext_gn_ths（不写 .builtin_presets_seeded，确保后续
-      ensure_builtin_presets 仍正常创建 ext_hy_ths 且因 fanout 非空而保留 enabled=False）。
-    - 若已播种后用户主动删除过 ext_gn_ths：不复活。
-    - 若 ext_gn_ths 存在且为出厂同花顺配方：将 pull.enabled 设为 False 并清空 next_run；
-      用户自定义过非同花顺 URL 的配置绝不覆盖。
-    - 不删除已有本地 Parquet 数据（遵守数据安全边界），但返回 has_legacy_parquet 供入口提示。
+    - 若 ext_gn_ths 不存在：返回 absent，不再依赖 ext_presets 预播种停用配置。
+    - 若磁盘仍保留 ext_gn_ths 配置：原样保留，不覆盖用户或历史配置。
+    - 不删除已有本地 Parquet 数据（遵守数据安全边界），返回 has_legacy_parquet 供入口提示。
     """
     store = ExtConfigStore(data_dir)
-    seed_marker = data_dir / "ext_data" / ".builtin_presets_seeded"
     existing = store.get(THS_PRESET_ID)
     parquet_files = list((data_dir / "ext_data" / THS_PRESET_ID).glob("*.parquet"))
 
     if existing is None:
-        if not seed_marker.exists():
-            try:
-                from app.services.ext_presets import _concept_preset
-
-                preset = _concept_preset()
-                if preset.pull is not None:
-                    preset.pull.enabled = False
-                    preset.pull.next_run = None
-                    preset.pull.last_status = "skipped"
-                    preset.pull.last_message = _THS_DISABLED_NOTE
-                store.upsert(preset)
-                return {
-                    "preset_id": THS_PRESET_ID,
-                    "status": "preseeded_disabled",
-                    "enabled": False,
-                    "has_legacy_parquet": bool(parquet_files),
-                }
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("预停用 ext_gn_ths 失败: %s", exc)
-                return {
-                    "preset_id": THS_PRESET_ID,
-                    "status": "error",
-                    "enabled": None,
-                    "has_legacy_parquet": bool(parquet_files),
-                }
         return {
             "preset_id": THS_PRESET_ID,
             "status": "absent",
@@ -191,37 +157,10 @@ def disable_ths_concept_preset(data_dir: Path) -> dict[str, Any]:
             "has_legacy_parquet": bool(parquet_files),
         }
 
-    from app.services import ext_presets
-
-    raw = None
-    if hasattr(ext_presets, "is_factory_board"):
-        raw = store.get_raw(THS_PRESET_ID)
-        factory = ext_presets.is_factory_board(THS_PRESET_ID, raw or {}, include_current=True)
-    else:
-        # 旧宿主只在完整配方匹配时停用，不能按 URL 猜测归属。
-        factory = pull.to_dict() == ext_presets._concept_preset().pull.to_dict()
-    if not factory:
-        return {
-            "preset_id": THS_PRESET_ID,
-            "status": "custom_preserved",
-            "enabled": bool(pull.enabled),
-            "has_legacy_parquet": bool(parquet_files),
-        }
-
-    if pull.enabled or pull.next_run is not None:
-        pull.enabled = False
-        pull.next_run = None
-        pull.last_status = "skipped"
-        pull.last_message = _THS_DISABLED_NOTE
-        if raw is not None:
-            store.upsert(existing, original=raw)
-        else:
-            store.upsert(existing)
-
     return {
         "preset_id": THS_PRESET_ID,
-        "status": "disabled",
-        "enabled": False,
+        "status": "custom_preserved",
+        "enabled": bool(pull.enabled),
         "has_legacy_parquet": bool(parquet_files),
     }
 

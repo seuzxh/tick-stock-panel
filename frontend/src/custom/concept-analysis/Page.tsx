@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { AnimatePresence } from 'framer-motion'
 import {
   Activity,
@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import { PageHeader } from '@/components/PageHeader'
 import { EmptyState } from '@/components/EmptyState'
-import { AnalysisConfigDialog, PresetFetchState, type AnalysisFieldConfig } from '@/components/analysis-shared'
+import { AnalysisConfigDialog, type AnalysisFieldConfig } from '@/components/analysis-shared'
 import { StockPreviewDialog } from '@/components/StockPreviewDialog'
 import { toNavItems, type NavItem } from '@/lib/listNav'
 import { RpsRotationDialog } from '@/components/RpsRotationDialog'
@@ -26,14 +26,11 @@ import { cn } from '@/lib/cn'
 import { resolveDimension, type DimensionGroup, type StockRow } from '@/lib/analysis-adapter'
 import { SectorRotationCard } from '@/components/SectorRotationCard'
 
-const KEYWORDS = ['concept', '概念', 'theme', '题材', '板块']
 const CANDIDATE_FIELDS = ['concept', '概念', 'theme', '题材', '板块', 'concept_name', '概念名称']
 const PAGE_LIMIT = 12000
 const MAX_RENDERED_CONCEPTS = 120
 const MAX_RENDERED_STOCKS = 160
 
-/** 内置概念预设 id — 仅作 ext_data 回退路径的数据来源与「未获取」引导按钮锚点 */
-const PRESET_CONCEPT_ID = 'ext_gn_ths'
 const DEFAULT_BOARD_PROVIDER = 'ifind'
 const BOARD_PROVIDER_LABELS: Record<string, string> = {
   ifind: 'iFinD',
@@ -84,26 +81,6 @@ function loadConfig(): AnalysisFieldConfig {
 
 function saveConfig(c: AnalysisFieldConfig) {
   storage.conceptAnalysisConfig.set(c)
-}
-
-function pickBestConfig(
-  configs: { id: string; label: string; description?: string; fields: { name: string; label: string }[] }[],
-): string {
-  // 内置预设优先: 关键词打分会被「描述里互相提及对方」污染 —— 概念表描述含
-  // "概念/行业页", 行业表描述含"板块", 导致本页可能选中行业表 (拿不到数据,
-  // 且「未获取」引导按钮因 id 不匹配而不渲染)。预设存在时直接用它。
-  if (configs.some(c => c.id === PRESET_CONCEPT_ID)) return PRESET_CONCEPT_ID
-  let best = ''
-  let bestScore = 0
-  for (const c of configs) {
-    const haystack = [c.id, c.label, c.description ?? '', ...c.fields.flatMap(f => [f.name, f.label])].join(' ').toLowerCase()
-    const score = KEYWORDS.reduce((n, k) => n + (haystack.includes(k) ? 1 : 0), 0)
-    if (score > bestScore) {
-      bestScore = score
-      best = c.id
-    }
-  }
-  return best
 }
 
 function symbolKeys(symbol: unknown): string[] {
@@ -312,40 +289,22 @@ export function ConceptAnalysis() {
     (boardsProvidersQuery.isSuccess && !hasBoardProvider) ||
     (hasBoardProvider && (membershipQuery.isError || (membershipQuery.isSuccess && boardStoreBoards.length === 0)))
 
+  const explicitConfigId = fieldConfig.configId ?? ''
   const configsQuery = useQuery({
     queryKey: QK.extData,
     queryFn: api.extDataList,
-    enabled: boardsResolved || showConfig,
+    enabled: (boardsResolved && !!explicitConfigId) || showConfig,
   })
   const availableConfigs = configsQuery.data?.items ?? []
-  // 用户配置的 configId 可能已失效 (扩展数据被删除), 此时回退到自动选择,
-  // 避免用失效 ID 请求接口报错; 用户仍可点配置按钮重新选择。
-  const preferredConfigId = fieldConfig.configId || pickBestConfig(availableConfigs)
-  const preferredConfig = availableConfigs.find(c => c.id === preferredConfigId)
-  const activeConfigId = preferredConfig ? preferredConfigId : pickBestConfig(availableConfigs)
-  const activeConfig = availableConfigs.find(c => c.id === activeConfigId)
+  // 仅当用户在配置弹窗中显式选择了自定义扩展表时才回退到 ext_data
+  const activeConfig = explicitConfigId ? availableConfigs.find(c => c.id === explicitConfigId) : undefined
+  const activeConfigId = activeConfig?.id ?? ''
 
   const rowsQuery = useQuery({
     queryKey: QK.extDataRows(activeConfigId, undefined, PAGE_LIMIT),
     queryFn: () => api.extDataRows(activeConfigId, { limit: PAGE_LIMIT }),
     enabled: boardsResolved && !!activeConfigId,
   })
-
-  // 内置概念预设 (ext_gn_ths) 无数据时的一键拉取: 仅作 ext_data 回退路径
-  const queryClient = useQueryClient()
-  const fetchMutation = useMutation({
-    mutationFn: () => api.extDataPullRun(PRESET_CONCEPT_ID),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QK.extData })
-      queryClient.invalidateQueries({ queryKey: QK.extDataRows(PRESET_CONCEPT_ID, undefined, PAGE_LIMIT) })
-    },
-  })
-  // 是否处于「回退到内置概念预设且无数据」状态 → 显示获取按钮
-  const needsConceptFetch =
-    boardsResolved &&
-    !usingBoardStore &&
-    !!activeConfig && activeConfig.id === PRESET_CONCEPT_ID &&
-    !rowsQuery.isLoading && (rowsQuery.data?.total ?? 0) === 0
 
   const marketQuery = useQuery({
     queryKey: QK.marketSnapshot,
@@ -469,32 +428,39 @@ export function ConceptAnalysis() {
         ? `${marketQuery.data?.as_of ?? rowsQuery.data?.date ?? '最新'} · ${formatProviderLabel(activeProvider)} 无数据（已回退扩展数据） · ${stats.length} 个概念 · ${totalSymbols} 只标的`
         : `${marketQuery.data?.as_of ?? rowsQuery.data?.date ?? '最新'} · ${stats.length} 个概念 · ${totalSymbols} 只标的`
 
-  if (boardsProvidersQuery.isLoading || (boardsResolved && !usingBoardStore && configsQuery.isLoading)) {
+  if (boardsProvidersQuery.isLoading || (boardsResolved && !usingBoardStore && !!explicitConfigId && configsQuery.isLoading)) {
     return <div className="flex h-full items-center justify-center"><RefreshCw className="h-5 w-5 animate-spin text-muted" /></div>
   }
 
   if (boardsResolved && !usingBoardStore && !activeConfig) {
-    // 极端情况: board_store 与扩展数据均无可用配置。仍提供一键获取内置概念数据入口
+    // board_store 无可用概念数据，且未配置自定义扩展表
     return (
       <>
         <div className="flex h-full flex-col">
           <PageHeader
             title="概念板块"
+            subtitle={hasBoardProvider ? `${formatProviderLabel(activeProvider)} 暂无概念数据` : '暂无可用数据源'}
             right={
               <div className="flex items-center gap-1.5">
                 {providerSwitcher}
+                <button
+                  onClick={handleRefresh}
+                  disabled={isRefreshing}
+                  className="p-1.5 text-muted hover:bg-surface disabled:opacity-50"
+                  title="刷新"
+                >
+                  <RefreshCw className={cn('h-4 w-4', isRefreshing && 'animate-spin')} />
+                </button>
                 <button onClick={() => setShowConfig(true)} className="p-1.5 text-muted hover:bg-surface hover:text-accent" title="配置数据源">
                   <Settings2 className="h-4 w-4" />
                 </button>
               </div>
             }
           />
-          <PresetFetchState
-            title="暂无概念数据"
-            hint="从同花顺获取概念分类数据后即可使用概念板块"
-            isLoading={fetchMutation.isPending}
-            error={fetchMutation.error}
-            onFetch={() => fetchMutation.mutate()}
+          <EmptyState
+            icon={Layers3}
+            title="暂无概念板块数据"
+            hint="请先同步概念板块数据到 board_store（iFinD / 中焯 GXQuotes），或点击右上角设置选择自定义扩展表。"
           />
         </div>
         <AnimatePresence>
@@ -565,14 +531,6 @@ export function ConceptAnalysis() {
             </div>
           ) : (hasBoardProvider && membershipQuery.isLoading) || (!usingBoardStore && rowsQuery.isLoading) ? (
             <div className="rounded-2xl border border-border bg-surface px-6 py-16 text-center text-sm text-muted">正在计算概念强度...</div>
-          ) : needsConceptFetch ? (
-            <PresetFetchState
-              title="未获取概念数据"
-              hint="内置概念数据源已就绪,点击下方按钮从同花顺获取概念分类数据"
-              isLoading={fetchMutation.isPending}
-              error={fetchMutation.error}
-              onFetch={() => fetchMutation.mutate()}
-            />
           ) : (
             <EmptyState icon={Layers3} title="未匹配到概念数据" hint={resolved.hint || '请检查扩展数据是否包含概念/题材相关字段'} />
           )}

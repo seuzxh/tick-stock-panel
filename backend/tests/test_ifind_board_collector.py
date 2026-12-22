@@ -14,10 +14,16 @@ from app.services.ifind_board_collector import (
     CONCEPT_CATALOG_BLOCK,
     IND_CONCEPT_CODES,
     IND_CONCEPT_NAMES,
+    IND_INDUSTRY_CODES,
+    IND_INDUSTRY_NAMES,
+    INDUSTRY_L2_CATALOG_BLOCK,
+    INDUSTRY_L3_CATALOG_BLOCK,
     IfindCollectorError,
     backfill_ifind_concepts,
+    backfill_ifind_industries,
     classify_ifind_code,
     collect_ifind_concept_snapshot,
+    collect_ifind_industry_snapshot,
 )
 
 
@@ -285,3 +291,199 @@ def test_request_with_retry_retries_429_and_500():
     res = ifind_board_collector._request_with_retry(FakeClient(), "data_pool", {}, min_interval_s=0.0)
     assert res == {"errorcode": 0, "ok": True}
     assert attempts["n"] == 3
+
+
+def test_collect_ifind_industry_snapshot_normalizes_codes_and_preserves_concepts(tmp_path):
+    _write_instruments(tmp_path, [
+        ("600519.SH", "贵州茅台"),
+        ("000713.SZ", "国投丰乐"),
+        ("999999.SZ", "退市无码"),
+    ])
+    seen_indipara: list[list[dict]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        if request.url.path.endswith("/data_pool"):
+            bid = body["functionpara"]["blockname"]
+            if bid == CONCEPT_CATALOG_BLOCK:
+                return httpx.Response(200, json={
+                    "errorcode": 0,
+                    "dataVol": 2,
+                    "tables": [{"table": {"p03291_f002": ["885525.TI"], "p03291_f003": ["白酒概念"]}}],
+                })
+            if bid == INDUSTRY_L2_CATALOG_BLOCK:
+                return httpx.Response(200, json={
+                    "errorcode": 0,
+                    "dataVol": 4,
+                    "tables": [{"table": {
+                        "p03291_f002": ["881273.TI", "881101.TI"],
+                        "p03291_f003": ["白酒", "种植业与林业"],
+                    }}],
+                })
+            if bid == INDUSTRY_L3_CATALOG_BLOCK:
+                return httpx.Response(200, json={
+                    "errorcode": 0,
+                    "dataVol": 4,
+                    "tables": [{"table": {
+                        "p03291_f002": ["884188.TI", "884001.TI"],
+                        "p03291_f003": ["白酒Ⅲ", "种子生产"],
+                    }}],
+                })
+            raise AssertionError(f"unexpected blockname: {bid}")
+
+        indipara = body["indipara"]
+        seen_indipara.append(indipara)
+        first = indipara[0]
+        if first["indicator"] == IND_CONCEPT_CODES:
+            return httpx.Response(200, json={
+                "errorcode": 0,
+                "dataVol": 2,
+                "tables": [{
+                    "thscode": "600519.SH",
+                    "table": {IND_CONCEPT_CODES: ["885525.TI"], IND_CONCEPT_NAMES: ["白酒概念"]},
+                }],
+            })
+
+        # 行业参数顺序必须为 [LT, D]
+        lt, d_param = first["indiparams"]
+        assert d_param == "2026-12-18"
+        if lt == "1":
+            return httpx.Response(200, json={
+                "errorcode": 0,
+                "dataVol": 3,
+                "tables": [
+                    {"thscode": "600519.SH", "table": {IND_INDUSTRY_NAMES: ["食品饮料"]}},
+                    {"thscode": "000713.SZ", "table": {IND_INDUSTRY_NAMES: ["农林牧渔"]}},
+                    {"thscode": "999999.SZ", "table": {IND_INDUSTRY_NAMES: ["食品饮料"]}},
+                ],
+            })
+        if lt == "2":
+            return httpx.Response(200, json={
+                "errorcode": 0,
+                "dataVol": 6,
+                "tables": [
+                    {"thscode": "600519.SH", "table": {IND_INDUSTRY_NAMES: ["白酒"], IND_INDUSTRY_CODES: ["881273"]}},
+                    {"thscode": "000713.SZ", "table": {IND_INDUSTRY_NAMES: ["种植业与林业"], IND_INDUSTRY_CODES: ["881101.TI"]}},
+                    {"thscode": "999999.SZ", "table": {IND_INDUSTRY_NAMES: ["白酒"], IND_INDUSTRY_CODES: [""]}},
+                ],
+            })
+        if lt == "3":
+            return httpx.Response(200, json={
+                "errorcode": 0,
+                "dataVol": 6,
+                "tables": [
+                    {"thscode": "600519.SH", "table": {IND_INDUSTRY_NAMES: ["白酒Ⅲ"], IND_INDUSTRY_CODES: ["884188"]}},
+                    {"thscode": "000713.SZ", "table": {IND_INDUSTRY_NAMES: ["种子生产"], IND_INDUSTRY_CODES: ["884001.TI"]}},
+                    {"thscode": "999999.SZ", "table": {IND_INDUSTRY_NAMES: ["白酒Ⅲ"], IND_INDUSTRY_CODES: [""]}},
+                ],
+            })
+        raise AssertionError(f"unexpected LT: {lt}")
+
+    d = date(2026, 12, 18)
+    with _make_mock_client(handler) as client:
+        # 先采集概念
+        collect_ifind_concept_snapshot(client, tmp_path, d)
+        # 再采集行业（不得覆盖概念）
+        st = collect_ifind_industry_snapshot(client, tmp_path, d)
+
+    assert st["category_counts"] == {"concept": 1, "industry": 6}
+    assert any(p[0]["indicator"] == IND_INDUSTRY_NAMES and p[0]["indiparams"] == ["1", "2026-12-18"] for p in seen_indipara)
+    assert any(len(p) > 1 and p[1]["indicator"] == IND_INDUSTRY_CODES and p[1]["indiparams"] == ["2", "2026-12-18"] for p in seen_indipara)
+    assert any(len(p) > 1 and p[1]["indicator"] == IND_INDUSTRY_CODES and p[1]["indiparams"] == ["3", "2026-12-18"] for p in seen_indipara)
+
+    store = BoardStore(tmp_path)
+    # 概念完好保留
+    assert [b["board_id"] for b in store.list_boards("ifind", category="concept")] == ["ifind:concept:885525.TI"]
+    # L1 / L2 / L3 树结构正确且裸 6 位数字已归一化为 .TI
+    l1 = {b["board_id"]: b for b in store.list_boards("ifind", category="industry", level=1)}
+    assert set(l1) == {"ifind:industry:L1:食品饮料", "ifind:industry:L1:农林牧渔"}
+    assert l1["ifind:industry:L1:食品饮料"]["source_block_id"] == "ths_industry_lt1"
+    assert l1["ifind:industry:L1:食品饮料"]["parent_id"] is None
+
+    l2 = {b["board_id"]: b for b in store.list_boards("ifind", category="industry", level=2)}
+    assert l2["ifind:industry:881273.TI"]["raw_code"] == "881273.TI"
+    assert l2["ifind:industry:881273.TI"]["parent_id"] == "ifind:industry:L1:食品饮料"
+    assert l2["ifind:industry:881273.TI"]["source_block_id"] == INDUSTRY_L2_CATALOG_BLOCK
+
+    l3 = {b["board_id"]: b for b in store.list_boards("ifind", category="industry", level=3)}
+    assert l3["ifind:industry:884188.TI"]["parent_id"] == "ifind:industry:881273.TI"
+    assert l3["ifind:industry:884188.TI"]["source_block_id"] == INDUSTRY_L3_CATALOG_BLOCK
+
+    # 空代码股票仅挂 L1，不报错也不产生伪造 .TI 边
+    assert store.get_board_members("ifind:industry:881273.TI") == ["600519.SH"]
+    assert store.get_board_members("ifind:industry:L1:食品饮料") == ["600519.SH", "999999.SZ"]
+
+    # 再次采集概念不得抹掉行业
+    with _make_mock_client(handler) as client:
+        collect_ifind_concept_snapshot(client, tmp_path, d)
+    assert len(store.list_boards("ifind", category="industry")) == 6
+
+
+def test_backfill_ifind_industries_runs_over_concept_partitions_and_is_idempotent(tmp_path):
+    _write_instruments(tmp_path, [("600519.SH", "贵州茅台")])
+    industry_bd_calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        if request.url.path.endswith("/data_pool"):
+            bid = body["functionpara"]["blockname"]
+            if bid == CONCEPT_CATALOG_BLOCK:
+                return httpx.Response(200, json={
+                    "errorcode": 0,
+                    "tables": [{"table": {"p03291_f002": ["885525.TI"], "p03291_f003": ["白酒概念"]}}],
+                })
+            if bid == INDUSTRY_L2_CATALOG_BLOCK:
+                return httpx.Response(200, json={
+                    "errorcode": 0,
+                    "tables": [{"table": {"p03291_f002": ["881273.TI"], "p03291_f003": ["白酒"]}}],
+                })
+            return httpx.Response(200, json={
+                "errorcode": 0,
+                "tables": [{"table": {"p03291_f002": ["884188.TI"], "p03291_f003": ["白酒Ⅲ"]}}],
+            })
+
+        first = body["indipara"][0]
+        if first["indicator"] == IND_CONCEPT_CODES:
+            return httpx.Response(200, json={
+                "errorcode": 0,
+                "tables": [{
+                    "thscode": "600519.SH",
+                    "table": {IND_CONCEPT_CODES: ["885525.TI"], IND_CONCEPT_NAMES: ["白酒概念"]},
+                }],
+            })
+        lt, d_str = first["indiparams"]
+        if lt == "1":
+            industry_bd_calls.append(d_str)
+            return httpx.Response(200, json={
+                "errorcode": 0,
+                "tables": [{"thscode": "600519.SH", "table": {IND_INDUSTRY_NAMES: ["食品饮料"]}}],
+            })
+        if lt == "2":
+            return httpx.Response(200, json={
+                "errorcode": 0,
+                "tables": [{"thscode": "600519.SH", "table": {IND_INDUSTRY_NAMES: ["白酒"], IND_INDUSTRY_CODES: ["881273"]}}],
+            })
+        return httpx.Response(200, json={
+            "errorcode": 0,
+            "tables": [{"thscode": "600519.SH", "table": {IND_INDUSTRY_NAMES: ["白酒Ⅲ"], IND_INDUSTRY_CODES: ["884188"]}}],
+        })
+
+    target_dates = [date(2026, 12, 17), date(2026, 12, 18)]
+    with _make_mock_client(handler) as client:
+        # 先有概念分区
+        backfill_ifind_concepts(client, tmp_path, dates=target_dates, universe_mode="local")
+        # 行业回补不应被已存在的概念分区跳过
+        r1 = backfill_ifind_industries(client, tmp_path, dates=target_dates, universe_mode="local")
+        assert r1["completed_dates"] == ["2026-12-17", "2026-12-18"]
+        assert r1["skipped_dates"] == []
+        assert industry_bd_calls == ["2026-12-17", "2026-12-18"]
+
+        # 二次运行全部跳过
+        r2 = backfill_ifind_industries(client, tmp_path, dates=target_dates, universe_mode="local", skip_existing=True)
+        assert r2["completed_dates"] == []
+        assert r2["skipped_dates"] == ["2026-12-17", "2026-12-18"]
+        assert len(industry_bd_calls) == 2
+
+    store = BoardStore(tmp_path)
+    assert len(store.list_boards("ifind", category="concept", as_of_date=date(2026, 12, 17))) == 1
+    assert len(store.list_boards("ifind", category="industry", as_of_date=date(2026, 12, 17))) == 3

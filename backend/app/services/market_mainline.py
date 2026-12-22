@@ -192,12 +192,20 @@ def compute_mainline_range(repo, data_dir: Path, start: date, end: date,
 
     from app.services.board_store import DEFAULT_BOARD_PROVIDER, BoardStore
 
-    use_pit_partitions = kind == "concept" and bool(BoardStore(repo.store.data_dir).list_dates(DEFAULT_BOARD_PROVIDER))
+    use_pit_partitions = (
+        kind in ("concept", "industry")
+        and bool(BoardStore(repo.store.data_dir).list_dates(DEFAULT_BOARD_PROVIDER))
+    )
     if use_pit_partitions:
         parts: list[pl.DataFrame] = []
         for day in sorted(limit_rows["date"].unique().to_list()):
             day_date = day if isinstance(day, date) else date.fromisoformat(str(day)[:10])
-            day_map, _ = _load_concept_map_df(repo, kind, as_of_date=day_date)
+            if kind == "industry":
+                day_map, _ = _load_concept_map_df(
+                    repo, kind, as_of_date=day_date, level=_INDUSTRY_LEVEL
+                )
+            else:
+                day_map, _ = _load_concept_map_df(repo, kind, as_of_date=day_date)
             day_map = _apply_member_filter(day_map)
             if day_map.is_empty():
                 continue

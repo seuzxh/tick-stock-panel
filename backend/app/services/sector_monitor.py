@@ -169,14 +169,17 @@ class SectorMonitorService:
             targets_by_key[target["key"]] = target
         catalog["index"].sort(key=lambda item: (not item["available"], item["symbol"]))
 
-        # 概念目标优先读取统一多源 board_store（零正则、自动排除 index_sample / featured）
+        # 概念/行业目标优先读取统一多源 board_store（零正则、自动排除 index_sample / featured）
         from app.services.board_store import DEFAULT_BOARD_PROVIDER, BoardStore
 
         bs = BoardStore(self._data_dir)
-        use_bs_concept = bs.has_latest(DEFAULT_BOARD_PROVIDER)
+        bs_concepts = bs.list_boards(DEFAULT_BOARD_PROVIDER, category="concept")
+        bs_industries = bs.list_boards(DEFAULT_BOARD_PROVIDER, category="industry")
+        use_bs_concept = bool(bs_concepts)
+        use_bs_industry = bool(bs_industries)
+        source_id = f"board_store:{DEFAULT_BOARD_PROVIDER}"
         if use_bs_concept:
-            source_id = f"board_store:{DEFAULT_BOARD_PROVIDER}"
-            for board in bs.list_boards(DEFAULT_BOARD_PROVIDER, category="concept"):
+            for board in bs_concepts:
                 bid = str(board["board_id"])
                 name = str(board.get("name") or board.get("raw_code") or bid)
                 members = bs.get_board_members(bid)
@@ -198,6 +201,30 @@ class SectorMonitorService:
                 targets_by_key[key] = target
                 catalog["concept"].append(target)
 
+        if use_bs_industry:
+            for board in bs_industries:
+                bid = str(board["board_id"])
+                name = str(board.get("name") or board.get("raw_code") or bid)
+                members = bs.get_board_members(bid)
+                if not members:
+                    continue
+                key = f"industry:{source_id}:board_id:{bid}"
+                members_by_key[key] = set(members)
+                target = {
+                    "key": key,
+                    "kind": "industry",
+                    "name": name,
+                    "source_id": source_id,
+                    "field": "board_id",
+                    "source_field": bid,
+                    "value": bid,
+                    "level": board.get("level"),
+                    "parent_id": board.get("parent_id"),
+                    "available": True,
+                }
+                targets_by_key[key] = target
+                catalog["industry"].append(target)
+
         for config in ExtConfigStore(self._data_dir).load_all():
             df = self._read_ext_dataframe(config)
             if df.is_empty():
@@ -209,7 +236,7 @@ class SectorMonitorService:
                 kind = _dimension_kind(field.name, field.label)
                 if kind is None or field.name not in df.columns:
                     continue
-                if kind == "concept" and use_bs_concept:
+                if (kind == "concept" and use_bs_concept) or (kind == "industry" and use_bs_industry):
                     continue
                 for row in df.select([symbol_col, field.name]).iter_rows(named=True):
                     symbol = str(row.get(symbol_col) or "").strip().upper()

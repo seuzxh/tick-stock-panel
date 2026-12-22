@@ -65,11 +65,29 @@ def publish_gxquotes_from_items(
     min_catalog_count: int = 1,
     enforce_regression_guard: bool = True,
     origin_api: str = ORIGIN_API_10005,
-    source_block_id: str = "subtype=1",
+    category: str = GXQUOTES_CATEGORY,
+    source_block_id: str | None = None,
+    replace_categories: frozenset[str] | None = None,
 ) -> dict[str, Any]:
-    """将中焯目录与成分股字典原子发布至 ``board_store``。"""
+    """将中焯目录与成分股字典原子发布至 ``board_store``。
+
+    默认按 ``replace_categories=frozenset({category})`` 仅替换当前分类，
+    确保中焯概念（``subtype=1``）与扁平行业（``subtype=0``）互不覆盖。
+    """
     if not catalog_items:
-        raise BoardStoreError("中焯概念目录为空，拒绝覆盖 board_store")
+        raise BoardStoreError("中焯板块目录为空，拒绝覆盖 board_store")
+
+    cat = str(category or GXQUOTES_CATEGORY).strip().lower()
+    if source_block_id is None:
+        if cat == "industry":
+            eff_source_block_id: str | None = "subtype=0"
+        elif cat == "concept":
+            eff_source_block_id = "subtype=1"
+        else:
+            eff_source_block_id = None
+    else:
+        eff_source_block_id = source_block_id
+    eff_replace = replace_categories if replace_categories is not None else frozenset({cat})
 
     target_date = as_of_date or cn_today()
     obs = observed_at or cn_now().replace(microsecond=0).isoformat()
@@ -82,16 +100,17 @@ def publish_gxquotes_from_items(
         plate_name = str(item.get("name") or "").strip()
         if not plate_code:
             continue
-        bid = make_board_id(GXQUOTES_PROVIDER, GXQUOTES_CATEGORY, plate_code)
+        bid = make_board_id(GXQUOTES_PROVIDER, cat, plate_code)
         meta = {
             "board_id": bid,
             "provider": GXQUOTES_PROVIDER,
-            "category": GXQUOTES_CATEGORY,
+            "category": cat,
             "raw_code": plate_code,
             "name": plate_name or plate_code,
             "display_name": plate_name or None,
             "parent_id": None,
-            "source_block_id": source_block_id,
+            "level": None,
+            "source_block_id": eff_source_block_id,
             "member_count": 0,
             "is_active": True,
             "as_of_date": target_date,
@@ -101,7 +120,7 @@ def publish_gxquotes_from_items(
         plate_meta[plate_code] = meta
 
     if not catalog_rows:
-        raise BoardStoreError("中焯概念目录无有效 plate_code，拒绝覆盖 board_store")
+        raise BoardStoreError("中焯板块目录无有效 plate_code，拒绝覆盖 board_store")
 
     mem_rows: list[dict[str, Any]] = []
     for plate_code, meta in plate_meta.items():
@@ -113,7 +132,7 @@ def publish_gxquotes_from_items(
             mem_rows.append({
                 "board_id": meta["board_id"],
                 "provider": GXQUOTES_PROVIDER,
-                "category": GXQUOTES_CATEGORY,
+                "category": cat,
                 "symbol": sym,
                 "stock_name": str(m.get("name") or "").strip() or None,
                 "board_name": meta["name"],
@@ -124,7 +143,7 @@ def publish_gxquotes_from_items(
             })
 
     if not mem_rows:
-        raise BoardStoreError("中焯概念成分股解析为 0 行，拒绝覆盖 board_store")
+        raise BoardStoreError("中焯板块成分股解析为 0 行，拒绝覆盖 board_store")
 
     cat_df = pl.DataFrame(catalog_rows, schema=CATALOG_SCHEMA)
     mem_df = pl.DataFrame(mem_rows, schema=MEMBERSHIP_SCHEMA)
@@ -136,9 +155,39 @@ def publish_gxquotes_from_items(
         target_date,
         write_date_partition=write_date_partition,
         update_latest=True,
+        replace_categories=eff_replace,
         min_catalog_count=min_catalog_count,
         enforce_regression_guard=enforce_regression_guard,
         extra_meta={"origin_api": origin_api},
+    )
+
+
+def publish_gxquotes_industry_from_items(
+    data_dir: Path | str,
+    catalog_items: list[dict[str, Any]],
+    members_by_plate: dict[str, list[dict[str, Any]]],
+    *,
+    as_of_date: date | None = None,
+    observed_at: str | None = None,
+    write_date_partition: bool = True,
+    min_catalog_count: int = 1,
+    enforce_regression_guard: bool = True,
+    origin_api: str = ORIGIN_API_10005,
+) -> dict[str, Any]:
+    """将中焯扁平行业目录与成分股（``subtype=0``）原子发布至 ``board_store``。"""
+    return publish_gxquotes_from_items(
+        data_dir,
+        catalog_items,
+        members_by_plate,
+        as_of_date=as_of_date,
+        observed_at=observed_at,
+        write_date_partition=write_date_partition,
+        min_catalog_count=min_catalog_count,
+        enforce_regression_guard=enforce_regression_guard,
+        origin_api=origin_api,
+        category="industry",
+        source_block_id="subtype=0",
+        replace_categories=frozenset({"industry"}),
     )
 
 

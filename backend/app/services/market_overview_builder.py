@@ -298,9 +298,9 @@ def _dimension_rank(
     groups: dict[str, dict[str, dict]] = {}
     group_source: dict[str, str] = {}  # 组名 → 来源标识 ("configId.field" 或 "board_store:<provider>")
 
-    # 概念维度优先读取统一多源 board_store（自动排除 index_sample / featured），未落盘时回退 ExtConfigStore
+    # 概念/行业维度优先读取统一多源 board_store（自动排除 index_sample / featured），未落盘时回退 ExtConfigStore
     used_board_store = False
-    if kind == "concept":
+    if kind in ("concept", "industry"):
         from app.services.board_store import DEFAULT_BOARD_PROVIDER, BoardStore
 
         prov = provider or DEFAULT_BOARD_PROVIDER
@@ -308,9 +308,26 @@ def _dimension_rank(
         effective_date = as_of_date
         if as_of_date is not None and bs.get_snapshot_signature(prov, as_of_date=as_of_date)[1] is None:
             effective_date = None
-        bs_df = bs.get_membership_df(provider=prov, category="concept", as_of_date=effective_date)
-        if not bs_df.is_empty():
+        bs_all_df = bs.get_membership_df(provider=prov, category=kind, as_of_date=effective_date)
+        if not bs_all_df.is_empty():
             used_board_store = True
+            if kind == "industry" and level is not None:
+                bs_df = bs.get_membership_df(
+                    provider=prov,
+                    category="industry",
+                    as_of_date=effective_date,
+                    level=level,
+                )
+            elif kind == "industry":
+                bs_l2 = bs.get_membership_df(
+                    provider=prov,
+                    category="industry",
+                    as_of_date=effective_date,
+                    level=2,
+                )
+                bs_df = bs_l2 if not bs_l2.is_empty() else bs_all_df
+            else:
+                bs_df = bs_all_df
             source_field = f"board_store:{prov}"
             for sym_raw, b_name in zip(
                 bs_df["symbol"].to_list(),

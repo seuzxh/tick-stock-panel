@@ -319,16 +319,7 @@ async def _application_lifespan(app: FastAPI):
     except Exception as e:  # noqa: BLE001
         logger.warning("wecom_bot_service init failed: %s", e)
 
-    # 内置扩展表 (概念/行业): 先创建 config (含拉取配置), 默认开启定时拉取。
-    # 必须在 pull_scheduler.refresh() 之前执行, 否则全新部署时 scheduler 读不到
-    # 刚创建的预设, 定时任务不会启动。
-    try:
-        from app.services.ext_presets import ensure_builtin_presets
-        await ensure_builtin_presets(store.data_dir)
-    except Exception as e:  # noqa: BLE001
-        logger.warning("内置扩展表初始化失败 (不影响启动): %s", e)
-
-    # 扩展数据定时拉取: 在预设配置就绪后启动, 自动调度 enabled 的预设。
+    # 扩展数据定时拉取: 启动后自动调度 enabled 的扩展表配置。
     from app.services.ext_pull import pull_scheduler
     pull_scheduler.set_app_state(app.state)
     pull_scheduler.start(store.data_dir)

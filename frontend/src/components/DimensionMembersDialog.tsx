@@ -6,7 +6,7 @@ export type DimensionKind = 'concept' | 'industry'
 export interface DimensionMembersTarget {
   kind: DimensionKind
   value: string
-  /** 扩展字段完整标识，例如 ext_gn_ths.所属概念。 */
+  /** 扩展字段完整标识，例如 my_tags.标签。 */
   sourceField: string
   date?: string
 }

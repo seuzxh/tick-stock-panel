@@ -17,19 +17,9 @@ import yaml
 from app.data_providers.capabilities import DEFAULT_ROUTES
 from app.plugins.ifind.credentials import REFRESH_TOKEN_ENV, REFRESH_TOKEN_FIELD
 from app.services import provider_routing
-from app.services.ext_data import PullConfig
-from app.services.ext_presets import is_factory_board
 from app.services.financial_versions import FINANCIAL_TABLES
 from app.services.fs_utils import atomic_write_text
 from app.services.legacy_market import CALENDAR_KEY, FUYAO_KEY, IFIND_FIELDS, fuyao_replacement
-
-_BOARDS = {"ext_hy_ths": "industry", "ext_gn_ths": "concept"}
-_NON_RECIPE = {
-    "enabled", "schedule_minutes", "schedule_seconds", "schedule_time",
-    "schedule_period", "schedule_day", "schedule_trading_only",
-    "last_run", "last_status", "last_message", "last_rows", "next_run",
-    "time_window_start", "time_window_end",
-}
 
 
 class MigrationBlockedError(Exception):
@@ -98,22 +88,17 @@ def _provider_blocker(root: Path) -> str:
 
 
 def _action_needs_ifind(action: dict) -> bool:
-    return action.get("to") in ("ifind", "ifind.boards")
+    return action.get("to") == "ifind"
 
 
 def _targets(root: Path) -> dict[str, Path]:
     return {
         "preferences": root / "user_data/preferences.json",
-        **{key: root / "ext_data" / key / "config.json" for key in _BOARDS},
     }
 
 
-def _task_blockers(root: Path, snapshot: dict[str, bytes | None]) -> list[str]:
+def _task_blockers(root: Path) -> list[str]:
     blockers = []
-    for config_id in _BOARDS:
-        pull = _object(snapshot[config_id]).get("pull")
-        if isinstance(pull, dict) and pull.get("last_status") == "running":
-            blockers.append(f"扩展表 {config_id} 正在运行，请完成后再迁移")
     for table in FINANCIAL_TABLES:
         try:
             status = _object(_read(root / "financial_versions" / table / "status.json"))
@@ -128,10 +113,9 @@ def _preview(root: Path, snapshot: dict[str, bytes | None], *, after_cleanup: bo
     prefs = _object(snapshot["preferences"])
     credentials = None if after_cleanup else _read(root / "user_data/secrets.json")
     cleanup = FUYAO_KEY in _object(credentials)
-    gx = _read(root / "ext_data/ext_gn_gx/config.json")
     actions = []
     retained = []
-    blockers = _task_blockers(root, snapshot)
+    blockers = _task_blockers(root)
 
     for key, old in prefs.items():
         if key not in DEFAULT_ROUTES and key != CALENDAR_KEY:
@@ -150,28 +134,6 @@ def _preview(root: Path, snapshot: dict[str, bytes | None], *, after_cleanup: bo
     if CALENDAR_KEY not in prefs:
         retained.append({"key": CALENDAR_KEY, "reason": "implicit_calendar_requires_explicit_choice"})
 
-    for config_id, board_type in _BOARDS.items():
-        if snapshot[config_id] is None:
-            retained.append({"config_id": config_id, "reason": "deleted_or_not_created"})
-            continue
-        config = _object(snapshot[config_id])
-        if config.get("id") != config_id or not isinstance(config.get("pull"), dict):
-            blockers.append(f"扩展配置 {config_id} 损坏或缺少拉取配置")
-            continue
-        if config_id == "ext_gn_ths" and gx is not None:
-            retained.append({"config_id": config_id, "reason": "gx_concept_retired"})
-            continue
-        if config["pull"].get("collector") == "ifind.boards":
-            continue
-        if is_factory_board(config_id, config):
-            actions.append({
-                "type": "ext_pull", "config_id": config_id,
-                "from": "fuyao_factory", "to": "ifind.boards", "board_type": board_type,
-                "timeout_seconds": 120,
-            })
-        else:
-            retained.append({"config_id": config_id, "reason": "custom_or_changed_recipe"})
-
     if any(action.get("key") in ("minute_data_provider", "full_minute_data_provider") for action in actions):
         for name in provider_routing._MINUTE_TABLES:
             _checked(root / name)
@@ -186,8 +148,7 @@ def _preview(root: Path, snapshot: dict[str, bytes | None], *, after_cleanup: bo
         blockers.append(reason)
     state = {
         "root": str(root), "actions": actions, "retained": retained, "blockers": blockers,
-        "files": {name: _digest(data) if data is not None else None
-                  for name, data in {**snapshot, "gx": gx}.items()},
+        "files": {name: _digest(data) if data is not None else None for name, data in snapshot.items()},
     }
     if cleanup:
         state["credential_revision"] = _digest(credentials)
@@ -223,18 +184,8 @@ def build_preview(root: Path) -> dict:
 def _changes(snapshot: dict[str, bytes | None], actions: list[dict]) -> dict[str, str]:
     changed = {}
     for action in actions:
-        if action["type"] == "preference":
-            prefs = changed.setdefault("preferences", _object(snapshot["preferences"]))
-            prefs[action["key"]] = action["to"]
-        else:
-            name = action["config_id"]
-            config = _object(snapshot[name])
-            pull = PullConfig(
-                collector=action["to"], collector_params={"board_type": action["board_type"]},
-                timeout_seconds=action["timeout_seconds"],
-            ).to_dict()
-            config["pull"].update({key: value for key, value in pull.items() if key not in _NON_RECIPE})
-            changed[name] = config
+        prefs = changed.setdefault("preferences", _object(snapshot["preferences"]))
+        prefs[action["key"]] = action["to"]
     return {name: json.dumps(value, ensure_ascii=False, indent=2) for name, value in changed.items()}
 
 
@@ -268,7 +219,7 @@ def _record(path: Path, document: dict) -> None:
 
 
 def _restore(root: Path, journal: dict) -> dict:
-    if blockers := _task_blockers(root, _snapshot(root)):
+    if blockers := _task_blockers(root):
         raise MigrationBlockedError("；".join(blockers))
     targets = _targets(root)
     job_id = journal.get("job_id")

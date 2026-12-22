@@ -458,13 +458,10 @@ export function ConfigButton({ onClick }: { onClick: () => void }) {
 }
 
 /**
- * 内置预设 (概念/行业) 无数据时的空状态。
+ * 扩展数据拉取空状态（供配置了通用拉取配方的数据表复用）。
  *
- * 内置表出厂即绑定 ifind.boards 采集器, 此处按钮直接走通用拉取端点
- * (POST /api/ext-data/{id}/pull/run), 与「数据」页的「执行」同一路径。
- *
- * 采集需 iFinD 凭据 (refresh token)。未配置时后端返回明确文案, 此处识别后
- * 额外给一个直达设置页的入口, 免得用户自己摸到「设置 → 数据源」。
+ * 按钮走通用拉取端点 (POST /api/ext-data/{id}/pull/run), 与「数据」页的「执行」同一路径。
+ * 若数据源需要凭据且未配置, 此处识别后额外提供直达设置页的入口。
  */
 export function PresetFetchState({
   title,

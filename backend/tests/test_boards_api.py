@@ -212,6 +212,8 @@ def test_boards_membership_endpoint(tmp_path):
         "raw_code": "885728.TI",
         "name": "人工智能",
         "source_block_id": "081001109008",
+        "level": None,
+        "parent_id": None,
         "member_count": 2,
         "symbols": ["000032.SZ", "600519.SH"],
     }]
@@ -232,3 +234,132 @@ def test_boards_membership_endpoint(tmp_path):
     # 非法 provider / date 返回 400
     assert client.get("/api/boards/bad..provider/membership").status_code == 400
     assert client.get("/api/boards/ifind/membership", params={"date": "not-a-date"}).status_code == 400
+
+
+def test_boards_api_industry_level_filters(tmp_path):
+    store = BoardStore(tmp_path)
+    d = date(2026, 12, 18)
+    l1_bid = make_board_id("ifind", "industry", "L1:食品饮料")
+    l2_bid = make_board_id("ifind", "industry", "881273.TI")
+    l3_bid = make_board_id("ifind", "industry", "884188.TI")
+
+    store.publish_provider_snapshot(
+        "ifind",
+        pl.DataFrame(
+            [
+                {
+                    "board_id": l1_bid,
+                    "provider": "ifind",
+                    "category": "industry",
+                    "raw_code": "L1:食品饮料",
+                    "name": "食品饮料",
+                    "display_name": "食品饮料",
+                    "parent_id": None,
+                    "level": 1,
+                    "source_block_id": "ths_industry_lt1",
+                    "member_count": 0,
+                    "is_active": True,
+                    "as_of_date": d,
+                    "observed_at": "2026-12-18T18:00:00+08:00",
+                },
+                {
+                    "board_id": l2_bid,
+                    "provider": "ifind",
+                    "category": "industry",
+                    "raw_code": "881273.TI",
+                    "name": "白酒",
+                    "display_name": "白酒",
+                    "parent_id": l1_bid,
+                    "level": 2,
+                    "source_block_id": "081001109001001",
+                    "member_count": 0,
+                    "is_active": True,
+                    "as_of_date": d,
+                    "observed_at": "2026-12-18T18:00:00+08:00",
+                },
+                {
+                    "board_id": l3_bid,
+                    "provider": "ifind",
+                    "category": "industry",
+                    "raw_code": "884188.TI",
+                    "name": "白酒Ⅲ",
+                    "display_name": "白酒Ⅲ",
+                    "parent_id": l2_bid,
+                    "level": 3,
+                    "source_block_id": "081001109001002",
+                    "member_count": 0,
+                    "is_active": True,
+                    "as_of_date": d,
+                    "observed_at": "2026-12-18T18:00:00+08:00",
+                },
+            ],
+            schema=CATALOG_SCHEMA,
+        ),
+        pl.DataFrame(
+            [
+                {
+                    "board_id": l1_bid,
+                    "provider": "ifind",
+                    "category": "industry",
+                    "symbol": "600519.SH",
+                    "stock_name": "贵州茅台",
+                    "board_name": "食品饮料",
+                    "origin_api": "ths_bd_industry_tree",
+                    "as_of_date": d,
+                    "observed_at": "2026-12-18T18:00:00+08:00",
+                    "is_pit": True,
+                },
+                {
+                    "board_id": l2_bid,
+                    "provider": "ifind",
+                    "category": "industry",
+                    "symbol": "600519.SH",
+                    "stock_name": "贵州茅台",
+                    "board_name": "白酒",
+                    "origin_api": "ths_bd_industry_tree",
+                    "as_of_date": d,
+                    "observed_at": "2026-12-18T18:00:00+08:00",
+                    "is_pit": True,
+                },
+                {
+                    "board_id": l3_bid,
+                    "provider": "ifind",
+                    "category": "industry",
+                    "symbol": "600519.SH",
+                    "stock_name": "贵州茅台",
+                    "board_name": "白酒Ⅲ",
+                    "origin_api": "ths_bd_industry_tree",
+                    "as_of_date": d,
+                    "observed_at": "2026-12-18T18:00:00+08:00",
+                    "is_pit": True,
+                },
+            ],
+            schema=MEMBERSHIP_SCHEMA,
+        ),
+        d,
+        replace_categories=frozenset({"industry"}),
+    )
+
+    client = _build_client(tmp_path)
+    r_cat = client.get("/api/boards/ifind/catalog", params={"category": "industry", "level": 2})
+    assert r_cat.status_code == 200
+    assert r_cat.json()["total"] == 1
+    assert r_cat.json()["rows"][0]["raw_code"] == "881273.TI"
+    assert r_cat.json()["rows"][0]["parent_id"] == l1_bid
+    assert r_cat.json()["rows"][0]["level"] == 2
+
+    r_mem = client.get("/api/boards/ifind/membership", params={"category": "industry", "level": 3})
+    assert r_mem.status_code == 200
+    assert r_mem.json()["boards"] == [{
+        "board_id": l3_bid,
+        "raw_code": "884188.TI",
+        "name": "白酒Ⅲ",
+        "source_block_id": "081001109001002",
+        "level": 3,
+        "parent_id": l2_bid,
+        "member_count": 1,
+        "symbols": ["600519.SH"],
+    }]
+
+    assert client.get("/api/boards/ifind/catalog", params={"category": "industry", "level": 4}).status_code == 422
+    assert client.get("/api/boards/ifind/membership", params={"category": "industry", "level": 0}).status_code == 422

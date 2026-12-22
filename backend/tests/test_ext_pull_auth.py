@@ -314,12 +314,29 @@ def test_configure_pull_omitted_auth_preserves_existing(monkeypatch, tmp_path) -
 def test_configure_new_source_drops_retired_auth_and_fanout(monkeypatch, tmp_path):
     from fastapi import HTTPException
 
-    from app.services.ext_presets import _legacy_fuyao_pull
-
     monkeypatch.setattr("app.api.ext_data.pull_scheduler.refresh", lambda *a, **kw: None)
     store = _make_config(tmp_path)
     config = store.get("demo")
-    config.pull = _legacy_fuyao_pull("ext_gn_ths")
+    config.pull = PullConfig(
+        url="https://fuyao.aicubes.cn/data",
+        method="GET",
+        response_path="data.item",
+        auth={"type": "header", "header": "X-api-key", "key_ref": "fuyao_api_key"},
+        enabled=True,
+        fanout={
+            "url": "https://fuyao.aicubes.cn/members",
+            "param": "thscode",
+            "id_field": "thscode",
+            "label_field": "name",
+            "items_path": "data.item",
+            "member_id_field": "thscode",
+            "member_label_field": "name",
+            "symbol_col": "股票代码",
+            "name_col": "股票简称",
+            "value_col": "所属概念",
+            "separator": ";",
+        },
+    )
     store.upsert(config)
     with pytest.raises(HTTPException, match="停用"):
         configure_pull(_request(tmp_path), "demo", PullConfigReq(url=config.pull.url, enabled=True))

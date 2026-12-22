@@ -7,6 +7,7 @@ import polars as pl
 import pytest
 
 from app.services import data_integrity
+from app.services.trading_day import CalendarRange
 
 TODAY = date(2026, 10, 30)
 DAYS = {date(2026, 10, d) for d in (23, 26, 27, 28, 29, 30)}
@@ -26,7 +27,7 @@ def write_day(root, day, *, table="kline_daily", close=10.0):
 
 @pytest.fixture(autouse=True)
 def calendar(monkeypatch):
-    monkeypatch.setattr(data_integrity, "_trading_calendar", lambda: DAYS)
+    monkeypatch.setattr(data_integrity, "trading_calendar", lambda start, end: CalendarRange(start, end, frozenset(DAYS)))
 
 
 def test_recent_scan_finds_interior_missing_day(tmp_path):
@@ -85,7 +86,7 @@ def test_invalid_daily_reason_identifies_the_field(tmp_path, column, value, reas
 
 
 def test_manual_scan_does_not_label_unknown_holiday_as_missing(tmp_path, monkeypatch):
-    monkeypatch.setattr(data_integrity, "_trading_calendar", lambda: None)
+    monkeypatch.setattr(data_integrity, "trading_calendar", lambda start, end: None)
     write_day(tmp_path, date(2026, 10, 27))
     write_day(tmp_path, date(2026, 10, 29))
     issues = data_integrity.scan_recent_integrity(tmp_path, today=TODAY, deep=True)
@@ -93,7 +94,7 @@ def test_manual_scan_does_not_label_unknown_holiday_as_missing(tmp_path, monkeyp
 
 
 def test_manual_scan_can_confirm_trading_day_from_another_asset(tmp_path, monkeypatch):
-    monkeypatch.setattr(data_integrity, "_trading_calendar", lambda: None)
+    monkeypatch.setattr(data_integrity, "trading_calendar", lambda start, end: None)
     write_day(tmp_path, date(2026, 10, 27))
     write_day(tmp_path, date(2026, 10, 29))
     write_day(tmp_path, date(2026, 10, 28), table="kline_etf_daily")

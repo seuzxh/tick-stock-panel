@@ -39,14 +39,14 @@ def _write_daily(tmp_path, rows: list[tuple[date, float, float]]) -> None:
     repo.append_daily(df)
 
 
-def _write_factor(tmp_path, day: date, factor: float, asset_type: str = "stock") -> None:
+def _write_factor(tmp_path, day: date, factor: float, asset_type: str = "stock", *, provider="test") -> None:
     sub = "adj_factor_etf" if asset_type == "etf" else "adj_factor"
     out = tmp_path / sub / "all.parquet"
     out.parent.mkdir(parents=True, exist_ok=True)
     pl.DataFrame(
         {"symbol": [SYM], "trade_date": [day], "ex_factor": [factor]},
         schema={"symbol": pl.String, "trade_date": pl.Date, "ex_factor": pl.Float64},
-    ).write_parquet(out, metadata={"tsp.factor_provider": "test"})
+    ).write_parquet(out, metadata={"tsp.factor_provider": provider})
 
 
 # ── 纯函数口径 ──────────────────────────────────────────
@@ -321,8 +321,103 @@ def test_paper_ignores_foreign_adjustment_source(tmp_path, monkeypatch):
     assert paper._factor_on(tmp_path, SYM, "stock", day.isoformat()) is None
 
 
-def test_corporate_action_adjusts_position_and_idempotent(tmp_path, monkeypatch):
-    monkeypatch.setattr("app.services.preferences.get_adj_factor_provider", lambda: "test")
+def test_preview_entitlements_uses_record_close_and_never_mutates(tmp_path, monkeypatch):
+    _cap_account(tmp_path)
+    paper.create_account(tmp_path, 50_000, account_id="other")
+    day = date(2025, 6, 10)
+    monkeypatch.setattr(paper, "cn_today", lambda: date(2025, 6, 20))
+    for i, (offset, side, qty) in enumerate([(-1, "buy", 300), (0, "sell", 100), (0, "buy", 100),
+                                              (1, "sell", 300), (2, "buy", 700)]):
+        paper._append_fill(tmp_path, {"date": (day + timedelta(days=offset)).isoformat(), "symbol": SYM,
+                                     "qty": qty, "side": side, "price": 10, "order_id": str(i)})
+    paper._append_fill(tmp_path, {"date": day.isoformat(), "symbol": SYM, "qty": 100,
+                                 "side": "buy", "price": 10}, "other")
+    event = {"kind": "dividend", "record_date": day, "trade_date": date(2025, 6, 11),
+             "dividend": 0.055, "bonus": 0.4, "ex_factor": 1.40075673971307}
+    events = [dict(event, record_date=day + timedelta(days=1), trade_date=day + timedelta(days=2)),
+              event, dict(event, kind="rights"), dict(event, record_date=None),
+              dict(event, dividend=None, bonus=0.12345), dict(event, bonus=None), dict(event, trade_date=None),
+              dict(event, trade_date=date(2025, 7, 2), record_date=date(2025, 7, 1))]
+
+    def snapshot():
+        return {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in tmp_path.rglob("*") if p.is_file()}
+
+    before = snapshot()
+    for _ in range(2):
+        assert paper.preview_entitlements(tmp_path, "default", SYM, events) == [
+            {"quantity": 0, "cash": 0, "shares": 0}, {"quantity": 300, "cash": 16.5, "shares": 120},
+            None, None, {"quantity": 300, "cash": None, "shares": 37.035},
+            {"quantity": 300, "cash": 16.5, "shares": None}, None, None,
+        ]
+    assert paper.preview_entitlements(tmp_path, "other", SYM, [event]) == [
+        {"quantity": 100, "cash": 5.5, "shares": 40},
+    ]
+    assert paper.preview_entitlements(tmp_path, "default", "000001.SZ", [event]) == [
+        {"quantity": 0, "cash": 0, "shares": 0},
+    ]
+    assert snapshot() == before
+
+
+def test_preview_entitlements_replays_previous_adjustments(tmp_path):
+    _cap_account(tmp_path)
+    paper._append_fill(tmp_path, {"date": "2024-01-05", "symbol": SYM, "side": "buy", "qty": 100, "price": 10})
+    paper._append_fill(tmp_path, {"date": "2024-02-02", "symbol": SYM, "kind": "corp_action", "factor": 1.25})
+    event = {"kind": "dividend", "record_date": date(2025, 6, 25), "trade_date": date(2025, 6, 26),
+             "dividend": 27.673, "bonus": None}
+    assert paper.preview_entitlements(tmp_path, "default", SYM, [event]) == [
+        {"quantity": 125, "cash": 3459.125, "shares": None},
+    ]
+
+
+@pytest.mark.parametrize("bad", ["{", "[]", '{"symbol":"600519.SH"}',
+                                 '{"symbol":"600519.SH","date":"2025-06-04","side":"sell","qty":200,"price":5}',
+                                 '{"symbol":"600519.SH","date":"2025-06-04","side":"buy","qty":1.1,"price":5}',
+                                 '{"symbol":"600519.SH","date":"2025-06-04","kind":"corp_action","factor":false}',
+                                 '{"symbol":"600519.SH","date":"2025-06-04","kind":"corp_action","factor":true}',
+                                 '{"symbol":"600519.SH","date":"2025-06-04","kind":"corp_action","factor":NaN}'])
+def test_preview_entitlements_rejects_corrupt_ledger(tmp_path, bad):
+    _cap_account(tmp_path)
+    paper._append_fill(tmp_path, {"date": "2025-06-03", "symbol": SYM, "side": "buy", "qty": 100, "price": 10})
+    with paper._fills_path(tmp_path).open("a", encoding="utf-8") as stream:
+        stream.write(bad + "\n")
+    event = {"kind": "dividend", "record_date": date(2025, 6, 25), "trade_date": date(2025, 6, 26),
+             "dividend": 0.01, "bonus": None}
+    with pytest.raises(ValueError, match="台账"):
+        paper.preview_entitlements(tmp_path, "default", SYM, [event])
+
+
+def test_preview_entitlements_rejects_missing_or_invalid_account_without_creating_it(tmp_path):
+    for account_id in ("../demo", "missing"):
+        with pytest.raises(ValueError, match="账户"):
+            paper.preview_entitlements(tmp_path, account_id, SYM, [])
+    assert not list(tmp_path.iterdir())
+
+
+def test_settlement_does_not_change_holdings_from_ifind_price_factors(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.services.preferences.get_adj_factor_provider", lambda: "ifind")
+    monkeypatch.setattr("app.data_providers.custom.is_builtin", lambda _: True)
+    day = date(2026, 9, 24)
+    previous = day - timedelta(days=1)
+    _cap_account(tmp_path)
+    _write_daily(tmp_path, [(previous, 10.0, 10.0), (day, 8.0, 8.0)])
+    paper.create_order(tmp_path, SYM, "buy", qty=1000, order_type="close", ref_price=10.0)
+    paper.settle_day(tmp_path, previous.isoformat())
+    assert paper.load_positions(tmp_path)[SYM]["qty"] == 1000
+    replay_before = paper.replay_positions(tmp_path)
+
+    _write_factor(tmp_path, day, 1.25, provider="ifind:af2-price.v1")
+    result = paper.settle_day(tmp_path, day.isoformat())
+    assert result["corp_actions"] == 0
+    assert paper.settle_day(tmp_path, day.isoformat())["corp_actions"] == 0
+    assert paper.load_positions(tmp_path)[SYM]["qty"] == 1000
+    assert not [fill for fill in paper.load_fills(tmp_path) if fill.get("kind") == "corp_action"]
+    assert paper.replay_positions(tmp_path) == replay_before
+
+
+@pytest.mark.parametrize("factor_source", ["test", "ifind"])
+def test_corporate_action_adjusts_position_and_idempotent(tmp_path, monkeypatch, factor_source):
+    monkeypatch.setattr("app.services.preferences.get_adj_factor_provider", lambda: factor_source)
+    monkeypatch.setattr("app.data_providers.custom.is_builtin", lambda _: False)
     day = date(2026, 9, 24)
     _cap_account(tmp_path)
     _write_daily(tmp_path, [
@@ -333,7 +428,7 @@ def test_corporate_action_adjusts_position_and_idempotent(tmp_path, monkeypatch)
     paper.settle_day(tmp_path, (day - timedelta(days=1)).isoformat())
     assert paper.load_positions(tmp_path)[SYM]["qty"] == 1000
 
-    _write_factor(tmp_path, day, 1.25)
+    _write_factor(tmp_path, day, 1.25, provider=factor_source)
     paper.settle_day(tmp_path, day.isoformat())
     pos = paper.load_positions(tmp_path)[SYM]
     assert pos["qty"] == pytest.approx(1250)

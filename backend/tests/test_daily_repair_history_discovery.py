@@ -8,9 +8,10 @@ import polars as pl
 import pytest
 
 from app.indicators import pipeline
+from app.market_repository import DataStore, KlineRepository, daily_dirname, enriched_dirname
 from app.services import daily_health, data_integrity, integrity_check, kline_sync, preferences
 from app.services.pipeline_jobs import JobCancelledError
-from app.market_repository import DataStore, KlineRepository, daily_dirname, enriched_dirname
+from app.services.trading_day import CalendarRange
 
 OLD = date(2026, 8, 31)
 RECENT = date(2026, 10, 30)
@@ -35,7 +36,7 @@ def env(request, tmp_path, monkeypatch):
     asset, symbol, other = request.param
     monkeypatch.setattr(integrity_check, "cn_today", lambda: TODAY)
     monkeypatch.setattr(data_integrity, "cn_today", lambda: TODAY)
-    monkeypatch.setattr(data_integrity, "_trading_calendar", lambda: {OLD, RECENT, END})
+    monkeypatch.setattr(data_integrity, "trading_calendar", lambda start, end: CalendarRange(start, end, frozenset({OLD, RECENT, END})))
     monkeypatch.setattr(preferences, "load", lambda: {})
     repo = KlineRepository(DataStore(tmp_path))
     monkeypatch.setattr(repo, "get_instruments_asset", lambda _: pl.DataFrame())
@@ -145,7 +146,7 @@ def test_multiple_old_dates_are_added_to_the_same_retry_plan(env, monkeypatch):
     part = env.root / env.raw_dir / f"date={earlier}"
     part.mkdir()
     frame(earlier, [env.symbol], bad=True).write_parquet(part / "part.parquet")
-    monkeypatch.setattr(data_integrity, "_trading_calendar", lambda: {earlier, OLD, RECENT, END})
+    monkeypatch.setattr(data_integrity, "trading_calendar", lambda start, end: CalendarRange(start, end, frozenset({earlier, OLD, RECENT, END})))
     initial = report(env)
     with pytest.raises(ValueError, match="2026-08-28"):
         integrity_check.run_repair(env.repo, object(), initial["id"])

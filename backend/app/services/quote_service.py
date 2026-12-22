@@ -893,7 +893,7 @@ class QuoteService:
                     partial_assets.add("etf")
                     logger.warning("ETF 实时行情不完整，仅合并成功标的")
                 # 指数补充: A 股快照通常不含指数。插件可选实现
-                # get_realtime_indices(symbols) 用独立端点补拉 (如 fuyao 指数快照);
+                # get_realtime_indices(symbols) 用独立端点补拉指数快照;
                 # 未实现的源指数缓存为空, 由日K兜底接管。
                 replace_index_cache = True
                 fetch_indices = getattr(provider, "get_realtime_indices", None)
@@ -1164,7 +1164,7 @@ class QuoteService:
         ] if c in df.columns]
         if not keep or "symbol" not in keep:
             return pl.DataFrame()
-        # 整列 null = 数据源未提供该字段 (如 fuyao 的 turnover_rate/amplitude 显式置 None),
+        # 整列 null = 数据源未提供该字段 (部分源的 turnover_rate/amplitude 显式置 None),
         # 必须丢弃: 下游 compute_enriched_today 对这些列是「列存在即直接采用」,
         # 转发全空列会跳过回退计算, 当日换手/振幅将永远为空且每轮实时覆写自锁
         keep = [c for c in keep if c == "symbol" or df[c].null_count() < len(df)]

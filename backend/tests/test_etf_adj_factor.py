@@ -137,12 +137,12 @@ def test_sync_adj_factor_etf_custom_empty_does_not_fall_back(tmp_path, monkeypat
             assert asset_type == "etf"
             return empty
 
-    monkeypatch.setattr(kline_sync.preferences, "get_adj_factor_provider", lambda: "fuyao")
+    monkeypatch.setattr(kline_sync.preferences, "get_adj_factor_provider", lambda: "baostock")
 
     monkeypatch.setattr(
         custom,
         "provider_has_dataset",
-        lambda name, dataset: name == "fuyao" and dataset == "adj_factor",
+        lambda name, dataset: name == "baostock" and dataset == "adj_factor",
     )
     provider = _EmptyETF()
     monkeypatch.setattr(custom, "get_provider", lambda name: provider)

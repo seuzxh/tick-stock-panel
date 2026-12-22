@@ -45,6 +45,58 @@ def client(tmp_path, monkeypatch):
     preferences._invalidate_cache()
 
 
+def test_retired_routes_require_bundled_ifind_then_publish_together(client, monkeypatch):
+    from app import secrets_store
+
+    preferences.save(dict.fromkeys([
+        "realtime_data_provider", "daily_data_provider", "adj_factor_provider",
+        "financial_data_provider", "trading_calendar_provider",
+    ], " FuYao "))
+    secrets_store.save({"fuyao_api_key": "obsolete", "other": "keep"})
+    plugins = custom.list_plugins()
+    entry = {"name": "ifind", "origin": "external", "available": True, "datasets": ["financial", "adj_factor"]}
+    monkeypatch.setattr(custom, "list_plugins", lambda: [*plugins, entry])
+    preview = api.get_capability_matrix()["migration"]
+    assert preview["pending"] and any("iFinD" in s for s in preview["blockers"])
+    assert client.post(URL, json=_body()).status_code == 409
+    assert secrets_store.load()["fuyao_api_key"] == "obsolete"
+    entry["origin"] = "builtin"
+    preview = api.get_capability_matrix()["migration"]
+    assert not preview["blockers"]
+    target = preview["target"]
+    assert target["daily_data_provider"] == target["realtime_data_provider"] == "gxquotes"
+    assert target["adj_factor_provider"] == target["financial_data_provider"] == target["trading_calendar_provider"] == "ifind"
+    assert client.post(URL, json={"expected_revision": preview["revision"]}).status_code == 200
+    assert all(preferences.load()[key] == target[key] for key in (
+        "adj_factor_provider", "financial_data_provider", "trading_calendar_provider", "daily_data_provider",
+    ))
+    assert secrets_store.load() == {"other": "keep"}
+    assert not provider_routing.migration_pending()
+
+
+def test_calendar_only_upgrade_does_not_require_gateway_or_change_quotes(client, monkeypatch):
+    preferences.save({"provider_routes_version": 3, "trading_calendar_provider": "fuyao"})
+    plugins = custom.list_plugins()
+    monkeypatch.setattr(custom, "list_plugins", lambda: [*plugins, {
+        "name": "ifind", "origin": "builtin", "available": True, "datasets": ["financial", "adj_factor"],
+    }])
+    monkeypatch.setattr(gateway, "configured_gateway", lambda: ("", "none"))
+    assert not provider_routing.migration_pending()
+    assert client.post(URL, json=_body()).status_code == 200
+    gateway.probe.assert_not_called()
+    assert preferences.get_trading_calendar_provider() == "ifind"
+    assert preferences.load()["realtime_data_provider"] == "another"
+
+
+def test_calendar_only_preview_expires_after_explicit_choice(client):
+    preferences.save({"provider_routes_version": 3, "trading_calendar_provider": "fuyao"})
+    preview = api.get_capability_matrix()["migration"]
+    assert preview["pending"] and preview["target"]["trading_calendar_provider"] == "ifind"
+    preferences.save({"trading_calendar_provider": ""})
+    assert client.post(URL, json={"expected_revision": preview["revision"]}).status_code == 409
+    assert preferences.get_trading_calendar_provider() == ""
+
+
 def _sample(root: Path, *, etf=False, daily=True, partial=False):
     asset = "etf_" if etf else ""
     part = root / f"kline_{asset}minute/date=2026-12-04/part.parquet"

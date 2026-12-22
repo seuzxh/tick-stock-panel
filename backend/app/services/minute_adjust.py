@@ -37,7 +37,7 @@ from tivelo_data.legacy.minute_prices import (
     minute_dir as minute_dir,
 )
 
-from app.services.adj_factor_store import load_selected_factors
+from app.services.adj_factor_store import load_selected_factors, provider_identity
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +73,8 @@ def _load_factor_frames(
 
     返回空帧表示该资产类型无因子数据 (调用方按恒等处理)。
     """
+    if provider is not None:
+        provider = provider_identity(provider)
     table_dir = _factor_table_dir(data_dir, asset_type)
     # Offline replay uses its own archived files, independent of live routing.
     if provider is None:
@@ -172,7 +174,7 @@ def apply_minute_adjustment(
     if not cols or "datetime" not in df.columns:
         return df
     pairs = compute_ratio_pairs(df, data_dir, asset_type)
-    if pairs.is_empty() or pairs["_ratio"].min() >= 1.0 - 1e-12:
+    if pairs.is_empty() or pairs["_ratio"].eq(1.0).all():
         return df
     out = (
         df.with_columns(pl.col("datetime").dt.date().alias("_d"))

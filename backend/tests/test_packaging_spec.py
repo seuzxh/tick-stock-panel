@@ -6,12 +6,15 @@ app/extensions/loader.py 用 importlib.import_module + pkgutil.iter_modules 在
 锁定双声明契约: 
   - hiddenimports(collect_submodules) 进 PYZ —— 保 import_module 可导入; 
   - datas 落盘到 app/custom —— frozen 下 app.__path__ 解析到 _internal/app, 
-    保 pkgutil.iter_modules 可枚举(与 fuyao 插件同一处理方式)。
+    保 pkgutil.iter_modules 可枚举(与内置插件同一处理方式)。
 """
 
 import re
+from importlib import import_module
 from pathlib import Path
 from xml.etree import ElementTree
+
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SPEC_TEXT = (REPO_ROOT / "packaging" / "tsp.spec").read_text(encoding="utf-8")
@@ -31,14 +34,8 @@ def test_spec_carries_strategy_prompts_as_files():
     assert '(str(ROOT / "backend" / "app" / "strategy" / "prompts"), "app/strategy/prompts")' in SPEC_CODE
 
 
-def test_spec_declares_builtin_plugin_fuyao():
-    """fuyao 插件双声明不被回归 (同类动态发现问题, 见 spec 内注释)。"""
-    assert "app.plugins.fuyao.provider" in SPEC_CODE
-    assert "app/plugins/fuyao" in SPEC_CODE
-
-
 def test_spec_declares_builtin_plugin_tdx():
-    """tdx 插件双声明不被回归 (与 fuyao 同一处理方式; probe 子进程入口也要可导入)。"""
+    """tdx 插件双声明不被回归 (同类动态发现问题; probe 子进程入口也要可导入)。"""
     assert "app.plugins.tdxquant.provider" in SPEC_CODE
     assert "app.plugins.tdxquant.client" in SPEC_CODE
     assert "app.plugins.tdxquant.probe" in SPEC_CODE
@@ -111,3 +108,15 @@ def test_replacement_sources_are_checked_in_distribution():
     assert 'subprocess.run([executable, "--check-market-sources"]' in release
     docker = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
     assert ".venv/bin/python -m app.market_install_check" in docker
+
+
+
+def test_spec_carries_ifind_manifest_and_its_dynamic_entry():
+    relative = Path("app/plugins/ifind")
+    manifest_path = Path("backend") / relative / "plugin.yaml"
+    manifest = yaml.safe_load((REPO_ROOT / manifest_path).read_text(encoding="utf-8"))
+    source = " / ".join(f'"{part}"' for part in manifest_path.parts)
+    assert f'(str(ROOT / {source}), "{relative.as_posix()}")' in SPEC_CODE
+    module, entry = manifest["entry"].split(":")
+    assert f'"{module}"' in SPEC_CODE
+    assert callable(getattr(import_module(module), entry))

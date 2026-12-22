@@ -489,7 +489,6 @@ def test_routed_factor_permission_and_source_change(feed):
 @pytest.mark.parametrize(
     "name, module, variable",
     [
-        ("fuyao", "tivelo_data.fuyao_factors", "FUYAO_API_KEY"),
         ("tdxquant", "tivelo_data.tdx_factors", "TDXQUANT_API_KEY"),
     ],
 )
@@ -534,7 +533,7 @@ def _offline_bao_worker(task, events, cancel):
         _worker_entry(task, events, cancel)
 
 
-@pytest.mark.parametrize("factor_source", ["dividends", "fuyao", "tdxquant", "baostock"])
+@pytest.mark.parametrize("factor_source", ["dividends", "tdxquant", "baostock"])
 def test_different_daily_and_factor_sources_reach_both_free_views_through_workers(
     feed, monkeypatch, factor_source
 ):
@@ -564,7 +563,7 @@ def test_different_daily_and_factor_sources_reach_both_free_views_through_worker
         factors = bao_capture(bars)
         monkeypatch.setattr(worker, "_worker_entry", _offline_bao_worker)
         paths_expected = []
-    elif factor_source in ("fuyao", "tdxquant"):
+    elif factor_source == "tdxquant":
         from app.data_providers.custom.loader import load_bundled_manifest
         from app.services.engine_jobs.preparation import source_provider
 
@@ -572,33 +571,16 @@ def test_different_daily_and_factor_sources_reach_both_free_views_through_worker
             str(Path(__file__).resolve().parents[2] / "packages/tivelo-data/tests")
         )
         from stock_factor_fixture import (
-            DUMP,
-            OBJECT,
-            RAW,
-            STOCK,
-            parquet_bytes,
-            raw_bars,
             tdx_replies,
         )
 
-        if factor_source == "fuyao":
-            from tivelo_data.fuyao_daily import FuyaoDailyConfig as Config
-            from tivelo_data.fuyao_factors import FuyaoFactorProvider as Provider
+        from stock_history_fixture import install_tdx_transport
+        from tivelo_data.tdx_daily import TdxQuantDailyConfig as Config
+        from tivelo_data.tdx_factors import TdxQuantFactorProvider as Provider
 
-            from app.backtest import worker
-
-            monkeypatch.setenv("FUYAO_API_KEY", "local-fuyao-test")
-            monkeypatch.setenv("TIVELO_TEST_FUYAO_LOOPBACK", endpoint)
-            monkeypatch.setattr(worker, "_worker_entry", _loopback_fuyao_worker)
-            paths_expected.extend((DUMP, OBJECT, RAW))
-        else:
-            from stock_history_fixture import install_tdx_transport
-            from tivelo_data.tdx_daily import TdxQuantDailyConfig as Config
-            from tivelo_data.tdx_factors import TdxQuantFactorProvider as Provider
-
-            monkeypatch.setenv("TDXQUANT_API_KEY", "local-tdx-a")
-            log, data = install_tdx_transport(feed.store.data_dir, monkeypatch, {})
-            data.write_text(json.dumps(tdx_replies()))
+        monkeypatch.setenv("TDXQUANT_API_KEY", "local-tdx-a")
+        log, data = install_tdx_transport(feed.store.data_dir, monkeypatch, {})
+        data.write_text(json.dumps(tdx_replies()))
         load_bundled_manifest(factor_source)
     else:
         from app.api.settings import CustomSourceIn
@@ -629,7 +611,7 @@ def test_different_daily_and_factor_sources_reach_both_free_views_through_worker
         )
         loader.load_all(include_plugins=False)
     preferences.save({"adj_factor_provider": factor_source})
-    if factor_source in ("fuyao", "tdxquant"):
+    if factor_source == "tdxquant":
         hosted = source_provider(feed.store, factors)
         standalone = Provider(factors, Config())
         assert hosted.describe() == standalone.describe()
@@ -640,27 +622,6 @@ def test_different_daily_and_factor_sources_reach_both_free_views_through_worker
 
     def reply(path, params, headers):
         paths.append(path)
-        if factor_source == "fuyao":
-            if path == DUMP:
-                assert headers.get("x-api-key") == "local-fuyao-test"
-                return 200, {
-                    "code": 0,
-                    "data": {"presigned_url": endpoint + OBJECT + "?signature=fixture-signature"},
-                }
-            if path == OBJECT:
-                assert not headers.get("x-api-key")
-                return 200, parquet_bytes()
-            if path == RAW:
-                assert params["thscode"] == [STOCK] and params["adjust"] == ["none"]
-                return 200, {
-                    "code": 0,
-                    "data": {
-                        "thscode": STOCK,
-                        "interval": "1d",
-                        "adjust": "none",
-                        "item": raw_bars(),
-                    },
-                }
         if path == "/events":
             assert not headers.get("x-api-key")
             return 200, {
@@ -782,6 +743,7 @@ def test_missing_plugin_and_retired_input_never_open_in_a_frozen_capture(feed):
     assert preferences.get_daily_data_provider() == "temporarily_missing_plugin"
     for expected, code in (
         ("tickflow", ErrorCode.SOURCE_UNAVAILABLE),
+        ("fuyao", ErrorCode.SOURCE_UNAVAILABLE),
         ("other", ErrorCode.DATA_CONFLICT),
         ("temporarily_missing_plugin", ErrorCode.SOURCE_UNAVAILABLE),
     ):
@@ -790,6 +752,12 @@ def test_missing_plugin_and_retired_input_never_open_in_a_frozen_capture(feed):
                 feed.store, routed().model_copy(update={"expected_provider": expected})
             )
         assert error.value.code == code
+        with pytest.raises(TiveloError) as factor_error:
+            open_factor_source(
+                feed.store, factor_input(routed()).model_copy(update={"expected_provider": expected})
+            )
+        # 未显式选择因子源时, 退役源与其他输入都在打开连接前 fail-closed。
+        assert factor_error.value.code == ErrorCode.SOURCE_UNAVAILABLE
     assert not feed.calls
 
 
@@ -1101,26 +1069,7 @@ def test_source_change_and_cancellation_before_network(feed):
     assert error.value.code == ErrorCode.DATA_CONFLICT
     assert not feed.calls
 
-
-def _loopback_fuyao_worker(task, events, cancel):
-    from unittest.mock import patch
-
-    from tivelo_data.legacy.fuyao_history import BASE_URL
-
-    from app.backtest.worker import _worker_entry
-
-    client = httpx.Client
-
-    def local_client(*args, **kwargs):
-        if kwargs.get("base_url") == BASE_URL:
-            kwargs["base_url"] = os.environ["TIVELO_TEST_FUYAO_LOOPBACK"]
-        return client(*args, **kwargs)
-
-    with patch.object(httpx, "Client", local_client):
-        _worker_entry(task, events, cancel)
-
-
-@pytest.mark.parametrize("source_name", ["desk", "fuyao", "tdxquant", "gxquotes"])
+@pytest.mark.parametrize("source_name", ["desk", "tdxquant", "gxquotes"])
 def test_capture_through_api_spawn_and_export(feed, monkeypatch, source_name):
     import app.services.heavy_job_limiter as limiter
 
@@ -1149,59 +1098,29 @@ def test_capture_through_api_spawn_and_export(feed, monkeypatch, source_name):
         assert installed["active"] == "1.0.0" and installed["pending"] == "2.0.0"
     elif source_name == "gxquotes":
         spec = gx_capture(feed, monkeypatch)
-    elif source_name in ("fuyao", "tdxquant"):
+    elif source_name == "tdxquant":
         from app.data_providers.custom.loader import load_bundled_manifest
         from app.services.engine_jobs.preparation import source_provider
 
-        if source_name == "fuyao":
-            from tivelo_data.fuyao_daily import FuyaoDailyConfig as Config
-            from tivelo_data.fuyao_daily import FuyaoDailyProvider as Provider
+        from tivelo_data.tdx_daily import TdxQuantDailyConfig as Config
+        from tivelo_data.tdx_daily import TdxQuantDailyProvider as Provider
 
-            from app.backtest import worker
+        monkeypatch.syspath_prepend(
+            str(Path(__file__).resolve().parents[2] / "packages/tivelo-data/tests")
+        )
+        from stock_history_fixture import install_tdx_transport
 
-            monkeypatch.setenv("FUYAO_API_KEY", "local-fuyao-test")
-            monkeypatch.setenv("TIVELO_TEST_FUYAO_LOOPBACK", feed.cfg["url"].removesuffix("/bars"))
-            monkeypatch.setattr(worker, "_worker_entry", _loopback_fuyao_worker)
-            feed.sdk_data = {
-                "interval": "1d",
-                "adjust": "none",
-                "item": [
-                    {
-                        "thscode": "600000.SH",
-                        "item": [
-                            {
-                                "date_ms": 1751299200000,
-                                "open_price": 10,
-                                "high_price": 11,
-                                "low_price": 9,
-                                "close_price": 10.5,
-                                "volume": 1207,
-                                "turnover": 12673.5001,
-                            }
-                        ],
-                    }
-                ],
-            }
-        else:
-            from tivelo_data.tdx_daily import TdxQuantDailyConfig as Config
-            from tivelo_data.tdx_daily import TdxQuantDailyProvider as Provider
-
-            monkeypatch.syspath_prepend(
-                str(Path(__file__).resolve().parents[2] / "packages/tivelo-data/tests")
-            )
-            from stock_history_fixture import install_tdx_transport
-
-            monkeypatch.setenv("TDXQUANT_API_KEY", "local-tdx-a")
-            columns = {
-                "Date": [20250701],
-                "Open": [10],
-                "High": [11],
-                "Low": [9],
-                "Close": [10.5],
-                "Volume": [1207],
-                "Amount": [1.26735001],
-            }
-            tdx_log, _ = install_tdx_transport(feed.store.data_dir, monkeypatch, columns)
+        monkeypatch.setenv("TDXQUANT_API_KEY", "local-tdx-a")
+        columns = {
+            "Date": [20250701],
+            "Open": [10],
+            "High": [11],
+            "Low": [9],
+            "Close": [10.5],
+            "Volume": [1207],
+            "Amount": [1.26735001],
+        }
+        tdx_log, _ = install_tdx_transport(feed.store.data_dir, monkeypatch, columns)
         load_bundled_manifest(source_name)
         preferences.save({"daily_data_provider": source_name})
         spec = spec.model_copy(update={"expected_provider": source_name})
@@ -1257,7 +1176,7 @@ def test_capture_through_api_spawn_and_export(feed, monkeypatch, source_name):
                 )
                 assert len(prices) == 1 and prices[0].volume == expected_volume
                 assert prices[0].source_id == source_name
-                if source_name in ("fuyao", "tdxquant"):
+                if source_name == "tdxquant":
                     assert prices[0].turnover == Decimal("12673.5001")
             assert (
                 json.loads((feed.store.path(info["path"]) / "bundle.json").read_bytes())[

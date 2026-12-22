@@ -229,25 +229,24 @@ CLI 在请求时读取 `auth.token_env` 指定的环境变量。库调用可构�
 
 `plan`、`sync`、`import-jsonl` 支持可选 `--coverage coverage.json`，内容为公共 `Coverage` 模型；库入口为 `JSONLinesProvider(..., coverage=coverage)`。声明进入来源配置摘要，并核对查询标的、行数及完整状态，改变声明会改变计划。明确的空公司行为报告必须记录对应标的和 `no_events`；不提供报告时，空文件保持未证明覆盖的状态。导入声明不构成平台对供应商历史真实性的认证，`source_response` 也不等于交易日历完整性验证。
 
-### 扶摇和通达信的独立日线接入
+### 通达信的独立日线接入
 
-沿用上文的 `capture.json`，将 `expected_provider` 设为 `fuyao` 或 `tdxquant`。使用沪深股票代码、对应交易所、明确的日历版本及完整北京时间自然日。以下两种来源可以各自安装。现场凭据由操作者配置在指定环境变量中，计划和样例只使用变量名。
+沿用上文的 `capture.json`，将 `expected_provider` 设为 `tdxquant`。使用沪深股票代码、对应交易所、明确的日历版本及完整北京时间自然日。现场凭据由操作者配置在指定环境变量中，计划和样例只使用变量名。
 
 | 来源 | 安装配置 | `source.json` 示例 | 一次实际请求 |
 | --- | --- | --- | --- |
-| 扶摇 | `tivelo-data[cn-fuyao]` | `{"credential_ref":"FUYAO_API_KEY","rpm":120}` | 每批最多十只，显式请求 `1d/none` 并核对响应。缺少某个分组时单独向同一供应商补查，显式空分组直接记入覆盖缺口。 |
 | 通达信 | `tivelo-data[cn-tdxquant]` | `{"credential_ref":"TDXQUANT_API_KEY","rpm":60,"timeout_seconds":45}` | 单只、按结束日期和交易日数量取 `1d/none`。每次同步使用独立 SDK 进程和临时配置目录，只发送本次要求的历史请求。 |
 
-以扶摇为例，下面的第一条命令可以离线生成计划。第二条命令实际访问供应商服务。独立 CLI 的 `plan-tdxquant`、`import-tdxquant` 使用相同参数。需要单独的候选版本供校验和发布时，使用 `sync-fuyao` 或 `sync-tdxquant`。
+下面的第一条命令可以离线生成计划。第二条命令实际访问供应商服务。独立 CLI 的 `plan-tdxquant`、`import-tdxquant` 使用相同参数。需要单独的候选版本供校验和发布时，使用 `sync-tdxquant`。
 
 ```sh
-tivelo-data --root ./lake plan-fuyao --capture capture.json --source source.json > fuyao-plan.json
-tivelo-data --root ./lake import-fuyao --capture capture.json --source source.json --locked-plan fuyao-plan.json
+tivelo-data --root ./lake plan-tdxquant --capture capture.json --source source.json > tdxquant-plan.json
+tivelo-data --root ./lake import-tdxquant --capture capture.json --source source.json --locked-plan tdxquant-plan.json
 ```
 
-扶摇默认使用官方 HTTPS 服务。独立部署可通过 `endpoint` 指定自己的 HTTPS 来源或本机 HTTP 测试服务，同时为该来源指定独立的凭据变量。TSP 使用已选日线路由和对应供应商的已配置 Key。通达信由可选依赖安装厂商 SDK 1.2.2，研究进程按次复制运行所需文件并在结束时清理。Tivelo 的公开发行包只包含适配代码。
+通达信由可选依赖安装厂商 SDK 1.2.2，研究进程按次复制运行所需文件并在结束时清理。Tivelo 的公开发行包只包含适配代码。
 
-两家源的成交量均按**股**归档，保留不足一手的余数。扶摇成交额直接计为人民币元，通达信的万元成交额乘以 10,000。无交易、缺少一个交易日、账号无权限、限频、响应格式错误分别进入覆盖报告或结构化错误。SDK 版本、适配器发行信息、绑定与日历摘要进入锁定计划。新版本不能直接执行旧的采集计划，已经发布的快照可以继续按原摘要读取。
+成交量按**股**归档，保留不足一手的余数；通达信的万元成交额乘以 10,000。无交易、缺少一个交易日、账号无权限、限频、响应格式错误分别进入覆盖报告或结构化错误。SDK 版本、适配器发行信息、绑定与日历摘要进入锁定计划。新版本不能直接执行旧的采集计划，已经发布的快照可以继续按原摘要读取。
 
 这两条接入已覆盖沪深股票原始日线。实时、盘口、分钟、财务、除权等能力仍按每个 TSP v1 插件自己的清单提供。历史日线采集保存实际观察时刻，归类为 `latest_reconstruction`。严格历史回测要求有证据的历史可知时间。
 
@@ -378,7 +377,7 @@ with PortableSnapshotReader(bundle_dir) as reader:
 
 ### 从数据源直接采集沪深除权因子
 
-独立 Data 支持三类沪深股票因子来源。声明事件口径的 HTTP 源提供逐次比率，扶摇和通达信提供分红送配明细，引擎用同源的不复权日线推导逐次比率。
+独立 Data 支持两类沪深股票因子来源。声明事件口径的 HTTP 源提供逐次比率，通达信提供分红送配明细，引擎用同源的不复权日线推导逐次比率。
 
 使用 `tivelo-data[cn-http]` 时，在示例目录启动本地合成行情服务，然后在另一终端的同一目录执行采集。端口可通过 `serve.py --port` 调整，同时修改 YAML 中的地址。[本地服务](examples/cn-stock-factors/serve.py) · [数据源 YAML](examples/cn-stock-factors/source.yaml) · [采集请求](examples/cn-stock-factors/capture.json)
 
@@ -397,20 +396,18 @@ HTTP 口径 `cn.equity.ex-factor.events.v1` 要求每次请求完整返回所给
 
 快照将这些结果记为 `latest_reconstruction`。因子从完成覆盖该股票的请求时起可见。再次采集供应商修订值会生成新版本，已发布的快照保留原观察。用严格历史策略重现当时决策时，需要提供带历史可知时间与修订记录的来源。[工作台组合快照](../../docs/development/engine-platform/workbench-research-jobs.md#分别选择日线和除权因子来源)
 
-#### 从扶摇与通达信重建分红送配因子
+#### 从通达信重建分红送配因子
 
-复用上方的 [capture.json](examples/cn-stock-factors/capture.json)，按所选供应商调整 `expected_provider`、证券及日期。连接配置与原始日线共用，默认使用 `FUYAO_API_KEY` 或 `TDXQUANT_API_KEY`。在示例目录执行下列命令可离线生成扶摇计划，最后一条命令会使用所配置的账号取数。
+复用上方的 [capture.json](examples/cn-stock-factors/capture.json)，将 `expected_provider` 调整为 `tdxquant`、证券及日期按需修改。连接配置与原始日线共用，默认使用 `TDXQUANT_API_KEY`。在示例目录执行下列命令可离线生成计划，最后一条命令会使用所配置的账号取数。
 
 ```sh
-python -c 'import json; from pathlib import Path; p=json.loads(Path("capture.json").read_text()); p["expected_provider"]="fuyao"; Path("fuyao-capture.json").write_text(json.dumps(p))'
-echo '{}' > fuyao-source.json
-tivelo-data --root ./research-data plan-fuyao-factors --source fuyao-source.json --capture fuyao-capture.json > fuyao-plan.json
-tivelo-data --root ./research-data import-fuyao-factors --source fuyao-source.json --capture fuyao-capture.json --locked-plan fuyao-plan.json
+echo '{}' > tdxquant-source.json
+tivelo-data --root ./research-data plan-tdxquant-factors --source tdxquant-source.json --capture capture.json > tdxquant-plan.json
+tivelo-data --root ./research-data import-tdxquant-factors --source tdxquant-source.json --capture capture.json --locked-plan tdxquant-plan.json
 ```
 
 | 来源 | 独立安装与命令 | 单位、范围及核验 |
 | --- | --- | --- |
-| 扶摇 | `tivelo-data[cn-fuyao]`，`plan-fuyao-factors`、`sync-fuyao-factors`、`import-fuyao-factors` | 每次采集读取一份注明发布日期的全市场 Parquet。现金、送股和配股数量按每股，配股价按元。文件中的货币与证券都要匹配，日期按上海时区解释。请求末日超出文件发布日期会返回覆盖错误。全文件未出现某只股票时，再用单股接口区分已确认无事件和未知标的。因子修订标识含发布日期与文件 SHA-256。[全市场字段](https://fuyao.aicubes.cn/docs/api-reference/market-dumps/) · [单股事件](https://fuyao.aicubes.cn/docs/api-reference/corporate-actions/) |
 | 通达信 | `tivelo-data[cn-tdxquant]`，`plan-tdxquant-factors`、`sync-tdxquant-factors`、`import-tdxquant-factors` | 把请求来源改为 `tdxquant`。SDK 1.2.2 在同一隔离进程内按只取得事件和原始日 K。每十股的现金、送股和配股数量除以 10，配股价直接按元。原生服务越过所给日期时，再按请求区间筛选。权限及限频失败保留错误码。[通达信 SDK](https://help.tdx.com.cn/quant/docs/markdown/mindoc-1hjbgqpdhv114.html) |
 
 设前一个实际交易日收盘价为 P，每股现金为 D，每股送股为 S，每股配股为 R、配股价为 K。同一除权日合并各笔明细后，参考价为 `(P − ΣD + Σ(R×K)) / (1 + ΣS + ΣR)`，使用精确分数计算并按四舍五入取到分。逐次因子为 P 除以参考价，按十进制保留 12 位小数，恰好居中时取偶数。同日重复的相同明细会报冲突。前一笔成交与除权当日的原始收盘都要存在。系统会在有需要时向前补取行情。缺价返回 `DATA_COVERAGE_INSUFFICIENT`，除权日收盘超出兼容自检范围返回 `DATA_CONFLICT`，错误信息带证券和除权日。

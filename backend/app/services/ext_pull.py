@@ -244,7 +244,7 @@ def _apply_auth(config_id: str, auth: dict | None, url: str, headers: dict[str, 
     避免不带凭据请求被服务端记成无效调用。返回 (可能追加了参数的) url。
 
     auth.key_ref: 复用已有凭据而非本表专属 Key。值为 secrets.json 的字段名
-    (如 "fuyao_api_key"), 环境变量兜底取该名的大写形式。同一数据源被行情插件
+    (如 "ifind_api_key"), 环境变量兜底取该名的大写形式。同一数据源被行情插件
     与扩展表共用时, 用户只需在一处填 Key。
     """
     from urllib.parse import quote
@@ -258,6 +258,10 @@ def _apply_auth(config_id: str, auth: dict | None, url: str, headers: dict[str, 
         return url
     key_ref = str((auth or {}).get("key_ref") or "").strip()
     if key_ref:
+        from app.services.legacy_market import RETIRED_SECRETS
+
+        if key_ref.casefold() in RETIRED_SECRETS:
+            raise ValueError("扩展数据源凭据已停用，请重新配置鉴权")
         key = secrets_store.get_env_backed_secret(key_ref, key_ref.upper())
         if not key:
             raise ValueError(
@@ -336,6 +340,10 @@ async def _request_json(
         url = url_override
     else:
         url = _with_date_param(pull.url, pull.date_param, day, pull.date_format) if day else pull.url
+    from app.services.legacy_market import is_retired_url
+
+    if is_retired_url(url) or is_retired_url((getattr(pull, "fanout", None) or {}).get("url", "")):
+        raise ValueError("扩展数据源地址已停用，请更换拉取配置")
     if extra_params:
         url = _append_query_params(url, extra_params)
     # 每配置超时 (PullConfig.timeout_seconds, 默认 30 与历史行为一致);
@@ -800,7 +808,7 @@ async def _backfill_history(
                     fetched += 1
         except httpx.HTTPStatusError as e:
             if _status_code(e) == 404:
-                # 接口契约 (/exports、/fuyao-rank): 该日无快照
+                # 接口契约 (/exports 等): 该日无快照
                 # 返回 404 —— 视为该日无数据跳过, 不计入失败
                 empty += 1
             elif _status_code(e) != 429:

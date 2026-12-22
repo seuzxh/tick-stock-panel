@@ -180,7 +180,7 @@ def test_custom_index_daily_via_get_daily_only_provider(harness):
 
 
 def test_custom_provider_stock_only_does_not_fall_back(harness):
-    """源对 asset_type=index 空手而归 (fuyao/tdxquant/amber 均如此) → 保留原数据。"""
+    """源对 asset_type=index 空手而归 (部分源均如此) → 保留原数据。"""
     provider = _FakeProvider(frames=[])
     _route(harness, provider)
     repo = _FakeRepo(harness.tmp_path)

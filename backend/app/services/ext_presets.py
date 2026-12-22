@@ -1,27 +1,22 @@
 """内置扩展数据预设 — 概念/行业。
 
 设计原则:
-  - 出厂即写【完整可用的拉取配置】(URL / 鉴权 / 两级请求配方), 不是空壳。
-    这样「数据」页展开表 → 拉取 就能看到一份真实可跑的配方, 照抄即可接入
-    自有源; 也免去"点获取按钮才拉"的隐藏路径。
-  - 扩展数据通用逻辑零改动 (ExtConfig / fetch_and_ingest / API / 前端均不动):
-    概念/行业所需的「目录 → 逐条目」形态由 PullConfig.fanout 声明式表达,
-    通用引擎 (ext_fanout) 执行, 无按 id 的特例分支。
+  - 出厂即写【完整可用的采集配置】: 两张表均绑定内置 ifind.boards 采集器
+    (ExtCollector), 复用 ext_data 同一套 PullScheduler 调度与 Parquet 存储,
+    不再内嵌任何供应商 HTTP URL / 鉴权配方。
   - 「只播种一次」: 预设仅在首次安装 (ext_data 下无播种标记) 时创建;
     之后缺失 = 用户删除过, 重启不复活 (用户可能已接自有概念/行业源,
     复活会叠加每日重复拉取)。标记独立于表目录, 删表不会误清。
   - 「已存在则跳过」: 绝不覆盖用户已有配置与数据, 老用户零影响。
-  - 出厂值变更时定向迁移: 仅当现有配置的 pull 精确命中历代出厂值时整体替换,
-    用户自定义过的一律不碰 (见 _RETIRED_FACTORY_PULLS)。迁移不受播种标记
-    限制 — 存活表的出厂配方升级必须继续送达。
+  - 出厂值变更时定向迁移: 仅当现有配置的 pull 命中历代出厂值 (空壳、旧
+    旧版 HTTP 配方、早期种子源) 时整体替换为当前采集器配方, 并保留用户的
+    启用状态与调度时刻; 用户自定义过的一律不碰。迁移不受播种标记限制 —
+    存活表的出厂配方升级必须继续送达。
   - 拉取失败只记 warning, 不阻断启动 (保持「没数据也能跑」)。
 
-数据来源 (概念/行业共用 fuyao 同花顺指数接口):
-  - 板块清单: /api/a-share-index/catalog/ths-index-list (tag=cn_concept / industry)
-  - 板块成分: /api/a-share-index/constituents/ths-stock-list (单板块一次)
-  接口方向为「板块→股票」, fanout 反转为「股票→板块名清单」。
-  鉴权复用 fuyao 行情插件同一凭据 (auth.key_ref = fuyao_api_key), 用户只需
-  在一处填 Key。全量约 390+320 次成分股调用, 8 并发可承受。
+数据来源: iFinD 同花顺二级行业与概念指数标签, 由内置扩展采集器
+  ifind.boards 生成 (见 app/plugins/ifind/boards.py), 凭据复用 iFinD
+  refresh token。旧同花顺指数 HTTP 配方仅保留指纹用于存量配置识别。
 
 接入点: app.main.lifespan → ensure_builtin_presets(store.data_dir)
 """
@@ -40,36 +35,115 @@ from app.services.fs_utils import atomic_write_text
 
 logger = logging.getLogger(__name__)
 
-# fuyao 同花顺指数接口 (鉴权 X-api-key, 信封 {code, message, data:{item:[...]}})
-_FUYAO_BASE = "https://fuyao.aicubes.cn"
-_FUYAO_CATALOG_PATH = "/api/a-share-index/catalog/ths-index-list"
-_FUYAO_CONSTITUENTS_PATH = "/api/a-share-index/constituents/ths-stock-list"
-# 成分股逐板块拉取: 全量 710 次调用, 8 并发 + 单板块失败重试 1 次 (实测无 429)
-_FUYAO_CONCURRENCY = 8
-_FUYAO_TIMEOUT_S = 20.0
-_FUYAO_BOARD_RETRIES = 1
-# 复用 fuyao 行情插件的凭据 (secrets.json: fuyao_api_key / 环境变量 FUYAO_API_KEY)
-_FUYAO_KEY_REF = "fuyao_api_key"
+# 内置 iFinD 板块采集器 (app/plugins/ifind/boards.py 注册)。
+_BOARD_COLLECTOR = "ifind.boards"
+_BOARD_TIMEOUT_S = 120
+
+# 历代出厂 HTTP 源 — 仅保留 URL 指纹用于识别存量出厂配置, 不再发起请求。
+_LEGACY_FUYAO_HOST = "fuyao.aicubes.cn"
+_LEGACY_SEED_URLS = (
+    "https://shy313.com/api/plugins/market_flow/exports/ths-concepts",
+    "https://shy313.com/api/plugins/market_flow/exports/ths-industries",
+)
 
 _PRESET_IDS = ("ext_gn_ths", "ext_hy_ths")
 
 # 播种标记: 出厂预设只在标记缺失 (首次安装/老库首次升级到播种机制) 时创建。
 _SEED_MARKER = ".builtin_presets_seeded"
 
+# 预设 id → ifind.boards 采集器的板块类型参数。
+_BOARD_TYPES = {"ext_gn_ths": "concept", "ext_hy_ths": "industry"}
+
+# 退役同花顺指数接口的路径与固定配方参数 (仅用于存量配置指纹识别)。
+_FUYAO_CATALOG_PATH = "/api/a-share-index/catalog/ths-index-list"
+_FUYAO_CONSTITUENTS_PATH = "/api/a-share-index/constituents/ths-stock-list"
+_FUYAO_CONCURRENCY = 8
+_FUYAO_TIMEOUT_S = 20
+_FUYAO_BOARD_RETRIES = 1
+
+# 配方指纹比对时排除的运行时/调度字段 (允许用户调整, 不影响出厂身份)。
+_RECIPE_NON_FIELDS = (
+    "enabled", "schedule_minutes", "schedule_seconds", "schedule_time",
+    "schedule_period", "schedule_day", "schedule_trading_only",
+    "last_run", "last_status", "last_message", "last_rows", "next_run",
+    "time_window_start", "time_window_end",
+)
+
 
 # ---------------------------------------------------------------------------
-# 预设定义: 字段结构 + 完整拉取配方
+# 预设定义: 字段结构 + 采集器配方
 # ---------------------------------------------------------------------------
 
-def _fuyao_auth() -> dict:
-    """fuyao 鉴权: X-api-key 头, 凭据复用行情插件的 fuyao_api_key。"""
-    return {"type": "header", "header": "X-api-key", "key_ref": _FUYAO_KEY_REF}
+
+def _board_pull(board_type: str) -> PullConfig:
+    """绑定 ifind.boards 采集器的拉取配置 (与 url 型 pull 二选一)。"""
+    return PullConfig(
+        url="",
+        collector=_BOARD_COLLECTOR,
+        collector_params={"board_type": board_type},
+        schedule_minutes=1440,
+        enabled=True,
+        timeout_seconds=_BOARD_TIMEOUT_S,
+    )
+
+
+def _legacy_fuyao_pull(config_id: str) -> PullConfig:
+    """重建退役前的两级 HTTP 出厂配方，仅用于指纹识别。"""
+    is_concept = config_id == "ext_gn_ths"
+    tag = "cn_concept" if is_concept else "industry"
+    value_col = "所属概念" if is_concept else "所属同花顺行业"
+    return PullConfig(
+        url=f"https://{_LEGACY_FUYAO_HOST}{_FUYAO_CATALOG_PATH}?tag={tag}",
+        method="GET",
+        response_path="data.item",
+        auth={"type": "header", "header": "X-api-key", "key_ref": "fuyao_api_key"},
+        timeout_seconds=_FUYAO_TIMEOUT_S,
+        schedule_minutes=1440,
+        enabled=True,
+        fanout={
+            "url": f"https://{_LEGACY_FUYAO_HOST}{_FUYAO_CONSTITUENTS_PATH}",
+            "param": "thscode",
+            "id_field": "thscode",
+            "label_field": "name",
+            "items_path": "data.item",
+            "member_id_field": "thscode",
+            "member_label_field": "name",
+            "symbol_col": "股票代码",
+            "name_col": "股票简称",
+            "value_col": value_col,
+            "separator": ";" if is_concept else "-",
+            "concurrency": _FUYAO_CONCURRENCY,
+            "retries": _FUYAO_BOARD_RETRIES,
+        },
+    )
+
+
+def _pull_recipe(pull: PullConfig) -> dict:
+    """剔除运行时/调度字段后的配方指纹 (JSON 可序列化, 键序固定)。"""
+    return {
+        key: value
+        for key, value in pull.to_dict().items()
+        if key not in _RECIPE_NON_FIELDS
+    }
+
+
+def is_legacy_factory_recipe_dict(config_id: str, raw_pull: dict) -> bool:
+    """基于原始 config.json 的 pull 字典做严格出厂指纹比对。
+
+    不经过 PullConfig 归一化, 保留 since_param/future 等扩展键; 用户新增或
+    修改任何配方键都会使指纹失配, 从而被迁移工具保留而非覆盖。
+    """
+    if not isinstance(raw_pull, dict) or raw_pull.get("collector"):
+        return False
+    baseline = _pull_recipe(_legacy_fuyao_pull(config_id))
+    actual = {key: value for key, value in raw_pull.items() if key not in _RECIPE_NON_FIELDS}
+    return actual == baseline
 
 
 def _concept_preset() -> ExtConfig:
     """扩展概念 (ext_gn_ths)。
 
-    两级拉取: 板块目录 (tag=cn_concept) → 逐板块成分股, 反转为
+    由 ifind.boards 采集器按股票目录生成同花顺概念指数标签, 反转为
     「股票 → 所属概念」, 多个概念以分号拼接。
     输出 schema: 股票代码 / 股票简称 / 所属概念 / symbol / code
     """
@@ -84,40 +158,17 @@ def _concept_preset() -> ExtConfig:
             ExtField("股票简称", "string", "股票简称"),
             ExtField("所属概念", "string", "所属概念"),
         ],
-        description="同花顺概念分类 (fuyao 同花顺指数接口; 拉取配方见「拉取」页, 可照抄接自有源)",
+        description="同花顺概念分类 (iFinD 概念指数标签, 由 ifind.boards 采集器生成)",
         symbol_map={"type": "mapped", "col": "股票代码"},
         code_map={"type": "computed", "from": "symbol", "method": "strip_exchange"},
-        pull=PullConfig(
-            url=f"{_FUYAO_BASE}{_FUYAO_CATALOG_PATH}?tag=cn_concept",
-            method="GET",
-            response_path="data.item",
-            auth=_fuyao_auth(),
-            timeout_seconds=int(_FUYAO_TIMEOUT_S),
-            schedule_minutes=1440,
-            enabled=True,
-            fanout={
-                "url": f"{_FUYAO_BASE}{_FUYAO_CONSTITUENTS_PATH}",
-                "param": "thscode",
-                "id_field": "thscode",
-                "label_field": "name",
-                "items_path": "data.item",
-                "member_id_field": "thscode",
-                "member_label_field": "name",
-                "symbol_col": "股票代码",
-                "name_col": "股票简称",
-                "value_col": "所属概念",
-                "separator": ";",
-                "concurrency": _FUYAO_CONCURRENCY,
-                "retries": _FUYAO_BOARD_RETRIES,
-            },
-        ),
+        pull=_board_pull(_BOARD_TYPES["ext_gn_ths"]),
     )
 
 
 def _industry_preset() -> ExtConfig:
     """扩展行业 (ext_hy_ths)。
 
-    fuyao 为扁平板块清单, 无一/二/三级层级路径, 单级粒度。
+    由 ifind.boards 采集器生成同花顺二级行业标签, 多级行业以 "-" 拼接。
     输出 schema: 股票代码 / 股票简称 / 所属同花顺行业 / symbol / code
     """
     return ExtConfig(
@@ -131,33 +182,10 @@ def _industry_preset() -> ExtConfig:
             ExtField("股票简称", "string", "股票简称"),
             ExtField("所属同花顺行业", "string", "所属同花顺行业"),
         ],
-        description="同花顺行业分类 (fuyao 同花顺指数接口, 扁平板块无层级; 拉取配方见「拉取」页)",
+        description="同花顺行业分类 (iFinD 二级行业标签, 由 ifind.boards 采集器生成)",
         symbol_map={"type": "mapped", "col": "股票代码"},
         code_map={"type": "computed", "from": "symbol", "method": "strip_exchange"},
-        pull=PullConfig(
-            url=f"{_FUYAO_BASE}{_FUYAO_CATALOG_PATH}?tag=industry",
-            method="GET",
-            response_path="data.item",
-            auth=_fuyao_auth(),
-            timeout_seconds=int(_FUYAO_TIMEOUT_S),
-            schedule_minutes=1440,
-            enabled=True,
-            fanout={
-                "url": f"{_FUYAO_BASE}{_FUYAO_CONSTITUENTS_PATH}",
-                "param": "thscode",
-                "id_field": "thscode",
-                "label_field": "name",
-                "items_path": "data.item",
-                "member_id_field": "thscode",
-                "member_label_field": "name",
-                "symbol_col": "股票代码",
-                "name_col": "股票简称",
-                "value_col": "所属同花顺行业",
-                "separator": "-",
-                "concurrency": _FUYAO_CONCURRENCY,
-                "retries": _FUYAO_BOARD_RETRIES,
-            },
-        ),
+        pull=_board_pull(_BOARD_TYPES["ext_hy_ths"]),
     )
 
 
@@ -173,18 +201,15 @@ def get_preset(config_id: str) -> ExtConfig | None:
     return None
 
 
-# 历代出厂 pull 配方指纹 — 仅比对 url + fanout 是否存在, 命中即视为未改过的出厂值。
-# 换源/改配方后, 老用户的出厂配置需要整体替换为新配方; 用户自己填过 URL 的不动。
-_RETIRED_FACTORY_PULLS: dict[str, tuple[dict, ...]] = {
+# 早期只有 URL 的出厂配方也必须核对完整参数。
+_RETIRED_FACTORY_PULLS: dict[str, tuple[str, ...]] = {
     "ext_gn_ths": (
-        # 换源前的自维护种子源
-        {"url": "https://shy313.com/api/plugins/market_flow/exports/ths-concepts"},
-        # 过渡期的 fuyao 目录标记 (无 fanout, 拉不到成分股)
-        {"url": f"{_FUYAO_BASE}{_FUYAO_CATALOG_PATH}?tag=cn_concept"},
+        "https://shy313.com/api/plugins/market_flow/exports/ths-concepts",
+        f"https://{_LEGACY_FUYAO_HOST}/api/a-share-index/catalog/ths-index-list?tag=cn_concept",
     ),
     "ext_hy_ths": (
-        {"url": "https://shy313.com/api/plugins/market_flow/exports/ths-industries"},
-        {"url": f"{_FUYAO_BASE}{_FUYAO_CATALOG_PATH}?tag=industry"},
+        "https://shy313.com/api/plugins/market_flow/exports/ths-industries",
+        f"https://{_LEGACY_FUYAO_HOST}/api/a-share-index/catalog/ths-index-list?tag=industry",
     ),
 }
 # 出厂 description 前缀 (历代文案) — 命中则同步为当前文案, 用户自定义描述不动
@@ -194,22 +219,49 @@ _FACTORY_DESC_PREFIXES = (
 )
 
 
-def _is_retired_factory_pull(config_id: str, pull: PullConfig | None) -> bool:
-    """现有 pull 是否为历代出厂值 (不含当前配方), 需要补齐/替换为当前配方。
-
-    True 的三种情形:
-      - pull 为 None / 空 URL: 出厂空壳 (#199 之后、本次改动之前的形态)
-      - URL 命中历代出厂源, 且未带 fanout (换源前的种子源 / 只有目录的过渡配方)
-    用户自定义过 URL 或已带 fanout 的配置一律 False (绝不覆盖)。
-    """
-    if pull is None:
+def is_factory_board(config_id: str, raw: dict, *, include_current: bool = False) -> bool:
+    preset = get_preset(config_id)
+    if preset is None:
+        return False
+    target = preset.to_dict()
+    structural = ("id", "mode", "fields", "market_level", "symbol_map", "code_map")
+    if any(raw.get(key) != target.get(key) for key in structural):
+        return False
+    pull = raw.get("pull")
+    if pull is None or pull == {}:
         return True
-    url = (pull.url or "").strip()
-    if not url:
-        return True   # 空 URL 的空壳配置: 由出厂空壳演进而来, 需补齐
-    if pull.fanout:
-        return False  # 已带两级配方 (当前形态或用户自建), 不碰
-    return any(url == retired["url"] for retired in _RETIRED_FACTORY_PULLS.get(config_id, ()))
+    if not isinstance(pull, dict):
+        return False
+    if pull.get("collector"):
+        return include_current and {k: v for k, v in pull.items() if k not in _RECIPE_NON_FIELDS} == _pull_recipe(preset.pull)
+    if is_legacy_factory_recipe_dict(config_id, pull):
+        return True
+    url = pull.get("url", "")
+    if url and url not in _RETIRED_FACTORY_PULLS[config_id]:
+        return False
+    baseline = _pull_recipe(PullConfig(url=url))
+    return all(k in _RECIPE_NON_FIELDS or (k in baseline and baseline[k] == v) for k, v in pull.items())
+
+
+# 配方升级时必须从旧 pull 保留的运行时/调度字段 (采集配方本身整体替换)。
+_PRESERVED_PULL_FIELDS = (
+    "enabled", "schedule_minutes", "schedule_seconds", "schedule_time",
+    "schedule_period", "schedule_day", "schedule_trading_only",
+    "time_window_start", "time_window_end",
+    "last_run", "last_status", "last_message", "last_rows", "next_run",
+)
+
+
+def _upgraded_pull(config_id: str, previous: PullConfig | None) -> PullConfig:
+    """用当前采集器配方替换旧出厂 pull, 同时保留用户的启用状态与调度时刻。"""
+    target = get_preset(config_id)
+    if target is None or target.pull is None:  # pragma: no cover - 预设固定存在
+        raise RuntimeError(f"内置预设 {config_id} 缺少采集器配方")
+    pull = PullConfig.from_dict(target.pull.to_dict())
+    if previous is not None:
+        for field in _PRESERVED_PULL_FIELDS:
+            setattr(pull, field, getattr(previous, field))
+    return pull
 
 
 async def ensure_builtin_presets(data_dir: Path) -> None:
@@ -232,25 +284,27 @@ async def ensure_builtin_presets(data_dir: Path) -> None:
     first_install = not marker.exists()
     for config in _presets():
         try:
-            existing = store.get(config.id)
-            if existing is None:
+            raw = store.get_raw(config.id)
+            if raw is None:
                 if first_install:
                     store.upsert(config)
                     logger.info("内置扩展表 %s 配置已就绪 (含出厂拉取配方)", config.id)
                 continue  # 已播种后缺失 = 用户删除过, 不复活
 
-            changed = False
-            if _is_retired_factory_pull(config.id, existing.pull):
-                existing.pull = config.pull
+            if not is_factory_board(config.id, raw, include_current=True):
+                continue
+            existing = ExtConfig.from_dict(raw)
+            changed = not (existing.pull and existing.pull.collector)
+            if changed:
+                existing.pull = _upgraded_pull(config.id, existing.pull)
+            description = existing.description or ""
+            if (not description.strip() or description.startswith(_FACTORY_DESC_PREFIXES)) \
+                    and existing.description != config.description:
+                existing.description = config.description
                 changed = True
-            if not (existing.description or "").strip() or \
-                    (existing.description or "").startswith(_FACTORY_DESC_PREFIXES):
-                if existing.description != config.description:
-                    existing.description = config.description
-                    changed = True
 
             if changed:
-                store.upsert(existing)
+                store.upsert(existing, original=raw)
                 logger.info("内置扩展表 %s 出厂配方已更新为当前版本", config.id)
         except Exception as e:  # noqa: BLE001 — 启动契约: 预设写入失败不阻断
             logger.warning("内置扩展表 %s 配置写入失败 (不影响启动): %s", config.id, e)

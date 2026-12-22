@@ -441,14 +441,16 @@ def get_depth5_data_provider() -> str:
 
 
 def get_trading_calendar_provider() -> str:
-    """Only an absent setting inherits the previously configured Fuyao calendar."""
+    """缺省或失效的旧日历使用默认值，显式关闭则保持关闭。"""
     from app.data_providers import custom
 
     saved = load()
     if "trading_calendar_provider" not in saved:
-        return "fuyao" if custom.is_custom_provider("fuyao") else "baostock"
+        return "baostock" if custom.is_custom_provider("baostock") else ""
     name = saved["trading_calendar_provider"]
-    return name if name in ("baostock", "fuyao") else ""
+    if name not in ("baostock", "ifind", ""):
+        return "baostock" if custom.is_custom_provider("baostock") else ""
+    return name
 
 
 def get_trade_detail_provider() -> str:

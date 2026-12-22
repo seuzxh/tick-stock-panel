@@ -113,6 +113,29 @@ def list_plugins() -> list[dict]:
     return [dict(item) for item in _PLUGIN_STATUS.values()]
 
 
+def ifind_http_config_path() -> Path | None:
+    for suffix in (".yaml", ".yml"):
+        path = data_sources_dir() / f"ifind{suffix}"
+        if path.exists() or path.is_symlink():
+            return path
+    provider = _PROVIDERS.get("ifind")
+    if provider is not None and not provider.builtin:
+        return provider.config.path
+    return None
+
+
+def _ifind_name_conflict() -> str:
+    """The new bundled calendar must not take over a preexisting source identity."""
+    from . import packages
+
+    if ifind_http_config_path() is not None:
+        return "内置 iFinD 交易日历与现有同名 HTTP 数据源冲突，已保留原数据源"
+    base = packages.root() / "ifind"
+    if base.exists() or base.is_symlink() or _PLUGIN_STATUS.get("ifind", {}).get("origin") == "external":
+        return "内置 iFinD 交易日历与同名外部插件冲突，已保留原插件文件和配置"
+    return ""
+
+
 def _plugin_key_masked(name: str, api_key_env: str) -> str:
     """插件当前生效 Key 的脱敏串 (secrets.json 优先, .env 兜底), 未配置返回空。
 
@@ -127,17 +150,29 @@ def _plugin_key_masked(name: str, api_key_env: str) -> str:
 
 def plugin_manifest(name: str) -> dict | None:
     """读取指定插件的 plugin.yaml 清单。"""
+    manifest, _ = _plugin_manifest(name)
+    return manifest
+
+
+def _plugin_manifest(name: str) -> tuple[dict | None, bool]:
     if not _NAME_RE.fullmatch(name or ""):
-        return None
+        return None, False
     from . import packages
-    external = None if (plugins_dir() / name / "plugin.yaml").is_file() else packages.manifest(name)
-    if external is not None:
-        return external
     plugin_dir = plugins_dir() / name
     manifest_path = plugin_dir / "plugin.yaml"
+    if name == "ifind":
+        external = packages.existing_ifind_manifest()
+    else:
+        external = None if manifest_path.is_file() else packages.manifest(name)
+    if external is not None:
+        return external, True
     if not manifest_path.exists():
-        return None
-    return yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}
+        return None, False
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}
+    if name == "ifind" and _ifind_name_conflict():
+        # Key management cannot share the same stored key with the previous source.
+        manifest = {**manifest, "api_key_env": ""}
+    return manifest, False
 
 
 def plugin_dir_of(name: str) -> Path:
@@ -151,7 +186,13 @@ def probe_plugin_key(name: str, api_key: str) -> tuple[bool, str]:
     约定: 声明了 api_key_env 的插件, 其 entry 模块提供模块级
     probe_api_key(key) -> (ok, reason)。未声明或未提供 → (False, 原因)。
     """
-    manifest = plugin_manifest(name)
+    if name == "ifind":
+        manifest, external = _plugin_manifest(name)
+        if not external and (reason := _ifind_name_conflict()):
+            return False, reason
+    else:
+        manifest = plugin_manifest(name)
+        external = _PLUGIN_STATUS.get(name, {}).get("origin") == "external"
     if manifest is None:
         return False, f"插件 '{name}' 不存在"
     if not manifest.get("api_key_env"):
@@ -160,9 +201,10 @@ def probe_plugin_key(name: str, api_key: str) -> tuple[bool, str]:
     if ":" not in entry:
         return False, f"插件 '{name}' entry 非法"
     try:
-        if _PLUGIN_STATUS.get(name, {}).get("origin") == "external":
+        if external:
             from . import packages
-            if not packages.read_state(name).get("enabled", True):
+            state = packages.read_state(name)
+            if not state or state.get("remove") or not state.get("enabled", True):
                 return False, "请先启用插件"
             module = packages.import_module(manifest, entry.split(":", 1)[0])
         else:
@@ -174,8 +216,7 @@ def probe_plugin_key(name: str, api_key: str) -> tuple[bool, str]:
         return False, f"插件 '{name}' 未提供 Key 探测"
     try:
         ok, reason = probe(api_key)
-        return bool(ok), (str(reason).replace(api_key, "[已隐藏]")
-                          if _PLUGIN_STATUS.get(name, {}).get("origin") == "external" else str(reason))
+        return bool(ok), str(reason).replace(api_key, "[已隐藏]") if external else str(reason)
     except Exception:  # noqa: BLE001 — plugin exceptions may contain credentials
         return False, "Key 探测失败，请检查凭据、网络与接口权限"
 
@@ -328,13 +369,27 @@ def names() -> set[str]:
 
 
 def errors() -> list[dict]:
-    return list(_LOAD_ERRORS)
+    errors = list(_LOAD_ERRORS)
+    if "ifind" in _PROVIDERS and (reason := _ifind_name_conflict()):
+        # A live user source owns the row; show the blocked calendar as a
+        # diagnostic, not a duplicate settings card with the same name.
+        errors.append({"name": "ifind", "errors": [reason]})
+    return errors
 
 
 def get_provider(name: str) -> ManagedProvider:
     provider = _PROVIDERS.get((name or "").lower())
     if provider is None:
         raise ValueError(f"Custom data source not found or invalid: {name}")
+    return provider
+
+
+def get_bundled_provider(name: str) -> ManagedProvider:
+    """Resolve a shipped provider, excluding any preexisting same-name source."""
+    provider = get_provider(name)
+    status = _PLUGIN_STATUS.get(name, {})
+    if not provider.builtin or status.get("origin") != "builtin" or not status.get("available"):
+        raise ValueError(f"内置插件不可用: {name}")
     return provider
 
 
@@ -432,17 +487,56 @@ def _config_to_dict(config: CustomSourceConfig) -> dict:
     return out
 
 
-def save_config(name: str, config: dict) -> Path:
-    """把一份配置 dict 写成 data/data_sources/{name}.yaml, 返回写入路径。"""
-    if name in _PLUGIN_STATUS:
-        raise ValueError(f"'{name}' 是内置插件, 不可编辑")
+def _ifind_config_owned_by_other_source(path: Path) -> bool:
+    # A running source can still own a file that has since become unreadable.
+    for provider in tuple(_PROVIDERS.values()):
+        if provider.builtin or provider.name == "ifind" or provider.config.path is None:
+            continue
+        try:
+            if provider.config.path.samefile(path):
+                return True
+        except OSError:
+            continue
+
+    # A parsed name also establishes ownership before the provider is loaded.
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (UnicodeError, yaml.YAMLError):
+        return False
+    except OSError as exc:
+        raise ValueError("无法读取现有 iFinD 配置文件") from exc
+    return isinstance(raw, dict) and str(raw.get("name") or path.stem).lower() != "ifind"
+
+
+def _editable_config_path(name: str, action: str) -> Path:
     if is_retired(name) or not _NAME_RE.match(name or ""):
-        raise ValueError(f"invalid data source name: {name!r} (only lowercase a-z 0-9 _ allowed)")
-    base = data_sources_dir()
-    base.mkdir(parents=True, exist_ok=True)
-    path = (base / f"{name}.yaml").resolve()
-    if not path.is_relative_to(base.resolve()):
+        raise ValueError(f"invalid data source name: {name!r}")
+    base = data_sources_dir().resolve()
+    path = base / f"{name}.yaml"
+    if name == "ifind" and (plugins_dir() / name / "plugin.yaml").is_file():
+        existing = ifind_http_config_path()
+        if existing is None or _PLUGIN_STATUS.get(name, {}).get("origin") == "external":
+            raise ValueError(f"'{name}' 是内置插件, 不可{action}")
+        path = existing.parent.resolve() / existing.name
+        if not path.is_relative_to(base):
+            raise ValueError("invalid data source name: path escape detected")
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"iFinD 配置必须是普通文件, 不可{action}")
+        if _ifind_config_owned_by_other_source(path):
+            raise ValueError(f"配置文件属于其他数据源, 不可通过 iFinD {action}")
+        return path
+    elif name in _PLUGIN_STATUS:
+        raise ValueError(f"'{name}' 是内置插件, 不可{action}")
+    path = path.resolve()
+    if not path.is_relative_to(base):
         raise ValueError("invalid data source name: path escape detected")
+    return path
+
+
+def save_config(name: str, config: dict) -> Path:
+    """写入配置并返回路径，已有同名旧 iFinD 配置沿用原文件名。"""
+    path = _editable_config_path(name, "编辑")
+    path.parent.mkdir(parents=True, exist_ok=True)
     cleaned = _sanitize_for_yaml(config)
     # Static request data can contain credentials and is not returned to the settings editor.
     # A profile edit must preserve those values for the same endpoint and HTTP method.
@@ -463,15 +557,8 @@ def save_config(name: str, config: dict) -> Path:
 
 
 def delete_config(name: str) -> bool:
-    """删除 data/data_sources/{name}.yaml。返回是否真的删除了。"""
-    if name in _PLUGIN_STATUS:
-        raise ValueError(f"'{name}' 是内置插件, 不可删除")
-    if is_retired(name) or not _NAME_RE.match(name or ""):
-        raise ValueError(f"invalid data source name: {name!r}")
-    base = data_sources_dir().resolve()
-    path = (base / f"{name}.yaml").resolve()
-    if not path.is_relative_to(base):
-        raise ValueError("invalid data source name: path escape detected")
+    """删除自定义配置文件。返回是否真的删除了。"""
+    path = _editable_config_path(name, "删除")
     if not path.exists():
         return False
     path.unlink()
@@ -680,6 +767,24 @@ def _register_one_plugin(manifest: dict) -> None:
     if manifest.get("hidden"):
         logger.info("插件 %s 标记为 hidden, 跳过注册", name)
         return
+    if name == "ifind" and (reason := _ifind_name_conflict()):
+        from . import packages
+
+        old = _PROVIDERS.get(name)
+        origin = _PLUGIN_STATUS.get(name, {}).get("origin")
+        if old is not None and not old.builtin:
+            # Keep the existing YAML source editable and active.
+            _PLUGIN_STATUS.pop(name, None)
+            return
+        if old is not None and origin == "external" and packages.existing_ifind_manifest() is not None:
+            return
+        if old is not None:
+            _PROVIDERS.pop(name)
+            old.close()
+        _PLUGIN_STATUS[name] = _manifest_status(
+            {**manifest, "api_key_env": "", "install_hint": reason}, False, reason,
+        )
+        return
     runtime = str(manifest.get("runtime", "none")).lower()
     # 委托检测: 调用插件自己的 check 函数 (node 型/python 型各自实现)
     blocked = ""
@@ -789,6 +894,12 @@ def publish_external(doc, provider, reason, *, metadata=True):
     available = provider is not None
     value = provider if available else _UnavailableProvider(doc, reason)
     old = _PROVIDERS.get(name)
+    if name == "ifind" and old is not None and _PLUGIN_STATUS.get(name, {}).get("origin") != "external":
+        # Revoke the calendar handle before publishing a same-name external provider.
+        _PLUGIN_STATUS.pop(name, None)
+        _PROVIDERS.pop(name)
+        old.close()
+        old = None
     if isinstance(old, ManagedProvider):
         old.replace(value)
     else:
@@ -824,7 +935,8 @@ def refresh_external_metadata(name):
 def refresh_plugin(name, *, manifest_doc=None, strict=False):
     """Refresh one plugin without closing other providers or in-flight requests."""
     from . import packages
-    if _NAME_RE.fullmatch(name or "") and (plugins_dir() / name / "plugin.yaml").is_file():
+    bundled = _NAME_RE.fullmatch(name or "") and (plugins_dir() / name / "plugin.yaml").is_file()
+    if bundled and (name != "ifind" or packages.existing_ifind_manifest() is None):
         load_bundled_manifest(name)
         return
     doc = manifest_doc or plugin_manifest(name)

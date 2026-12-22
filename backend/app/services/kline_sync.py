@@ -574,6 +574,14 @@ def _merge_adj_factor_store(
         | ((pl.col("ex_factor") - pl.col("ex_factor_old")).abs() > 1e-9)
     )
     changed_symbols = sorted(set(diffed["symbol"].to_list()))
+    if provider == adj_factor_store.IFIND_PRICE_ID and all(c in existing.columns for c in ADJ_DETAIL_COLS):
+        # Only retain manually verified details when the price observation is identical.
+        keys = ["symbol", "trade_date", "ex_factor"]
+        verified = existing.filter(pl.any_horizontal(pl.col(c).is_not_null() for c in ADJ_DETAIL_COLS))
+        if not verified.is_empty():
+            new_data = new_data.join(verified.select(*keys, *ADJ_DETAIL_COLS), on=keys, how="left").with_columns(
+                pl.coalesce(c, f"{c}_right").alias(c) for c in ADJ_DETAIL_COLS
+            ).select(*keys, *ADJ_DETAIL_COLS)
     merged = pl.concat([existing, new_data], how="diagonal").unique(
         subset=["symbol", "trade_date"], keep="last",
     ).sort(["symbol", "trade_date"])
@@ -599,6 +607,7 @@ def sync_adj_factor(symbols: list[str], repo: KlineRepository,
 
     source = pin_history_source("adj_factor")
     provider_name, provider = source.name, source.provider
+    provider_id = adj_factor_store.provider_identity(provider_name)
     if provider is None:
         _log_cap_unavailable("adj_factor", "除权因子同步")
         return 0, []
@@ -607,7 +616,7 @@ def sync_adj_factor(symbols: list[str], repo: KlineRepository,
     factor_dir = "adj_factor_etf" if asset_type == "etf" else "adj_factor"
     out = repo.store.data_dir / factor_dir / "all.parquet"
     if (asset_type == "stock" and start_time is not None
-            and not adj_factor_store.matches_provider(out, provider_name)):
+            and not adj_factor_store.matches_provider(out, provider_id)):
         # The first sync after changing providers must cover the existing
         # daily history even when the daily incremental window is very short.
         earliest = getattr(repo, "earliest_daily_date", lambda: None)()
@@ -621,10 +630,10 @@ def sync_adj_factor(symbols: list[str], repo: KlineRepository,
     )
     with source.publication(), preferences.mutation():
         if new_data.is_empty():
-            if not out.exists() or adj_factor_store.matches_provider(out, provider_name):
+            if not out.exists() or adj_factor_store.matches_provider(out, provider_id):
                 return 0, []
             new_data = pl.DataFrame(schema={"symbol": pl.String, "trade_date": pl.Date, "ex_factor": pl.Float64})
-        return _merge_adj_factor_store(out, new_data, provider=provider_name)
+        return _merge_adj_factor_store(out, new_data, provider=provider_id)
 
 
 # ===== 分钟 K 同步 =====
@@ -1003,6 +1012,7 @@ def _fetch_minute_single(
 
 def fetch_adj_factor_single(
     symbol: str, *, asset_type: AssetType = "stock", capset: CapabilitySet | None = None, strict: bool = False,
+    start_time: date | datetime | None = None,
 ) -> pl.DataFrame:
     """按已配置的数据源获取单标的除权因子，不写入本地。
 
@@ -1018,7 +1028,15 @@ def fetch_adj_factor_single(
         if callable(supports) and not supports(symbol, asset_type):
             logger.warning("除权因子 %s 未覆盖 %s %s，保留原价", provider_name, asset_type, symbol)
             return pl.DataFrame()
-        return provider.get_adj_factors([symbol], start_time=None, end_time=None, asset_type=asset_type)
+        # Built-in iFinD needs a covered price window, not full listing history,
+        # for this on-demand read. Keep the latest-date QFQ anchor and other providers' requests.
+        start = start_time if provider_name == "ifind" and custom.is_builtin(provider_name) else None
+        return provider.get_adj_factors([symbol], start_time=start, end_time=None, asset_type=asset_type)
+    if strict and adj_factor_store.provider_identity(provider_name) == adj_factor_store.IFIND_PRICE_ID:
+        from app.plugins.ifind.factors import supports_adj_factor
+
+        if supports_adj_factor(symbol, asset_type):
+            raise ProviderRequestError("所选 iFinD 复权因子源不可用，请检查数据源配置")
     return pl.DataFrame()
 
 

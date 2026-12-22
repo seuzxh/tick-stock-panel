@@ -301,11 +301,11 @@ def _export_payload(path: Path, category: str, *, include_secrets: bool) -> byte
         return None
     if category == "preferences":
         from app.data_providers.capabilities import DEFAULT_ROUTES
-        from app.services.legacy_market import is_retired
+        from app.services.legacy_market import CALENDAR_KEY, is_retired
         data = json.loads(raw)
         _filter_retired(data)
         data.pop("provider_migration_id", None)
-        for field in DEFAULT_ROUTES:
+        for field in (*DEFAULT_ROUTES, CALENDAR_KEY):
             if is_retired(data.get(field)):
                 data.pop(field)
         raw = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
@@ -695,7 +695,9 @@ def _restore_settings(
     with provider_routing.routing_lock:
         with preferences.mutation():
             if prefs is not None and provider_routing.migration_pending():
-                for field in DEFAULT_ROUTES:
+                from app.services.legacy_market import CALENDAR_KEY
+
+                for field in (*DEFAULT_ROUTES, CALENDAR_KEY):
                     prefs.pop(field, None)
             routes = DEFAULT_ROUTES.keys() & (prefs or {}).keys()
             if prefs and provider_routing.factor_switch_requires_migration(root, prefs):

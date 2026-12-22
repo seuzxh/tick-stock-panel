@@ -5,9 +5,17 @@ import asyncio
 import concurrent.futures as _cf
 import logging
 
-from fastapi import APIRouter, HTTPException, Request
+import polars as pl
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
 
+from app.api.auth import require_management
+from app.api.data import invalidate_data_cache, invalidate_storage_cache
+from app.data_providers.base import ProviderRequestError
 from app.jobs import daily_pipeline
+from app.market_time import cn_today
+from app.services import factor_details
+from app.services.heavy_job_limiter import HeavyJobLimitTimeoutError
 from app.services.pipeline_jobs import (
     JobCancelledError,
     job_store,
@@ -15,7 +23,7 @@ from app.services.pipeline_jobs import (
     run_with_capacity,
     try_acquire_run_slot,
 )
-from app.api.data import invalidate_storage_cache
+from app.services.shared_work import WorkBusyError
 
 # 长时间任务专用线程池（隔离于 FastAPI 默认线程池，防止阻塞请求处理）
 _long_task_executor = _cf.ThreadPoolExecutor(max_workers=2, thread_name_prefix="long-task")
@@ -105,6 +113,37 @@ async def _submit_job(repo, quote_service, make_run) -> dict:
 
     asyncio.create_task(task())
     return {"job_id": job_id, "reused": False}
+
+
+class FactorDetailsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    symbol: str = Field(pattern=r"^(?:(?:60|68)[0-9]{4}\.SH|(?:00|30)[0-9]{4}\.SZ)$")
+    year: int = Field(ge=2000)
+    account: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,32}$")
+    expected_revision: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
+@router.post("/adj-factor/details", dependencies=[Depends(require_management)])
+def factor_event_details(request: Request, body: FactorDetailsIn) -> dict:
+    if body.year > cn_today().year:
+        raise HTTPException(422, "不能查询未来年度")
+    try:
+        result = factor_details.reconcile(request.app.state.repo, **body.model_dump())
+    except WorkBusyError as exc:
+        raise HTTPException(409, str(exc)) from None
+    except HeavyJobLimitTimeoutError:
+        raise HTTPException(409, "其他数据任务正在运行，请稍后重试") from None
+    except ProviderRequestError as exc:
+        raise HTTPException(502, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    except (OSError, pl.exceptions.PolarsError):
+        raise HTTPException(500, "无法读取或写入本地因子，请检查数据目录") from None
+    finally:
+        if body.expected_revision is not None:
+            invalidate_data_cache("adj_factor")
+            invalidate_data_cache("storage")
+    return result
 
 
 @router.post("/adj-factor/run")

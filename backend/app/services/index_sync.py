@@ -144,7 +144,7 @@ def _iter_custom_daily_frames(provider, symbols, asset_type, start_time, end_tim
                               on_chunk_done, on_rejected=None):
     """自定义源日K帧迭代器: iter_daily 流式优先, 仅实现 get_daily 的源包装为单帧。
 
-    asset_type 按内部契约传 "index"/"etf"; 只服务股票的源 (fuyao/tdxquant/amber
+    asset_type 按内部契约传 "index"/"etf"; 只服务股票的源 (部分源
     对 asset_type≠stock 一律空手而归) 由此自然表达「不支持」, 保留本地数据。"""
     yield from kline_sync.iter_custom_daily_frames(
         provider, symbols, asset_type=asset_type, start_time=start_time,

@@ -50,7 +50,6 @@ EXTENSION_API_VERSION = BACKEND_EXTENSION_API_VERSION
 ROUTE_PREFIX = f"/api/extensions/{EXTENSION_ID}"
 
 THS_PRESET_ID = "ext_gn_ths"
-_THS_FACTORY_HOST = "fuyao.aicubes.cn"
 _THS_DISABLED_NOTE = (
     "已由 gxquotes.concept 停用同花顺概念自动拉取（避免与中焯概念混源；中焯概念请使用 ext_gn_gx 或 /gxquotes-concepts）"
 )
@@ -192,9 +191,16 @@ def disable_ths_concept_preset(data_dir: Path) -> dict[str, Any]:
             "has_legacy_parquet": bool(parquet_files),
         }
 
-    url = (pull.url or "").strip()
-    is_factory_ths = (not url) or (_THS_FACTORY_HOST in url) or ("ths-concepts" in url)
-    if not is_factory_ths:
+    from app.services import ext_presets
+
+    raw = None
+    if hasattr(ext_presets, "is_factory_board"):
+        raw = store.get_raw(THS_PRESET_ID)
+        factory = ext_presets.is_factory_board(THS_PRESET_ID, raw or {}, include_current=True)
+    else:
+        # 旧宿主只在完整配方匹配时停用，不能按 URL 猜测归属。
+        factory = pull.to_dict() == ext_presets._concept_preset().pull.to_dict()
+    if not factory:
         return {
             "preset_id": THS_PRESET_ID,
             "status": "custom_preserved",
@@ -207,7 +213,10 @@ def disable_ths_concept_preset(data_dir: Path) -> dict[str, Any]:
         pull.next_run = None
         pull.last_status = "skipped"
         pull.last_message = _THS_DISABLED_NOTE
-        store.upsert(existing)
+        if raw is not None:
+            store.upsert(existing, original=raw)
+        else:
+            store.upsert(existing)
 
     return {
         "preset_id": THS_PRESET_ID,

@@ -157,7 +157,7 @@ def freeze(store, request):
             dependencies = {
                 "gxquotes": ("httpx", "tivelo-market-cn"),
                 "baostock": ("baostock", "tivelo-market-cn"),
-                "fuyao": ("httpx", "tivelo-market-cn"),
+                "ifind": ("httpx", "tivelo-market-cn"),
                 "tdxquant": ("tdxaidata", "tivelo-market-cn"),
             }
             required.update(dependencies.get(source.expected_provider, ("httpx", "PyYAML")))

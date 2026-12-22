@@ -1,7 +1,7 @@
 """Generic HTTP provider for custom market data sources."""
 from __future__ import annotations
 
-from app.services.legacy_market import is_retired, is_retired_url
+from app.services.legacy_market import RETIRED_SECRETS, is_retired, is_retired_url
 import logging
 import os
 import time
@@ -134,6 +134,8 @@ class GenericHTTPProvider(CheckedDailyClient):
 
     def validate(self) -> list[str]:
         errors: list[str] = []
+        if str(self.config.auth.token_env or "").strip().casefold() in RETIRED_SECRETS:
+            errors.append("行情源凭据已停用")
         if is_retired(self.config.name):
             errors.append("行情源名称已停用")
         if type(self) is GenericHTTPProvider and "trade_detail" in self.config.datasets:
@@ -569,7 +571,7 @@ def _normalize_depth_levels(value: Any) -> list[list[float]]:
 
 
 def _token_from_env(name: str | None) -> str | None:
-    if not name:
+    if not name or name.strip().casefold() in RETIRED_SECRETS:
         return None
     token = os.getenv(name)
     if token:

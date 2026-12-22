@@ -223,7 +223,9 @@ class Settings(BaseSettings):
         return init_settings, env_settings, dotenv_settings, file_secret_settings
 
     # Market data providers
-    kline_api_base_url: str = Field(default="", repr=False, exclude=True)
+    kline_api_base_url: str = Field(
+        default="http://101.230.91.21:7778", repr=False, exclude=True
+    )
 
     # AI
     ai_provider: str = "openai_compat"

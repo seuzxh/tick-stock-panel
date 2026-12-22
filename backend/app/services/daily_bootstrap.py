@@ -24,7 +24,7 @@ def ensure_history(repo, capset, symbol: str, asset_type: str, start: date, end:
     fetch_start = min(start, end - timedelta(days=365))
     source = kline_sync.preferences.data_source_stamp()
     key = (str(repo.store.data_dir.resolve()), capset, asset_type, symbol, fetch_start, end,
-           kline_sync.preferences.get_daily_data_provider(), kline_sync.preferences.get_adj_factor_provider(),
+           kline_sync.preferences.get_daily_data_provider(), kline_sync.adj_factor_store.provider_identity(),
            source, repo.get_enriched_generation_snapshot(asset_type).through(end))
 
     def run():
@@ -67,7 +67,9 @@ def _ensure_history(repo, capset, symbol: str, asset_type: str, start: date, end
         return current
     factors = pl.DataFrame()
     if asset_type != "index":
-        factors = kline_sync.fetch_adj_factor_single(symbol, asset_type=asset_type, capset=capset, strict=True)
+        factors = kline_sync.fetch_adj_factor_single(
+            symbol, asset_type=asset_type, capset=capset, strict=True, start_time=raw["date"][0],
+        )
     instruments = repo.get_instruments() if asset_type == "stock" else None
     enriched = compute_enriched(raw, factors=factors, instruments=instruments)
     if enriched.is_empty():

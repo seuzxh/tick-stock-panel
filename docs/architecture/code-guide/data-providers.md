@@ -12,7 +12,7 @@
 | [`minute_normalizer.py`](../../../backend/app/data_providers/minute_normalizer.py) | 分钟列名、时间和类型收口；毫秒时间戳转换为北京墙钟 |
 | [`minute_stream.py`](../../../backend/app/data_providers/minute_stream.py) | 将分钟数据按帧消费，适配流式实现 |
 | [`capabilities.py`](../../../backend/app/data_providers/capabilities.py) | 能力注册表、候选源、当前源与 `usable` 门控 |
-| [内置插件](../../../backend/app/plugins) | GXQuotes、AKShare、BaoStock、Fuyao、TdxQuant 各自声明支持的数据集 |
+| [内置插件](../../../backend/app/plugins) | GXQuotes、AKShare、BaoStock、iFinD、TdxQuant 各自声明支持的数据集 |
 | [运行时能力](../../../backend/app/data_providers/runtime.py) | 能力类型及批次限制 |
 | [`custom/loader.py`](../../../backend/app/data_providers/custom/loader.py) | YAML/插件发现、状态、Provider 获取及配置指纹 |
 | `custom/config.py`、`mapper.py`、`provider.py` | HTTP 自定义源配置、字段映射与通用请求执行 |

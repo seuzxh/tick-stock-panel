@@ -22,7 +22,12 @@ from packaging.version import Version
 
 from app.config import settings
 from app.services.fs_utils import atomic_write_text
-from app.services.legacy_market import RetiredSourceError, is_retired
+from app.services.legacy_market import (
+    RETIRED_SECRETS,
+    RetiredSourceError,
+    is_retired,
+    is_retired_url,
+)
 from app.services.package_archive import MAX_EXPANDED as MAX_EXPANDED
 from app.services.package_archive import MAX_UPLOAD as MAX_UPLOAD
 from app.services.package_archive import compatibility, read_code_archive
@@ -108,6 +113,28 @@ def manifest(name: str, version: str | None = None) -> dict | None:
     return doc
 
 
+def existing_ifind_manifest() -> dict | None:
+    """Recognize a legacy installation without importing code or altering its state."""
+    from . import loader
+
+    if loader.ifind_http_config_path() is not None:
+        return None
+    try:
+        if (directory("ifind") / "state.json").is_symlink():
+            return None
+        state = read_state("ifind")
+        if not state or state.get("remove") or type(state.get("enabled", True)) is not bool:
+            return None
+        active, hashes = state["active"], state.get("hashes")
+        if not isinstance(active, str) or not isinstance(hashes, dict) or active not in hashes:
+            return None
+        if (version_dir("ifind", active) / "plugin.yaml").is_symlink():
+            return None
+        return manifest("ifind", active)
+    except (AttributeError, KeyError, OSError, TypeError, ValueError, yaml.YAMLError):
+        return None
+
+
 def validate_manifest(doc: dict):
     if isinstance(doc, dict) and is_retired(doc.get("name")):
         raise RetiredSourceError("行情源名称已停用")
@@ -134,7 +161,11 @@ def validate_manifest(doc: dict):
             raise ValueError(f"{key} 必须是文本且不超过 200 字符")
     if doc.get("api_key_env") and not re.fullmatch(r"[A-Z][A-Z0-9_]{0,127}", doc["api_key_env"]):
         raise ValueError("api_key_env 必须是大写环境变量名")
+    if doc.get("api_key_env", "").casefold() in RETIRED_SECRETS:
+        raise RetiredSourceError("行情源凭据已停用")
     for key in ("homepage", "key_manage_url", "register_url"):
+        if doc.get(key) and is_retired_url(doc[key]):
+            raise RetiredSourceError("行情源地址已停用")
         if doc.get(key) and not doc[key].startswith("https://"):
             raise ValueError(f"{key} 必须使用 HTTPS")
     if "usage_notes" in doc and (not isinstance(doc["usage_notes"], list) or any(not isinstance(x, str) for x in doc["usage_notes"])):
@@ -164,8 +195,11 @@ def inspect_archive(data: bytes) -> tuple[dict, dict[str, bytes]]:
                 raise ValueError(f"Python 文件语法错误: {name}") from exc
     errors = compatibility(doc)
     from . import loader
-    if (loader.plugins_dir() / doc["name"]).exists() or is_retired(doc["name"]) or any(
-        (loader.data_sources_dir() / f"{doc['name']}{suffix}").exists() for suffix in (".yaml", ".yml")
+    name = doc["name"]
+    builtin_dir = loader.plugins_dir() / name
+    legacy_ifind = name == "ifind" and (builtin_dir / "plugin.yaml").is_file() and existing_ifind_manifest() is not None
+    if (builtin_dir.exists() and not legacy_ifind) or is_retired(name) or any(
+        (loader.data_sources_dir() / f"{name}{suffix}").exists() for suffix in (".yaml", ".yml")
     ):
         raise ValueError("插件名称与内置插件或 HTTP 数据源冲突")
     state = read_state(doc["name"])
@@ -318,9 +352,12 @@ def manage(name: str, action: str, *, reset_routes: bool = False) -> dict:
     from app.services import preferences, provider_routing
 
     from . import loader
-    if NAME.fullmatch(name) and (loader.plugins_dir() / name / "plugin.yaml").is_file():
+    bundled = NAME.fullmatch(name) and (loader.plugins_dir() / name / "plugin.yaml").is_file()
+    if bundled and name != "ifind":
         raise ValueError("内置插件不能通过外部插件管理")
     with provider_routing.routing_lock, mutation(), preferences.mutation():
+        if bundled and existing_ifind_manifest() is None:
+            raise ValueError("内置插件不能通过外部插件管理")
         state = read_state(name)
         if not state:
             raise ValueError("外部插件不存在")
@@ -377,7 +414,10 @@ def manage(name: str, action: str, *, reset_routes: bool = False) -> dict:
         else:
             loader.refresh_external_metadata(name)
         if action == "remove":
-            message = "插件已停用，重启后删除插件文件；已保存的 Key 保留"
+            if name == "ifind" and bundled:
+                message = "插件已停用，保留同名插件文件和已保存的 Key"
+            else:
+                message = "插件已停用，重启后删除插件文件；已保存的 Key 保留"
             if route_updates:
                 message = "引用此插件的能力已恢复默认来源。" + message
             return {"name": name, "message": message}
@@ -388,6 +428,8 @@ def manage(name: str, action: str, *, reset_routes: bool = False) -> dict:
 # because ZIP metadata varies and the editable state.json is not proof of identity.
 _GX_FILES = ("README.md", "boards.py", "client.py", "normalize.py", "plugin.yaml", "provider.py", "universe.py")
 _GX_DIGESTS = {
+    "3baa27bfa4979d409e41b20cc7878afcdda925a401fe46d86803d6154aab2d95",
+    "0057f6668c78198a12a2760c1ad7220afde946ed4154b5c0617504a3004d2136",
     "d082274f5c6e3ebf7d8f49244643c9dc9d767c4cc37026503fb89a4251d7436e",
     "59b8fac88fbd3140c0ba2dae77decea2d1c035753c80d6be2b4d452f7248572c",
     "7a154fb7d58f37fd7cdefd8573bb6cfe157d1d5b00660675fb4644e7cd7b8f0b",
@@ -433,11 +475,14 @@ def discover():
         if not path.is_dir() or not NAME.fullmatch(path.name) or path.is_symlink():
             continue
         name = path.name
-        # Before pending upgrade, removal or parsing any uploaded manifest.
-        if (loader.plugins_dir() / name / "plugin.yaml").is_file():
+        # Reserve bundled names before applying external lifecycle changes.
+        bundled = (loader.plugins_dir() / name / "plugin.yaml").is_file()
+        if bundled and name != "ifind":
             continue
         try:
             with mutation():
+                if bundled and existing_ifind_manifest() is None:
+                    continue
                 state = read_state(name)
                 if state is None:
                     continue
@@ -462,8 +507,8 @@ def discover():
                         state.pop("pending", None)
                         write_state(name, state)
                 doc = manifest(name)
-                # Never let external packages shadow built-in or user YAML providers.
-                if (loader.plugins_dir() / name).exists() or is_retired(name) or any(
+                # Only a confirmed legacy iFinD installation can keep a bundled name.
+                if ((loader.plugins_dir() / name).exists() and not bundled) or is_retired(name) or any(
                     (loader.data_sources_dir() / f"{name}{suffix}").exists() for suffix in (".yaml", ".yml")
                 ):
                     raise ValueError("插件名称冲突")

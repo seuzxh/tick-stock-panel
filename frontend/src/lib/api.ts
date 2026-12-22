@@ -3971,8 +3971,10 @@ export const api = {
   overviewMarket: (asOf?: string) => request<OverviewMarket>(`/api/overview/market${asOf ? `?as_of=${asOf}` : ''}`),
 
   // 概念涨幅轮动矩阵: 每列(日期)各自把所有概念按当天涨幅从高到低排序
-  rpsRotation: (days: number, kind?: 'concept' | 'industry', level?: number) =>
-    request<RpsRotationData>(`/api/rps/rotation?days=${days}${kind ? `&kind=${kind}` : ''}${level ? `&level=${level}` : ''}`),
+  rpsRotation: (days: number, kind?: 'concept' | 'industry', level?: number, provider?: string) =>
+    request<RpsRotationData>(
+      `/api/rps/rotation?days=${days}${kind ? `&kind=${kind}` : ''}${level ? `&level=${level}` : ''}${provider ? `&provider=${encodeURIComponent(provider)}` : ''}`,
+    ),
 
   // 市场环境(Regime)
   regimeHistory: (start?: string, end?: string, limit?: number) => {
@@ -4434,7 +4436,7 @@ export const api = {
   },
 
   // ===== 板块切换 (盘中轮动) =====
-  sectorRotation: (params: { kind: 'concept' | 'industry'; flow?: string; top?: number; bucket?: number; seriesNames?: string[]; autoRows?: number; excludeSectors?: string[]; sortBy?: 'activity' | 'score' | 'pct' | 'rank_change' | 'momentum' | 'flow' }) => {
+  sectorRotation: (params: { kind: 'concept' | 'industry'; flow?: string; top?: number; bucket?: number; seriesNames?: string[]; autoRows?: number; excludeSectors?: string[]; sortBy?: 'activity' | 'score' | 'pct' | 'rank_change' | 'momentum' | 'flow'; provider?: string }) => {
     const query = new URLSearchParams({ kind: params.kind })
     if (params.flow) query.set('flow', params.flow)
     if (params.top != null) query.set('top', String(params.top))
@@ -4444,6 +4446,7 @@ export const api = {
     if (params.autoRows != null) query.set('auto_rows', String(params.autoRows))
     if (params.excludeSectors != null) query.set('exclude_sectors', JSON.stringify(params.excludeSectors))
     if (params.sortBy) query.set('sort_by', params.sortBy)
+    if (params.provider) query.set('provider', params.provider)
     return request<SectorRotation>(`/api/sector-rotation?${query}`)
   },
 

@@ -314,7 +314,7 @@ const NO_DATA_HINTS: Record<string, string> = {
   no_member_bars: '当日分钟数据中没有板块成分股的行情',
 }
 
-export function SectorRotationCard({ kind }: { kind: 'concept' | 'industry' }) {
+export function SectorRotationCard({ kind, provider }: { kind: 'concept' | 'industry'; provider?: string }) {
   const dimLabel = kind === 'industry' ? '行业' : '概念'
   const [flow, setFlow] = useState<string>(() => localStorage.getItem(`${FLOW_LS_PREFIX}${kind}`) ?? '')
   const [bucket, setBucket] = useState(5)
@@ -383,13 +383,14 @@ export function SectorRotationCard({ kind }: { kind: 'concept' | 'industry' }) {
     ? ''
     : `${rowsMode}|${autoRows}|${excludeNames === null ? 'default' : JSON.stringify(excludeNames)}`
   const rotationQuery = useQuery({
-    queryKey: QK.sectorRotation(kind, flow, bucket, seriesKey, filterKey),
+    queryKey: QK.sectorRotation(kind, flow, bucket, seriesKey, filterKey, provider),
     queryFn: () => api.sectorRotation({
       kind, flow: flow || undefined, bucket,
       seriesNames: seriesNames.length ? seriesNames : undefined,
       autoRows: rowsMode === 'custom' ? undefined : autoRows,
       excludeSectors: rowsMode === 'custom' || excludeNames === null ? undefined : excludeNames,
       sortBy: rowsMode === 'custom' ? undefined : rowsMode,
+      provider: provider || undefined,
     }),
     // 非连续竞价时段 (回放日期/盘前/盘后) 轮动矩阵不变, 降为 5 分钟兜底;
     // 开盘后间隔函数随下次调度自动回到 30s (phase 计算与 isMarketSessionNow 同源)

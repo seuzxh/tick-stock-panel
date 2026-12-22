@@ -618,7 +618,7 @@ export function IndustryAnalysis() {
 
       <div className="min-h-full bg-[radial-gradient(circle_at_12%_0%,rgba(245,158,11,0.12),transparent_28%),radial-gradient(circle_at_85%_8%,rgba(244,63,94,0.08),transparent_28%)] px-6 py-5">
         <div className="mx-auto max-w-[1440px] space-y-5">
-          <SectorRotationCard kind="industry" />
+          <SectorRotationCard kind="industry" provider={usingBoardStore ? activeProvider : undefined} />
 
           <HeroPanel leading={leading[0]} falling={falling[0]} activeIndustry={activeIndustry} industryBreadth={industryBreadth} />
 
@@ -676,7 +676,7 @@ export function IndustryAnalysis() {
           onNavigate={(sym, n) => { setPreviewSymbol(sym); setPreviewName(n ?? '') }}
         />
       )}
-      {showRps && <RpsRotationDialog onClose={() => setShowRps(false)} kind="industry" />}
+      {showRps && <RpsRotationDialog onClose={() => setShowRps(false)} kind="industry" provider={usingBoardStore ? activeProvider : undefined} />}
     </>
   )
 }

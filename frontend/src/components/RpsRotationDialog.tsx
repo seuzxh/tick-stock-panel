@@ -13,6 +13,8 @@ interface Props {
   onClose: () => void
   /** 维度: concept 概念(默认) / industry 行业 */
   kind?: 'concept' | 'industry'
+  /** 板块数据源: 默认后端 ifind，可透传 gxquotes */
+  provider?: string
 }
 
 const DEFAULT_DAYS = 12
@@ -47,7 +49,7 @@ function rankColorClass(rank: number, total: number): string {
   return 'text-accent'
 }
 
-export function RpsRotationDialog({ onClose, kind = 'concept' }: Props) {
+export function RpsRotationDialog({ onClose, kind = 'concept', provider }: Props) {
   // 维度文案: concept→概念, industry→行业
   const dimLabel = kind === 'industry' ? '行业' : '概念'
   const [days, setDays] = useState(DEFAULT_DAYS)
@@ -83,11 +85,11 @@ export function RpsRotationDialog({ onClose, kind = 'concept' }: Props) {
     }
   }, [kind, level])
 
-  // 数据请求: React Query 缓存, 同 (kind, level, days) 5 分钟内重开秒开
+  // 数据请求: React Query 缓存, 同 (kind, provider, level, days) 5 分钟内重开秒开
   const lvParam = kind === 'industry' ? level : undefined
   const { data, isLoading, error } = useQuery({
-    queryKey: [...QK.rpsRotation(days), kind, lvParam],
-    queryFn: () => api.rpsRotation(days, kind, lvParam),
+    queryKey: [...QK.rpsRotation(days), kind, provider ?? '', lvParam],
+    queryFn: () => api.rpsRotation(days, kind, lvParam, provider),
     staleTime: 5 * 60 * 1000,
   })
 

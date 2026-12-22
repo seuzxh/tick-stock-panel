@@ -26,7 +26,7 @@ from app.services.market_overview_builder import (
     _read_ext_rows,
     _symbol_keys,
 )
-from app.services.board_store import DEFAULT_BOARD_PROVIDER, BoardStore
+from app.services.board_store import DEFAULT_BOARD_PROVIDER, BoardStore, validate_provider
 from app.services.ext_data import ExtConfigStore
 
 logger = logging.getLogger(__name__)
@@ -95,40 +95,61 @@ def _change_pct_range(repo, start: date, end: date) -> pl.DataFrame | None:
     return hist
 
 
-def _load_concept_map_df(repo, kind: str = "concept") -> tuple[pl.DataFrame, int]:
+def _load_concept_map_df(
+    repo,
+    kind: str = "concept",
+    *,
+    provider: str = DEFAULT_BOARD_PROVIDER,
+    as_of_date: date | None = None,
+) -> tuple[pl.DataFrame, int]:
     """构建并缓存 {symbol_upper → 维度成员} 的已展开 polars 映射表。
 
-    kind: "concept"(概念) 或 "industry"(行业)。复用 market_overview_builder 的
-    _dimension_field(config, kind) 识别维度 —— 该函数两种维度都支持。
+    kind: "concept"(概念) 或 "industry"(行业)。
+    - kind == "concept" 时优先读取统一 ``board_store``（默认 ``provider="ifind"``，
+      自动排除 ``index_sample`` 与 ``featured``）；指定 ``as_of_date`` 时优先读该日
+      分区，不存在则显式回退 ``latest``；``board_store`` 尚无数据时仅默认源回退旧
+      ``ext_data`` 链路。
+    - kind == "industry" 维持现有 ``ext_data`` 链路。
 
     返回 (map_df, member_count):
       - map_df: 两列 (_sym_up: 大写 symbol, <kind>: 维度成员名), 已 explode。
         无数据时返回空 DataFrame。
       - member_count: 去重维度成员总数。
-
-    缓存: 维度成分股是 snapshot, 进程内不变, 缓存 600s。按 kind 分别缓存。
     """
+    prov = validate_provider(provider)
+    as_of_key = as_of_date.isoformat() if as_of_date else "latest"
+    cache_key = (kind, prov, as_of_key)
+
     now = time.time()
     data_dir = repo.store.data_dir
-    bs_sig = (
-        BoardStore(data_dir).get_snapshot_signature(provider=DEFAULT_BOARD_PROVIDER, as_of_date=None)
-        if kind == "concept"
-        else None
-    )
-    cached = _map_cache.get(kind)
+    bs_store = BoardStore(data_dir) if kind == "concept" else None
+    effective_date = as_of_date
+    bs_sig = None
+    if bs_store is not None:
+        if as_of_date is not None:
+            sig_d = bs_store.get_snapshot_signature(provider=prov, as_of_date=as_of_date)
+            if sig_d[1] is not None:
+                bs_sig = sig_d
+            else:
+                effective_date = None
+                bs_sig = bs_store.get_snapshot_signature(provider=prov, as_of_date=None)
+        else:
+            bs_sig = bs_store.get_snapshot_signature(provider=prov, as_of_date=None)
+
+    cached = _map_cache.get(cache_key)
     if (
         cached is not None
-        and (now - _map_ts.get(kind, 0)) < 600
-        and _map_bs_sig.get(kind) == bs_sig
+        and (now - _map_ts.get(cache_key, 0)) < 600
+        and _map_bs_sig.get(cache_key) == bs_sig
     ):
         return cached
 
-    # 优先读取统一多源 board_store 的默认主源 (ifind), 自动排除 index_sample (883*)。
-    # 未落盘时平滑回退到旧 ext_data 链路，避免影响现有测试与未迁移环境。
-    if kind == "concept":
-        bs_df = BoardStore(data_dir).get_membership_df(
-            provider=DEFAULT_BOARD_PROVIDER,
+    # 优先读取统一多源 board_store, 自动排除 index_sample (883300..883304) 与 featured。
+    if bs_store is not None:
+        bs_df = bs_store.get_membership_df(
+            provider=prov,
             category="concept",
+            as_of_date=effective_date,
         )
         if not bs_df.is_empty():
             map_df = (
@@ -141,10 +162,16 @@ def _load_concept_map_df(repo, kind: str = "concept") -> tuple[pl.DataFrame, int
                 .unique()
             )
             payload = (map_df, int(map_df[kind].n_unique()))
-            _map_cache[kind] = payload
-            _map_ts[kind] = now
-            _map_bs_sig[kind] = bs_sig
+            _map_cache[cache_key] = payload
+            _map_ts[cache_key] = now
+            _map_bs_sig[cache_key] = bs_sig
             return payload
+        if prov != DEFAULT_BOARD_PROVIDER:
+            empty = (pl.DataFrame(schema={"_sym_up": pl.Utf8, kind: pl.Utf8}), 0)
+            _map_cache[cache_key] = empty
+            _map_ts[cache_key] = now
+            _map_bs_sig[cache_key] = bs_sig
+            return empty
 
     store = ExtConfigStore(data_dir)
     pairs: list[tuple[str, str]] = []
@@ -177,19 +204,26 @@ def _load_concept_map_df(repo, kind: str = "concept") -> tuple[pl.DataFrame, int
     # 缓存与返回值同构 ((map_df, count) 元组): 旧版只缓存裸 map_df, 命中路径
     # 返回 DataFrame 被调用方当元组解包, 600s 内二次访问必报错 (#186)
     payload = (map_df, len(members_seen))
-    _map_cache[kind] = payload
-    _map_ts[kind] = now
-    _map_bs_sig[kind] = bs_sig
+    _map_cache[cache_key] = payload
+    _map_ts[cache_key] = now
+    _map_bs_sig[cache_key] = bs_sig
     return payload
 
 
-# 维度映射缓存: {kind: (map_df, count)}。按 kind 隔离(概念/行业分别缓存)。
-_map_cache: dict[str, tuple[pl.DataFrame, int]] = {}
-_map_ts: dict[str, float] = {}
-_map_bs_sig: dict[str, tuple | None] = {}
+# 维度映射缓存: {(kind, provider, as_of_key): (map_df, count)}。
+_map_cache: dict[tuple[str, str, str], tuple[pl.DataFrame, int]] = {}
+_map_ts: dict[tuple[str, str, str], float] = {}
+_map_bs_sig: dict[tuple[str, str, str], tuple | None] = {}
 
 
-def build_rps_rotation(repo, days: int = 12, kind: str = "concept", level: int | None = None) -> dict:
+def build_rps_rotation(
+    repo,
+    days: int = 12,
+    kind: str = "concept",
+    level: int | None = None,
+    *,
+    provider: str = DEFAULT_BOARD_PROVIDER,
+) -> dict:
     """构建维度涨幅轮动矩阵(概念或行业)。
 
     Args:
@@ -216,7 +250,8 @@ def build_rps_rotation(repo, days: int = 12, kind: str = "concept", level: int |
     if latest is None:
         return {"dates": [], "columns": {}, "concept_count": 0}
 
-    cache_key = f"{kind}|{level}|{latest.isoformat()}"
+    prov = validate_provider(provider)
+    cache_key = f"{kind}|{prov}|{level}|{latest.isoformat()}"
     now = time.time()
     cached = _cache.get(cache_key)
     if (
@@ -226,8 +261,11 @@ def build_rps_rotation(repo, days: int = 12, kind: str = "concept", level: int |
     ):
         return _slice_cached(cached, days)
 
-    # 1. 维度映射(symbol → 维度成员), 已按 kind 缓存为 (map_df, count) 元组 (#186)。
-    map_df, member_count = _load_concept_map_df(repo, kind)
+    # 1. 维度映射(symbol → 维度成员), 默认 provider 维持二参调用以兼容现有测试替身。
+    if prov == DEFAULT_BOARD_PROVIDER:
+        map_df, member_count = _load_concept_map_df(repo, kind)
+    else:
+        map_df, member_count = _load_concept_map_df(repo, kind, provider=prov)
     if map_df.is_empty():
         logger.info("rps_rotation: no %s data (ext dimension not fetched yet)", kind)
         return {"dates": [], "columns": {}, "concept_count": 0}

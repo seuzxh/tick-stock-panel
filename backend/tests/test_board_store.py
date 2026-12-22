@@ -265,3 +265,100 @@ def test_null_provider_and_mixed_case_symbols(tmp_path):
     assert state["stocks_covered"] == 1
     assert store.list_boards("ifind")[0]["member_count"] == 1
     assert store.get_board_members("ifind:concept:885728.TI") == ["000032.SZ"]
+
+
+def test_stage1_consumers_use_board_store(tmp_path):
+    from app.services import market_mainline, market_overview_builder
+    from app.services.sector_monitor import SectorMonitorService
+
+    store = BoardStore(tmp_path)
+    d1, d2 = date(2026, 12, 17), date(2026, 12, 18)
+
+    # d1: 000032.SZ + 000035.SZ 属人工智能；d2: 000034.SZ + 000036.SZ 属人工智能（模拟成分股历史变动）
+    cat_d1 = pl.DataFrame(
+        [
+            _cat_row("ifind", "concept", "885728.TI", "人工智能", d1),
+            _cat_row("ifind", "index_sample", "883300.TI", "沪深300样本股", d1),
+            _cat_row("ifind", "featured", "883436.TI", "周期", d1),
+        ],
+        schema=CATALOG_SCHEMA,
+    )
+    mem_d1 = pl.DataFrame(
+        [
+            _mem_row("ifind", "concept", "885728.TI", "人工智能", "000032.SZ", d1),
+            _mem_row("ifind", "concept", "885728.TI", "人工智能", "000035.SZ", d1),
+            _mem_row("ifind", "concept", "885728.TI", "人工智能", "000037.SZ", d1),
+            _mem_row("ifind", "index_sample", "883300.TI", "沪深300样本股", "600519.SH", d1),
+            _mem_row("ifind", "featured", "883436.TI", "周期", "600519.SH", d1),
+        ],
+        schema=MEMBERSHIP_SCHEMA,
+    )
+    store.publish_provider_snapshot("ifind", cat_d1, mem_d1, d1, update_latest=False, enforce_regression_guard=False)
+
+    cat_d2 = pl.DataFrame([_cat_row("ifind", "concept", "885728.TI", "人工智能", d2)], schema=CATALOG_SCHEMA)
+    mem_d2 = pl.DataFrame(
+        [
+            _mem_row("ifind", "concept", "885728.TI", "人工智能", "000034.SZ", d2),
+            _mem_row("ifind", "concept", "885728.TI", "人工智能", "000036.SZ", d2),
+            _mem_row("ifind", "concept", "885728.TI", "人工智能", "000038.SZ", d2),
+        ],
+        schema=MEMBERSHIP_SCHEMA,
+    )
+    store.publish_provider_snapshot("ifind", cat_d2, mem_d2, d2, update_latest=True, enforce_regression_guard=False)
+
+    # 中焯独立数据，确认按 provider 切换不混源
+    gx_cat = pl.DataFrame([_cat_row("gxquotes", "concept", "993583", "AI题材", d2)], schema=CATALOG_SCHEMA)
+    gx_mem = pl.DataFrame([_mem_row("gxquotes", "concept", "993583", "AI题材", "000001.SZ", d2)], schema=MEMBERSHIP_SCHEMA)
+    store.publish_provider_snapshot("gxquotes", gx_cat, gx_mem, d2, enforce_regression_guard=False)
+
+    repo = types.SimpleNamespace(store=types.SimpleNamespace(data_dir=tmp_path))
+
+    # 1) rps_rotation 按 provider / as_of_date 隔离
+    m_d1, _ = rps_rotation._load_concept_map_df(repo, "concept", as_of_date=d1)
+    m_d2, _ = rps_rotation._load_concept_map_df(repo, "concept", as_of_date=d2)
+    m_gx, _ = rps_rotation._load_concept_map_df(repo, "concept", provider="gxquotes")
+    assert sorted(m_d1["_sym_up"].to_list()) == ["000032.SZ", "000035.SZ", "000037.SZ"]
+    assert sorted(m_d2["_sym_up"].to_list()) == ["000034.SZ", "000036.SZ", "000038.SZ"]
+    assert m_gx.to_dicts() == [{"_sym_up": "000001.SZ", "concept": "AI题材"}]
+
+    # 2) market_overview_builder._dimension_rank 读取 board_store，排除 index_sample/featured
+    rows = [
+        {"symbol": "000032.SZ", "name": "深桑达A", "change_pct": 0.05, "amount": 100.0},
+        {"symbol": "600519.SH", "name": "贵州茅台", "change_pct": 0.02, "amount": 500.0},
+    ]
+    rank_d1 = market_overview_builder._dimension_rank(rows, repo, "concept", as_of_date=d1)
+    assert [it["name"] for it in rank_d1["leading"]] == ["人工智能"]
+    assert rank_d1["leading"][0]["source_field"] == "board_store:ifind"
+
+    # 3) sector_monitor 读取 board_store 概念目录
+    mon = SectorMonitorService(repo)
+    targets = mon.list_targets()["concept"]
+    assert [t["name"] for t in targets] == ["人工智能"]
+    assert targets[0]["source_id"] == "board_store:ifind"
+    assert targets[0]["value"] == "ifind:concept:885728.TI"
+
+    # 4) market_mainline 按日匹配历史分区（_MIN_LIMIT_UP = 3）
+    e1 = tmp_path / "kline_daily_enriched" / f"date={d1.isoformat()}"
+    e2 = tmp_path / "kline_daily_enriched" / f"date={d2.isoformat()}"
+    e1.mkdir(parents=True, exist_ok=True)
+    e2.mkdir(parents=True, exist_ok=True)
+    pl.DataFrame({
+        "date": [d1, d1, d1, d1],
+        "symbol": ["000032.SZ", "000035.SZ", "000037.SZ", "000034.SZ"],
+        "consecutive_limit_ups": [3, 1, 2, 5],  # d1 中 000034 不在概念内，龙头应为 000032
+        "amount": [100.0, 100.0, 100.0, 200.0],
+    }).write_parquet(e1 / "part.parquet")
+    pl.DataFrame({
+        "date": [d2, d2, d2, d2],
+        "symbol": ["000032.SZ", "000034.SZ", "000036.SZ", "000038.SZ"],
+        "consecutive_limit_ups": [5, 3, 1, 2],  # d2 中 000032 已不在概念内，龙头应为 000034
+        "amount": [200.0, 100.0, 100.0, 100.0],
+    }).write_parquet(e2 / "part.parquet")
+
+    ml = market_mainline.compute_mainline_range(
+        repo, tmp_path, d1, d2, kind="concept",
+        filter_cfg={"min_members": 1, "max_members": 5000, "blacklist": []},
+        exclude_st=False,
+    )
+    by_day = {str(r["date"]): r["leader_symbol"] for r in ml.to_dicts()}
+    assert by_day == {"2026-12-17": "000032.SZ", "2026-12-18": "000034.SZ"}

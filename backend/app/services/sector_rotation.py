@@ -348,6 +348,7 @@ def build_sector_rotation(
     exclude_sectors: list[str] | None = None,
     auto_rows: int | None = None,
     sort_by: str = "activity",
+    provider: str = "ifind",
 ) -> dict:
     """计算盘中板块切换走势 (概念/行业二选一)。
 
@@ -397,9 +398,11 @@ def build_sector_rotation(
         ))[:_MAX_EXCLUDE_PARAM]
     rows_limit = _DEFAULT_SERIES_ROWS if auto_rows is None else max(1, min(_MAX_SERIES_ROWS, int(auto_rows)))
 
+    from app.services.board_store import validate_provider
+    prov = validate_provider(provider)
     data_dir: Path = repo.store.data_dir
     cache_key = (
-        kind, flow_field or "", top, bucket_minutes, tuple(series_names or ()),
+        kind, prov, flow_field or "", top, bucket_minutes, tuple(series_names or ()),
         exclude_effective, rows_limit, sort_by,
     )
     now = time.monotonic()
@@ -407,7 +410,7 @@ def build_sector_rotation(
     if hit is not None and (now - _cache_ts.get(cache_key, 0.0)) < _CACHE_TTL:
         return hit
 
-    result = _compute(repo, data_dir, kind, flow_field, top, bucket_minutes, series_names, exclude_effective, rows_limit, sort_by)
+    result = _compute(repo, data_dir, kind, flow_field, top, bucket_minutes, series_names, exclude_effective, rows_limit, sort_by, prov)
     _cache[cache_key] = result
     _cache_ts[cache_key] = time.monotonic()
     while len(_cache) > _CACHE_MAX_ENTRIES:
@@ -419,13 +422,16 @@ def build_sector_rotation(
     return result
 
 
-def _compute(repo, data_dir: Path, kind: str, flow_field: str | None, top: int, bucket_minutes: int, series_names: list[str] | None, exclude_sectors: tuple[str, ...], auto_rows: int, sort_by: str) -> dict:
+def _compute(repo, data_dir: Path, kind: str, flow_field: str | None, top: int, bucket_minutes: int, series_names: list[str] | None, exclude_sectors: tuple[str, ...], auto_rows: int, sort_by: str, provider: str = "ifind") -> dict:
     minute_dir = data_dir / "kline_minute"
     target = _latest_minute_partition(minute_dir)
     if not target:
         return {"status": "no_data", "reason": "minute_missing", "kind": kind}
 
-    map_df, member_count = _load_concept_map_df(repo, kind)
+    if provider == "ifind":
+        map_df, member_count = _load_concept_map_df(repo, kind)
+    else:
+        map_df, member_count = _load_concept_map_df(repo, kind, provider=provider)
     if map_df.is_empty() or member_count == 0:
         return {"status": "no_data", "reason": "members_missing", "date": target, "kind": kind}
 

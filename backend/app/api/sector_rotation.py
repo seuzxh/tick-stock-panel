@@ -7,6 +7,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from app.services import sector_rotation
+from app.services.board_store import DEFAULT_BOARD_PROVIDER, BoardStoreError, validate_provider
 
 router = APIRouter(prefix="/api/sector-rotation", tags=["sector-rotation"])
 
@@ -25,6 +26,7 @@ def get_sector_rotation(
         "activity",
         description="自动榜排序维度: activity=近30分钟成交额, score=综合分, pct=现涨幅, rank_change=1h排名跃升, momentum=近1小时动量(走强→走弱), flow=扩展资金流",
     ),
+    provider: str = Query(DEFAULT_BOARD_PROVIDER, description="板块数据源 (默认 ifind，可选 gxquotes)"),
 ):
     """盘中板块切换走势: 全量分钟K聚合到板块, 涨幅 + 扩展资金流综合评分。
 
@@ -40,6 +42,11 @@ def get_sector_rotation(
     if exclude_sectors is not None:
         excluded = _parse_str_array(exclude_sectors, "exclude_sectors")
 
+    try:
+        prov = validate_provider(provider)
+    except BoardStoreError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
     return sector_rotation.build_sector_rotation(
         request.app.state.repo,
         kind=kind,
@@ -50,6 +57,7 @@ def get_sector_rotation(
         exclude_sectors=excluded,
         auto_rows=auto_rows,
         sort_by=sort_by,
+        provider=prov,
     )
 
 

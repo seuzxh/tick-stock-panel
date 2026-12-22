@@ -169,6 +169,35 @@ class SectorMonitorService:
             targets_by_key[target["key"]] = target
         catalog["index"].sort(key=lambda item: (not item["available"], item["symbol"]))
 
+        # 概念目标优先读取统一多源 board_store（零正则、自动排除 index_sample / featured）
+        from app.services.board_store import DEFAULT_BOARD_PROVIDER, BoardStore
+
+        bs = BoardStore(self._data_dir)
+        use_bs_concept = bs.has_latest(DEFAULT_BOARD_PROVIDER)
+        if use_bs_concept:
+            source_id = f"board_store:{DEFAULT_BOARD_PROVIDER}"
+            for board in bs.list_boards(DEFAULT_BOARD_PROVIDER, category="concept"):
+                bid = str(board["board_id"])
+                name = str(board.get("name") or board.get("raw_code") or bid)
+                members = bs.get_board_members(bid)
+                if not members:
+                    continue
+                key = f"concept:{source_id}:board_id:{bid}"
+                members_by_key[key] = set(members)
+                target = {
+                    "key": key,
+                    "kind": "concept",
+                    "name": name,
+                    "source_id": source_id,
+                    "field": "board_id",
+                    "source_field": bid,
+                    "value": bid,
+                    "level": None,
+                    "available": True,
+                }
+                targets_by_key[key] = target
+                catalog["concept"].append(target)
+
         for config in ExtConfigStore(self._data_dir).load_all():
             df = self._read_ext_dataframe(config)
             if df.is_empty():
@@ -179,6 +208,8 @@ class SectorMonitorService:
             for field in config.fields:
                 kind = _dimension_kind(field.name, field.label)
                 if kind is None or field.name not in df.columns:
+                    continue
+                if kind == "concept" and use_bs_concept:
                     continue
                 for row in df.select([symbol_col, field.name]).iter_rows(named=True):
                     symbol = str(row.get(symbol_col) or "").strip().upper()
@@ -230,6 +261,13 @@ class SectorMonitorService:
             for path in sorted(paths)
             if path.is_file()
         ]
+        # 纳入 board_store 默认源签名，确保新概念快照发布后监控目录立即重建
+        from app.services.board_store import DEFAULT_BOARD_PROVIDER, BoardStore
+
+        bs_sig = BoardStore(self._data_dir).get_snapshot_signature(DEFAULT_BOARD_PROVIDER, as_of_date=None)
+        for idx, item in enumerate(bs_sig):
+            if item is not None:
+                signature.append((f"board_store:{DEFAULT_BOARD_PROVIDER}:{idx}", item[0], item[1]))
         return tuple(signature)
 
     def _read_ext_dataframe(self, config: ExtConfig) -> pl.DataFrame:

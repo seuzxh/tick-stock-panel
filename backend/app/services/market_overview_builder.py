@@ -278,7 +278,16 @@ def _leader_sort_key(row: dict) -> float:
     return value if value is not None else float("-inf")
 
 
-def _dimension_rank(rows: list[dict], repo, kind: str, limit: int = 5, level: int | None = None) -> dict:
+def _dimension_rank(
+    rows: list[dict],
+    repo,
+    kind: str,
+    limit: int = 5,
+    level: int | None = None,
+    *,
+    as_of_date: date | None = None,
+    provider: str | None = None,
+) -> dict:
     if not rows:
         return {"leading": [], "lagging": []}
 
@@ -290,30 +299,64 @@ def _dimension_rank(rows: list[dict], repo, kind: str, limit: int = 5, level: in
         quote_map[symbol] = row
         quote_map[symbol.split(".", 1)[0]] = row
 
-    store = ExtConfigStore(repo.store.data_dir)
     groups: dict[str, dict[str, dict]] = {}
-    group_source: dict[str, str] = {}  # 组名 → 首个命中的扩展字段 "configId.field" (看板成分股弹窗用)
-    for config in store.load_all():
-        field = _dimension_field(config, kind)
-        if not field:
-            continue
-        source_field = f"{config.id}.{field}"
-        for ext_row in _read_ext_rows(repo.store.data_dir, config, field):
-            quote = None
-            for key in _symbol_keys(ext_row, config):
-                quote = quote_map.get(key)
-                if quote:
-                    break
-            if not quote:
-                continue
-            symbol = str(quote.get("symbol") or "")
-            for value in _dimension_values(ext_row.get(field)):
-                # 行业按 "-" 拆分级: "银行-银行-股份制银行" → level=2 取"银行"(二级)
-                if level is not None and "-" in value:
-                    parts = value.split("-")
-                    value = parts[level - 1] if level <= len(parts) else parts[-1]
+    group_source: dict[str, str] = {}  # 组名 → 来源标识 ("configId.field" 或 "board_store:<provider>")
+
+    # 概念维度优先读取统一多源 board_store（自动排除 index_sample / featured），未落盘时回退 ExtConfigStore
+    used_board_store = False
+    if kind == "concept":
+        from app.services.board_store import DEFAULT_BOARD_PROVIDER, BoardStore
+
+        prov = provider or DEFAULT_BOARD_PROVIDER
+        bs = BoardStore(repo.store.data_dir)
+        effective_date = as_of_date
+        if as_of_date is not None and bs.get_snapshot_signature(prov, as_of_date=as_of_date)[1] is None:
+            effective_date = None
+        bs_df = bs.get_membership_df(provider=prov, category="concept", as_of_date=effective_date)
+        if not bs_df.is_empty():
+            used_board_store = True
+            source_field = f"board_store:{prov}"
+            for sym_raw, b_name in zip(
+                bs_df["symbol"].to_list(),
+                bs_df["board_name"].to_list(),
+                strict=True,
+            ):
+                if not sym_raw or not b_name:
+                    continue
+                sym_up = str(sym_raw).strip().upper()
+                quote = quote_map.get(sym_up) or quote_map.get(sym_up.split(".", 1)[0])
+                if not quote:
+                    continue
+                symbol = str(quote.get("symbol") or "")
+                value = str(b_name).strip()
+                if not value:
+                    continue
                 groups.setdefault(value, {})[symbol] = quote
                 group_source.setdefault(value, source_field)
+
+    if not used_board_store:
+        store = ExtConfigStore(repo.store.data_dir)
+        for config in store.load_all():
+            field = _dimension_field(config, kind)
+            if not field:
+                continue
+            source_field = f"{config.id}.{field}"
+            for ext_row in _read_ext_rows(repo.store.data_dir, config, field):
+                quote = None
+                for key in _symbol_keys(ext_row, config):
+                    quote = quote_map.get(key)
+                    if quote:
+                        break
+                if not quote:
+                    continue
+                symbol = str(quote.get("symbol") or "")
+                for value in _dimension_values(ext_row.get(field)):
+                    # 行业按 "-" 拆分级: "银行-银行-股份制银行" → level=2 取"银行"(二级)
+                    if level is not None and "-" in value:
+                        parts = value.split("-")
+                        value = parts[level - 1] if level <= len(parts) else parts[-1]
+                    groups.setdefault(value, {})[symbol] = quote
+                    group_source.setdefault(value, source_field)
 
     items = []
     for name, by_symbol in groups.items():
@@ -557,7 +600,7 @@ def build_market_overview(
     avg_vol_ratio = sum(vol_ratios) / len(vol_ratios) if vol_ratios else 1
     high_vol_ratio = sum(1 for v in vol_ratios if v >= 1.5)
 
-    concept_rank = _dimension_rank(rows, repo, "concept")
+    concept_rank = _dimension_rank(rows, repo, "concept", as_of_date=as_of)
     industry_rank = _dimension_rank(rows, repo, "industry", level=2)
 
     strong_diff_pct = (strong_up - strong_down) / total * 100 if total else 0

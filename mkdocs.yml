@@ -54,6 +54,7 @@ nav:
       - design/README.md
       - "自动策略实验室设计（挖掘 → 组合 → 持续验证闭环）": design/auto-strategy-lab-plan.md
       - "后端数据获取与处理性能计划": design/backend-data-performance-plan.md
+      - "多源板块存储全面接入 TSP 与旧概念链路清理方案": design/board-store-integration-and-cleanup-plan.md
       - "一切皆扩展 — 架构优化路线(P0–P4)": design/ext-architecture-plan.md
       - "因子平台总体方案（研究线产品与架构设计 v1）": design/factor-platform-plan.md
       - "因子体系专业化设计（提案）": design/factor-system-design.md

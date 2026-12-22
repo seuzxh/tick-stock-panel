@@ -5,9 +5,10 @@
 截面 rank 归一后加权成主线分, 持久化为日频时序, 供市场环境页展示
 "什么阶段走什么主升"。
 
-口径限制(重要): 概念成分来自 ext_gn_ths 快照(本地自 2026-07 起留存, 无历史
-版本)。历史主线是把"今天的成分"回看历史 — 早年存在归属漂移(新概念不会
-出现在旧时段、成分调整会错归属)。MEMBERSHIP_NOTE 随 API 返回给前端展示。
+口径限制(重要): 概念成分优先读取统一 ``board_store``（默认 ``ifind``，含历史
+``date=YYYY-MM-DD`` 分区时按目标交易日匹配；缺失日回退 ``latest``，未落盘时
+回退旧 ``ext_data``）。早年无对应日分区时存在归属漂移。MEMBERSHIP_NOTE 随
+API 返回给前端展示。
 
 性能: 全量回填只窄扫 enriched 的 4 列并先过滤连板 >=1(全历史 ~10 万行),
 join 概念映射后 group_by, 峰值内存 <100MB。
@@ -144,24 +145,7 @@ def compute_mainline_range(repo, data_dir: Path, start: date, end: date,
     if not enriched_dir.exists():
         return pl.DataFrame()
 
-    # _load_concept_map_df 恒返回 (map_df, count), 命中缓存不再返回裸 DataFrame (#186)
-    map_df, _ = _load_concept_map_df(repo, kind)
-    if map_df.is_empty():
-        return pl.DataFrame()
-
-    cfg = _resolve_filter_config(filter_cfg)
-    if cfg["min_members"] > 1 or cfg["max_members"] < 5000 or cfg["blacklist"]:
-        member_counts = map_df.group_by(kind).len().rename({"len": "_members"})
-        member_counts = member_counts.filter(
-            pl.col("_members").ge(cfg["min_members"])
-            & pl.col("_members").le(cfg["max_members"])
-            & ~pl.col(kind).is_in(sorted(cfg["blacklist"]))
-        )
-        allowed = member_counts.select(kind)
-        map_df = map_df.join(allowed, on=kind, how="semi")
-        if map_df.is_empty():
-            return pl.DataFrame()
-
+    # 先取涨停股票行，再按日匹配对应时点概念映射（优先 board_store 历史 date=* 分区）
     limit_rows = (
         pl.scan_parquet(parquet_glob(enriched_dir))
         .select(["date", "symbol", "consecutive_limit_ups", "amount"])
@@ -187,10 +171,52 @@ def compute_mainline_range(repo, data_dir: Path, start: date, end: date,
         st_syms = load_risk_warning_symbols(repo.store.data_dir)
         if st_syms:
             limit_rows = limit_rows.filter(~pl.col("_sym_up").is_in(sorted(st_syms)))
-
-    joined = limit_rows.join(map_df, on="_sym_up", how="inner")
-    if joined.is_empty():
+    if limit_rows.is_empty():
         return pl.DataFrame()
+
+    cfg = _resolve_filter_config(filter_cfg)
+
+    def _apply_member_filter(mdf: pl.DataFrame) -> pl.DataFrame:
+        if mdf.is_empty():
+            return mdf
+        if cfg["min_members"] > 1 or cfg["max_members"] < 5000 or cfg["blacklist"]:
+            member_counts = mdf.group_by(kind).len().rename({"len": "_members"})
+            member_counts = member_counts.filter(
+                pl.col("_members").ge(cfg["min_members"])
+                & pl.col("_members").le(cfg["max_members"])
+                & ~pl.col(kind).is_in(sorted(cfg["blacklist"]))
+            )
+            allowed = member_counts.select(kind)
+            return mdf.join(allowed, on=kind, how="semi")
+        return mdf
+
+    from app.services.board_store import DEFAULT_BOARD_PROVIDER, BoardStore
+
+    use_pit_partitions = kind == "concept" and bool(BoardStore(repo.store.data_dir).list_dates(DEFAULT_BOARD_PROVIDER))
+    if use_pit_partitions:
+        parts: list[pl.DataFrame] = []
+        for day in sorted(limit_rows["date"].unique().to_list()):
+            day_date = day if isinstance(day, date) else date.fromisoformat(str(day)[:10])
+            day_map, _ = _load_concept_map_df(repo, kind, as_of_date=day_date)
+            day_map = _apply_member_filter(day_map)
+            if day_map.is_empty():
+                continue
+            day_rows = limit_rows.filter(pl.col("date") == day)
+            day_joined = day_rows.join(day_map, on="_sym_up", how="inner")
+            if not day_joined.is_empty():
+                parts.append(day_joined)
+        if not parts:
+            return pl.DataFrame()
+        joined = pl.concat(parts, how="vertical_relaxed")
+    else:
+        # _load_concept_map_df 恒返回 (map_df, count), 命中缓存不再返回裸 DataFrame (#186)
+        map_df, _ = _load_concept_map_df(repo, kind)
+        map_df = _apply_member_filter(map_df)
+        if map_df.is_empty():
+            return pl.DataFrame()
+        joined = limit_rows.join(map_df, on="_sym_up", how="inner")
+        if joined.is_empty():
+            return pl.DataFrame()
     joined = joined.with_columns(
         pl.col(kind).map_elements(
             lambda m: _industry_member(str(m), kind),

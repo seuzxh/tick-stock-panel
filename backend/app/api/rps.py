@@ -5,11 +5,12 @@
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.services import rps_rotation
+from app.services.board_store import DEFAULT_BOARD_PROVIDER, BoardStoreError, validate_provider
 from app.services.concept_rotation_analyzer import analyze_rotation_stream
 from app.services.ndjson_heartbeat import with_heartbeat
 
@@ -22,6 +23,7 @@ def get_rotation(
     days: int = Query(12, ge=7, le=30, description="最近 N 个交易日(7-30)"),
     kind: str = Query("concept", pattern="concept|industry", description="维度: concept 概念 / industry 行业"),
     level: int | None = Query(None, ge=1, le=3, description="行业层级(仅 kind=industry): 1/2/3 级"),
+    provider: str = Query(DEFAULT_BOARD_PROVIDER, description="板块数据源 (默认 ifind，可选 gxquotes)"),
 ) -> dict:
     """维度涨幅轮动矩阵(概念或行业)。
 
@@ -30,7 +32,11 @@ def get_rotation(
         columns: {日期: [[成员名, 涨幅小数], ...]} 每列各自降序
         concept_count: 去重维度成员总数
     """
-    return rps_rotation.build_rps_rotation(request.app.state.repo, days, kind, level)
+    try:
+        prov = validate_provider(provider)
+    except BoardStoreError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return rps_rotation.build_rps_rotation(request.app.state.repo, days, kind, level, provider=prov)
 
 
 class AnalyzeRequest(BaseModel):

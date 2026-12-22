@@ -5,6 +5,7 @@
   1. 显式传入的 ``access_token`` / ``refresh_token`` 或 ``refresh_token_provider`` 回调
      （便于后续直接接入另一分支的 refresh token 配置页）。
   2. 环境变量: ``IFIND_API_ACCESS_TOKEN`` / ``IFIND_API_REFRESH_TOKEN`` / ``IFIND_API_BASE_URL``。
+  3. 插件凭证回退: ``app.plugins.ifind.credentials.get_refresh_token()``（不可用时静默返回 ``None``）。
 
 并发与安全:
   - ``access_token`` 缓存与单次刷新受 ``threading.Lock`` 保护。
@@ -128,7 +129,17 @@ class IfindClient:
             provided = _clean_secret(self._refresh_token_provider())
             if provided:
                 return provided
-        return _clean_secret(os.getenv("IFIND_API_REFRESH_TOKEN") or os.getenv("ifind_api_refresh_token"))
+        env_token = _clean_secret(
+            os.getenv("IFIND_API_REFRESH_TOKEN") or os.getenv("ifind_api_refresh_token")
+        )
+        if env_token:
+            return env_token
+        try:
+            from app.plugins.ifind.credentials import get_refresh_token
+
+            return _clean_secret(get_refresh_token())
+        except Exception:  # noqa: BLE001
+            return None
 
     def _throttle(self) -> None:
         if self.min_interval_s <= 0:

@@ -202,6 +202,11 @@ export const QK = {
   // AI 大盘复盘
   reviewReports:        ['review-reports'] as const,
 
+  // 多源板块存储 (board_store)
+  boardsProviders:      ['boards-providers'] as const,
+  boardsMembership:     (provider: string, category: string = 'concept', date?: string) =>
+                          ['boards-membership', provider, category, date ?? ''] as const,
+
   // 概念涨幅轮动矩阵
   rpsRotation:          (days: number) => ['rps-rotation', days] as const,
 

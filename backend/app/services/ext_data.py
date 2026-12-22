@@ -1167,10 +1167,3 @@ def rows_to_parquet(
         allow_empty=allow_empty,
         replace_partition=replace_partition,
     )
-
-
-def is_retired_concept(config: ExtConfig, data_dir: Path | str) -> bool:
-    """GXQuotes 概念配置存在时，旧同花顺预设只保留存档。"""
-    return getattr(config, "id", None) == "ext_gn_ths" and (
-        Path(data_dir) / "ext_data" / "ext_gn_gx" / "config.json"
-    ).is_file()

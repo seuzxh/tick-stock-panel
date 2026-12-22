@@ -32,8 +32,17 @@ const PAGE_LIMIT = 12000
 const MAX_RENDERED_CONCEPTS = 120
 const MAX_RENDERED_STOCKS = 160
 
-/** 内置概念预设 id — 本页的数据来源与「未获取」引导按钮都锚定它 */
+/** 内置概念预设 id — 仅作 ext_data 回退路径的数据来源与「未获取」引导按钮锚点 */
 const PRESET_CONCEPT_ID = 'ext_gn_ths'
+const DEFAULT_BOARD_PROVIDER = 'ifind'
+const BOARD_PROVIDER_LABELS: Record<string, string> = {
+  ifind: 'iFinD',
+  gxquotes: '中焯 GXQuotes',
+}
+
+function formatProviderLabel(provider: string): string {
+  return BOARD_PROVIDER_LABELS[provider] ?? provider
+}
 
 type SortMode = 'heat' | 'avgPct' | 'leader' | 'amount' | 'down'
 
@@ -112,6 +121,15 @@ function buildMarketMap(rows: MarketSnapshotRow[]) {
   return map
 }
 
+function buildExactMarketMap(rows: MarketSnapshotRow[]) {
+  const map = new Map<string, MarketSnapshotRow>()
+  for (const r of rows) {
+    const key = String(r.symbol ?? '').trim()
+    if (key) map.set(key, r)
+  }
+  return map
+}
+
 function clamp01(v: number) {
   if (!Number.isFinite(v)) return 0
   return Math.max(0, Math.min(1, v))
@@ -161,8 +179,10 @@ function leaderScore(stock: MarketSnapshotRow) {
   return { score, parts }
 }
 
-function enrichStock(stock: StockRow, marketMap: Map<string, MarketSnapshotRow>): EnrichedStock {
-  const market = symbolKeys(stock.symbol ?? stock.code).map(k => marketMap.get(k)).find(Boolean) ?? {}
+function enrichStock(stock: StockRow, marketMap: Map<string, MarketSnapshotRow>, exactMatch = false): EnrichedStock {
+  const market = exactMatch
+    ? (marketMap.get(String(stock.symbol ?? '').trim()) ?? {})
+    : (symbolKeys(stock.symbol ?? stock.code).map(k => marketMap.get(k)).find(Boolean) ?? {})
   const merged = { ...stock, ...market } as MarketSnapshotRow & StockRow
   const ls = leaderScore(merged)
   return {
@@ -174,10 +194,10 @@ function enrichStock(stock: StockRow, marketMap: Map<string, MarketSnapshotRow>)
   }
 }
 
-function calcConceptStat(group: DimensionGroup, marketMap: Map<string, MarketSnapshotRow>): ConceptStat {
+function calcConceptStat(group: DimensionGroup, marketMap: Map<string, MarketSnapshotRow>, exactMatch = false): ConceptStat {
   const seen = new Set<string>()
   const stocks = group.stocks
-    .map(s => enrichStock(s, marketMap))
+    .map(s => enrichStock(s, marketMap, exactMatch))
     .filter(s => {
       const key = String(s.symbol ?? '')
       if (!key) return false
@@ -257,8 +277,46 @@ export function ConceptAnalysis() {
     setPreviewNavList(navList ?? [])
   }, [])
   const [showRps, setShowRps] = useState(false)
+  const [selectedProvider, setSelectedProvider] = useState<string | null>(null)
 
-  const configsQuery = useQuery({ queryKey: QK.extData, queryFn: api.extDataList })
+  const boardsProvidersQuery = useQuery({
+    queryKey: QK.boardsProviders,
+    queryFn: () => api.boardsProviders({ quiet: true }),
+    staleTime: 60_000,
+    retry: 1,
+  })
+  const providerItems = boardsProvidersQuery.data?.providers ?? []
+  const defaultProvider = boardsProvidersQuery.data?.default_provider || DEFAULT_BOARD_PROVIDER
+  const availableProviderIds = useMemo(
+    () => providerItems.map(p => p.provider),
+    [providerItems],
+  )
+  const activeProvider = useMemo(() => {
+    if (selectedProvider && availableProviderIds.includes(selectedProvider)) return selectedProvider
+    if (availableProviderIds.includes(defaultProvider)) return defaultProvider
+    return availableProviderIds[0] ?? defaultProvider
+  }, [selectedProvider, availableProviderIds, defaultProvider])
+  const hasBoardProvider = availableProviderIds.includes(activeProvider)
+
+  const membershipQuery = useQuery({
+    queryKey: QK.boardsMembership(activeProvider, 'concept'),
+    queryFn: () => api.boardsMembership(activeProvider, { category: 'concept', quiet: true }),
+    enabled: hasBoardProvider,
+    staleTime: 60_000,
+    retry: 1,
+  })
+  const boardStoreBoards = membershipQuery.data?.boards ?? []
+  const usingBoardStore = hasBoardProvider && !membershipQuery.isError && boardStoreBoards.length > 0
+  const boardsResolved =
+    boardsProvidersQuery.isError ||
+    (boardsProvidersQuery.isSuccess && !hasBoardProvider) ||
+    (hasBoardProvider && (membershipQuery.isError || (membershipQuery.isSuccess && boardStoreBoards.length === 0)))
+
+  const configsQuery = useQuery({
+    queryKey: QK.extData,
+    queryFn: api.extDataList,
+    enabled: boardsResolved || showConfig,
+  })
   const availableConfigs = configsQuery.data?.items ?? []
   // 用户配置的 configId 可能已失效 (扩展数据被删除), 此时回退到自动选择,
   // 避免用失效 ID 请求接口报错; 用户仍可点配置按钮重新选择。
@@ -270,11 +328,10 @@ export function ConceptAnalysis() {
   const rowsQuery = useQuery({
     queryKey: QK.extDataRows(activeConfigId, undefined, PAGE_LIMIT),
     queryFn: () => api.extDataRows(activeConfigId, { limit: PAGE_LIMIT }),
-    enabled: !!activeConfigId,
+    enabled: boardsResolved && !!activeConfigId,
   })
 
-  // 内置概念预设 (ext_gn_ths) 无数据时的一键拉取: 走通用拉取端点
-  // (与「数据」页扩展表的「执行」同一路径, 配方由表的 pull 配置决定)
+  // 内置概念预设 (ext_gn_ths) 无数据时的一键拉取: 仅作 ext_data 回退路径
   const queryClient = useQueryClient()
   const fetchMutation = useMutation({
     mutationFn: () => api.extDataPullRun(PRESET_CONCEPT_ID),
@@ -283,8 +340,10 @@ export function ConceptAnalysis() {
       queryClient.invalidateQueries({ queryKey: QK.extDataRows(PRESET_CONCEPT_ID, undefined, PAGE_LIMIT) })
     },
   })
-  // 是否处于「内置概念预设存在但无数据」状态 → 显示获取按钮
+  // 是否处于「回退到内置概念预设且无数据」状态 → 显示获取按钮
   const needsConceptFetch =
+    boardsResolved &&
+    !usingBoardStore &&
     !!activeConfig && activeConfig.id === PRESET_CONCEPT_ID &&
     !rowsQuery.isLoading && (rowsQuery.data?.total ?? 0) === 0
 
@@ -294,17 +353,35 @@ export function ConceptAnalysis() {
     staleTime: 60_000,
   })
 
-  const marketMap = useMemo(() => buildMarketMap(marketQuery.data?.rows ?? []), [marketQuery.data?.rows])
+  const marketMap = useMemo(
+    () => (usingBoardStore
+      ? buildExactMarketMap(marketQuery.data?.rows ?? [])
+      : buildMarketMap(marketQuery.data?.rows ?? [])),
+    [usingBoardStore, marketQuery.data?.rows],
+  )
   const resolved = useMemo(
-    () => resolveDimension(rowsQuery.data, activeConfig, fieldConfig.dimensionField ? [fieldConfig.dimensionField, ...CANDIDATE_FIELDS] : CANDIDATE_FIELDS),
-    [rowsQuery.data, activeConfig, fieldConfig.dimensionField],
+    () => (usingBoardStore
+      ? { ok: true, structure: 'per_dimension' as const, dimensionField: 'name', groups: [] as DimensionGroup[], allStocks: [] as StockRow[] }
+      : resolveDimension(rowsQuery.data, activeConfig, fieldConfig.dimensionField ? [fieldConfig.dimensionField, ...CANDIDATE_FIELDS] : CANDIDATE_FIELDS)),
+    [usingBoardStore, rowsQuery.data, activeConfig, fieldConfig.dimensionField],
   )
 
+  const boardGroups = useMemo<DimensionGroup[]>(() => {
+    if (!usingBoardStore) return []
+    return boardStoreBoards.map(b => ({
+      key: b.name,
+      count: b.symbols.length,
+      stocks: b.symbols.map(symbol => ({ symbol })),
+      metrics: {},
+    }))
+  }, [usingBoardStore, boardStoreBoards])
+
   const stats = useMemo(() => {
-    return resolved.groups
-      .map(g => calcConceptStat(g, marketMap))
+    const groups = usingBoardStore ? boardGroups : resolved.groups
+    return groups
+      .map(g => calcConceptStat(g, marketMap, usingBoardStore))
       .filter(s => s.count > 0)
-  }, [resolved.groups, marketMap])
+  }, [usingBoardStore, boardGroups, resolved.groups, marketMap])
 
   const filteredStats = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -337,21 +414,79 @@ export function ConceptAnalysis() {
     setSelectedKey(null)
   }
 
-  if (configsQuery.isLoading) {
+  const isRefreshing =
+    marketQuery.isFetching ||
+    (usingBoardStore
+      ? (boardsProvidersQuery.isFetching || membershipQuery.isFetching)
+      : rowsQuery.isFetching)
+
+  const handleRefresh = () => {
+    boardsProvidersQuery.refetch()
+    if (hasBoardProvider) membershipQuery.refetch()
+    if (!usingBoardStore && activeConfigId) rowsQuery.refetch()
+    marketQuery.refetch()
+  }
+
+  const providerSwitcher = providerItems.length > 0 ? (
+    <div
+      className="inline-flex items-center rounded-btn border border-border bg-base/60 p-0.5"
+      role="group"
+      aria-label="概念数据源"
+    >
+      {providerItems.map(item => {
+        const active = item.provider === activeProvider
+        const label = formatProviderLabel(item.provider)
+        return (
+          <button
+            key={item.provider}
+            type="button"
+            aria-pressed={active}
+            onClick={() => {
+              if (item.provider === activeProvider) return
+              setSelectedProvider(item.provider)
+              setSelectedKey(null)
+            }}
+            title={item.is_default ? `${label}（默认数据源）` : label}
+            className={cn(
+              'h-6 rounded-[5px] px-2.5 text-[11px] font-medium whitespace-nowrap transition-colors',
+              active
+                ? 'bg-accent text-white shadow-sm'
+                : 'text-secondary hover:text-foreground',
+            )}
+          >
+            {label}
+          </button>
+        )
+      })}
+    </div>
+  ) : null
+
+  const subtitleText = usingBoardStore
+    ? `${marketQuery.data?.as_of ?? membershipQuery.data?.date ?? '最新'} · ${formatProviderLabel(activeProvider)} · ${stats.length} 个概念 · ${totalSymbols} 只标的`
+    : hasBoardProvider && membershipQuery.isLoading
+      ? `${marketQuery.data?.as_of ?? '最新'} · ${formatProviderLabel(activeProvider)} · 加载中...`
+      : hasBoardProvider
+        ? `${marketQuery.data?.as_of ?? rowsQuery.data?.date ?? '最新'} · ${formatProviderLabel(activeProvider)} 无数据（已回退扩展数据） · ${stats.length} 个概念 · ${totalSymbols} 只标的`
+        : `${marketQuery.data?.as_of ?? rowsQuery.data?.date ?? '最新'} · ${stats.length} 个概念 · ${totalSymbols} 只标的`
+
+  if (boardsProvidersQuery.isLoading || (boardsResolved && !usingBoardStore && configsQuery.isLoading)) {
     return <div className="flex h-full items-center justify-center"><RefreshCw className="h-5 w-5 animate-spin text-muted" /></div>
   }
 
-  if (!activeConfig) {
-    // 极端情况: 无任何概念配置。仍提供一键获取内置概念数据入口
+  if (boardsResolved && !usingBoardStore && !activeConfig) {
+    // 极端情况: board_store 与扩展数据均无可用配置。仍提供一键获取内置概念数据入口
     return (
       <>
         <div className="flex h-full flex-col">
           <PageHeader
             title="概念板块"
             right={
-              <button onClick={() => setShowConfig(true)} className="p-1.5 text-muted hover:bg-surface hover:text-accent" title="配置数据源">
-                <Settings2 className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                {providerSwitcher}
+                <button onClick={() => setShowConfig(true)} className="p-1.5 text-muted hover:bg-surface hover:text-accent" title="配置数据源">
+                  <Settings2 className="h-4 w-4" />
+                </button>
+              </div>
             }
           />
           <PresetFetchState
@@ -373,9 +508,10 @@ export function ConceptAnalysis() {
     <>
       <PageHeader
         title="概念板块"
-        subtitle={`${marketQuery.data?.as_of ?? rowsQuery.data?.date ?? '最新'} · ${stats.length} 个概念 · ${totalSymbols} 只标的`}
+        subtitle={subtitleText}
         right={
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1.5">
+            {providerSwitcher}
             {/* RPS 轮动: 打开涨幅轮动矩阵对话框 */}
             <button
               onClick={() => setShowRps(true)}
@@ -385,12 +521,12 @@ export function ConceptAnalysis() {
               <Repeat className="h-3.5 w-3.5" />涨幅RPS轮动分析
             </button>
             <button
-              onClick={() => { rowsQuery.refetch(); marketQuery.refetch() }}
-              disabled={rowsQuery.isFetching || marketQuery.isFetching}
+              onClick={handleRefresh}
+              disabled={isRefreshing}
               className="p-1.5 text-muted hover:bg-surface disabled:opacity-50"
               title="刷新"
             >
-              <RefreshCw className={cn('h-4 w-4', (rowsQuery.isFetching || marketQuery.isFetching) && 'animate-spin')} />
+              <RefreshCw className={cn('h-4 w-4', isRefreshing && 'animate-spin')} />
             </button>
             <button onClick={() => setShowConfig(true)} className="p-1.5 text-muted hover:bg-surface hover:text-accent" title="配置数据源">
               <Settings2 className="h-4 w-4" />
@@ -427,7 +563,7 @@ export function ConceptAnalysis() {
               />
               <ConceptFocus stat={selected} activeSymbol={previewSymbol} onStockClick={handleStockClick} />
             </div>
-          ) : rowsQuery.isLoading ? (
+          ) : (hasBoardProvider && membershipQuery.isLoading) || (!usingBoardStore && rowsQuery.isLoading) ? (
             <div className="rounded-2xl border border-border bg-surface px-6 py-16 text-center text-sm text-muted">正在计算概念强度...</div>
           ) : needsConceptFetch ? (
             <PresetFetchState

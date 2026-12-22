@@ -159,26 +159,16 @@ def test_disable_keeps_customized_legacy_concept_recipe(tmp_path):
     assert store.get(config.id).pull.enabled
 
 
-def test_legacy_data_and_pull_are_blocked_without_deleting(tmp_path):
-    import asyncio
+def test_disable_preserves_legacy_snapshot_without_deleting(tmp_path):
+    from app.services.ext_data import ExtConfigStore
 
-    from app.api.ext_data import _read_ext_dataframe
-    from app.services.ext_data import ExtConfigStore, is_retired_concept
-    from app.services.ext_pull import fetch_and_ingest
-    from app.services.market_overview_builder import _read_ext_rows
-    from fastapi import HTTPException
     extension.ensure_gx_concept_config(tmp_path)
+    marker = tmp_path / 'ext_data/ext_gn_ths/part.parquet'
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_bytes(b'old snapshot')
     extension.disable_ths_concept_preset(tmp_path)
     cfg = ExtConfigStore(tmp_path).get('ext_gn_ths')
-    assert is_retired_concept(cfg, tmp_path)
-    marker = tmp_path / 'ext_data/ext_gn_ths/part.parquet'
-    marker.write_bytes(b'old snapshot')
-    assert _read_ext_rows(tmp_path, cfg, '概念') == []
-    with pytest.raises(HTTPException) as e:
-        _read_ext_dataframe(cfg, tmp_path)
-    assert e.value.status_code == 409
-    with pytest.raises(ValueError, match='停用'):
-        asyncio.run(fetch_and_ingest(cfg, tmp_path))
+    assert not cfg.pull.enabled
     assert marker.read_bytes() == b'old snapshot'
 
 

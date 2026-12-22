@@ -5,6 +5,7 @@
   - ``GET /api/boards/aliases``                   查询跨源对齐/映射表（alias_map）
   - ``GET /api/boards/diff``                      对比两个板块的成分股差异
   - ``GET /api/boards/{provider}/catalog``        查询板块目录（支持 category/date/keyword）
+  - ``GET /api/boards/{provider}/membership``     全量板块 → 成分股列表（支持 category/date）
   - ``GET /api/boards/{provider}/members``        概念 → 股票（传 board_id 或 raw_code，零正则）
   - ``GET /api/boards/{provider}/stocks/{symbol}``个股 → 概念（零正则）
 """
@@ -124,6 +125,53 @@ def get_catalog(
         "date": snap_date.isoformat() if snap_date else "latest",
         "total": len(rows),
         "rows": rows,
+    }
+
+
+@router.get("/{provider}/membership")
+def get_membership(
+    request: Request,
+    provider: str,
+    category: str = Query("concept", description="分类过滤；传 all 返回全部"),
+    as_of: str | None = Query(None, alias="date"),
+) -> dict:
+    store = _store(request)
+    snap_date = _parse_date(as_of)
+    cat_clean = (category or "").strip()
+    cat_filter = None if (not cat_clean or cat_clean.lower() == "all") else cat_clean
+    try:
+        prov = validate_provider(provider)
+        rows = store.list_boards(
+            provider=prov,
+            category=cat_filter,
+            as_of_date=snap_date,
+        )
+        boards: list[dict] = []
+        total_edges = 0
+        for row in rows:
+            bid = row["board_id"]
+            symbols = store.get_board_members(bid, as_of_date=snap_date)
+            if not symbols:
+                continue
+            boards.append({
+                "board_id": bid,
+                "raw_code": row.get("raw_code") or "",
+                "name": row.get("name") or "",
+                "source_block_id": row.get("source_block_id"),
+                "member_count": len(symbols),
+                "symbols": symbols,
+            })
+            total_edges += len(symbols)
+    except BoardStoreError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+    return {
+        "provider": prov,
+        "category": cat_clean or "all",
+        "date": snap_date.isoformat() if snap_date else "latest",
+        "total_boards": len(boards),
+        "total_edges": total_edges,
+        "boards": boards,
     }
 
 

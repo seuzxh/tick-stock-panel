@@ -325,3 +325,41 @@ def test_backfill_does_not_write_sync_state_when_latest_day_fails(tmp_path):
     store = BoardStore(tmp_path)
     assert store.get_sync_state("ifind") is None
     assert not store.has_latest("ifind")
+
+
+def test_ifind_client_falls_back_to_plugin_credentials(monkeypatch):
+    import app.plugins.ifind.credentials as ifind_creds
+
+    monkeypatch.delenv("IFIND_API_ACCESS_TOKEN", raising=False)
+    monkeypatch.delenv("ifind_api_access_token", raising=False)
+    monkeypatch.delenv("IFIND_API_REFRESH_TOKEN", raising=False)
+    monkeypatch.delenv("ifind_api_refresh_token", raising=False)
+    monkeypatch.setattr(ifind_creds, "get_refresh_token", lambda: "plugin-ref-tok")
+
+    seen_refresh: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/get_access_token"):
+            seen_refresh.append(request.headers.get("refresh_token", ""))
+            return httpx.Response(200, json={"errorcode": 0, "data": {"access_token": "tok-from-plugin"}})
+        return httpx.Response(200, json={"errorcode": 0, "tables": []})
+
+    client = _make_mock_client(handler, access_token="")
+    assert client._resolve_refresh_token() == "plugin-ref-tok"
+    assert client.post_json("data_pool", {})["errorcode"] == 0
+    assert seen_refresh == ["plugin-ref-tok"]
+
+    # 环境变量优先于插件凭证回退
+    monkeypatch.setenv("IFIND_API_REFRESH_TOKEN", "env-ref-tok")
+    assert client._resolve_refresh_token() == "env-ref-tok"
+
+    # 插件凭证读取异常时静默返回 None
+    monkeypatch.delenv("IFIND_API_REFRESH_TOKEN", raising=False)
+
+    def _boom() -> str:
+        raise RuntimeError("store unavailable")
+
+    monkeypatch.setattr(ifind_creds, "get_refresh_token", _boom)
+    assert client._resolve_refresh_token() is None
+    with pytest.raises(IfindAuthError, match="缺少 iFinD"):
+        _make_mock_client(handler, access_token="").post_json("data_pool", {})

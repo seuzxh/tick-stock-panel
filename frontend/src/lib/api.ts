@@ -583,6 +583,37 @@ export interface OverviewMarket {
   industry_rank: { leading: OverviewDimensionRankItem[]; lagging: OverviewDimensionRankItem[] }
 }
 
+// ===== 多源板块存储 (board_store) =====
+export interface BoardProviderItem {
+  provider: string
+  is_default: boolean
+  sync_state: Record<string, unknown> | null
+  dates: string[]
+}
+
+export interface BoardProvidersResponse {
+  default_provider: string
+  providers: BoardProviderItem[]
+}
+
+export interface BoardMembershipItem {
+  board_id: string
+  raw_code: string
+  name: string
+  source_block_id: string | null
+  member_count: number
+  symbols: string[]
+}
+
+export interface BoardMembershipResponse {
+  provider: string
+  category: string
+  date: string
+  total_boards: number
+  total_edges: number
+  boards: BoardMembershipItem[]
+}
+
 // ===== 概念涨幅轮动矩阵 =====
 // dates: 日期字符串列表(最新在最前); columns: {日期: [[概念名, 涨幅小数], ...]} 每列各自降序
 export interface RpsRotationData {
@@ -4383,6 +4414,20 @@ export const api = {
     if (opts.date) qs.set('date', opts.date)
     if (opts.limit) qs.set('limit', String(opts.limit))
     return request<DimensionMembersResult>(`/api/ext-data/${encodeURIComponent(id)}/dimension-members?${qs.toString()}`)
+  },
+
+  // ===== 多源板块存储 (board_store) =====
+  boardsProviders: (opts?: { quiet?: boolean }) =>
+    request<BoardProvidersResponse>('/api/boards/providers', { quiet: opts?.quiet }),
+
+  boardsMembership: (provider: string, opts?: { category?: string; date?: string; quiet?: boolean }) => {
+    const qs = new URLSearchParams()
+    qs.set('category', opts?.category ?? 'concept')
+    if (opts?.date) qs.set('date', opts.date)
+    return request<BoardMembershipResponse>(
+      `/api/boards/${encodeURIComponent(provider)}/membership?${qs.toString()}`,
+      { quiet: opts?.quiet },
+    )
   },
 
   // ===== 板块切换 (盘中轮动) =====

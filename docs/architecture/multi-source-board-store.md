@@ -237,31 +237,19 @@ erDiagram
 
 ## 4. iFinD 客户端与采集/回补流程
 
-### 4.1 凭证与安全（`IfindClient`）
+### 4.1 唯一授权与客户端（复用 `app.plugins.ifind`）
 
-不依赖 `ifind-data-api` 技能目录的脚本或本地 `token_config.json`。凭证解析优先级：
+iFinD 的 token 接入授权全仓**唯一收口**于 `app.plugins.ifind.credentials.get_refresh_token()`，由官方 `app.plugins.ifind.client.IFindClient` 统一发请求（不依赖 `ifind-data-api` 技能目录脚本，也不再使用已废除的 `IFIND_API_REFRESH_TOKEN` / `services/ifind_client.py`）：
 
-1. 显式传入的 `access_token` / `refresh_token` 或 `refresh_token_provider` 回调。
-2. 环境变量：
-   - Access Token：`IFIND_API_ACCESS_TOKEN`（回退 `ifind_api_access_token`）
-   - Refresh Token：`IFIND_API_REFRESH_TOKEN`（回退 `ifind_api_refresh_token`）
-   - Base URL：`IFIND_API_BASE_URL`（回退 `IFIND_DATA_API_BASE_URL`，默认 `https://quantapi.51ifind.com/api/v1`）
-
-使用占位符时请按如下方式配置（切勿将真实密钥写入仓库或文档）：
-
-```bash
-export IFIND_API_REFRESH_TOKEN="<IFIND_API_REFRESH_TOKEN>"
-# 可选：若已有短期 access_token
-export IFIND_API_ACCESS_TOKEN="<IFIND_API_ACCESS_TOKEN>"
-```
-
-内置常量与保护策略：
-
-- `_clean_secret` 会忽略空串及占位值：`none`、`null`、`your_refresh_token`、`your_access_token`。
-- 节流：`DEFAULT_MIN_INTERVAL_S = 0.12`（安全低于试用版单函数 10 QPS），超时 `DEFAULT_TIMEOUT_S = 30.0`，默认 `max_retries = 3`。
-- 瞬时重试：网络异常退避 `min(4.0, 0.5 * 2^attempt)`；HTTP 429 或 `>= 500` 退避 `min(10.0, 1.0 * 2^attempt)`。
-- 单次自动刷新：HTTP 401，或 `errorcode` 命中 `_AUTH_ERROR_CODES = {-1010, -1302, -1303, -4000}`，或 `errmsg` 含 `access_token` / `token invalid` / `token expired` / `unauthorized` / `令牌` 时，在 `threading.Lock` 保护下最多刷新一次并复用新令牌，避免并发重复刷新。
-- 日志严禁打印任何 token 值或敏感请求头。
+- **配置方式（二选一）**：
+  1. 推荐：在 TSP 设置页「数据源 → iFinD」填写 `refresh_token`（持久化于 `secrets_store["ifind_api_key"]`）。
+  2. 环境变量：`export IFIND_API_KEY="<IFIND_API_KEY>"`。
+- **内置安全与并发保护**（由 `IFindClient` 提供）：
+  - 线程级屏蔽 `httpx`/`httpcore` wire-debug 日志，防止请求头中的 token 写入日志。
+  - `trust_env=False`、`follow_redirects=False`，防止代理或重定向泄漏凭证。
+  - 每次读取凭证自动感知设置页 token 轮换；`Future` 共享单次并发刷新代数（错误码 `-1302`）。
+- **采集层节流与重试**（`ifind_board_collector._request_with_retry`）：
+  - 请求间隔 `_MIN_INTERVAL_S = 0.12`（安全低于试用版单函数 10 QPS），最多重试 `_MAX_RETRIES = 3` 次；仅对 `timeout` / `network` / HTTP `429` / `>= 500` 做指数退避。
 
 ### 4.2 采集与 60 交易日回补时序
 
@@ -381,7 +369,7 @@ flowchart TD
 | **iFinD 采集口径** | 目录走 `data_pool(p03291, 081001109008)`，成分走 `THS_BD` 的 `ths_the_ths_concept_index_code_stock` + `ths_the_ths_concept_index_stock`；目录外代码按 `081001109*` 官方辅助节点分类，`INDEX_SAMPLE_WHITELIST` 标为 `index_sample`。 | 不按代码前缀猜分类；不采集 `ths_the_concept_stock` 纯文本泛概念标签；禁用 `data_pool(001042_XXXXXX, 历史日期)` 回补历史成分（存在未来信息泄露）。 |
 | **跨源对齐** | 通过 `build_alias_candidates` 生成候选并保留 `manual_verified` / `rejected` 记录；需要对比时调用 `/api/boards/diff`。 | 严禁按同名自动合并不同源的成分股（实测反例：同为 `腾讯概念`，iFinD 含 298 只、中焯仅 35 只，Jaccard 仅 `0.0954`）。 |
 | **并发与缓存** | 写入带 `_WRITE_LOCK` 与回归门禁；下游缓存校验 `BoardStore.get_snapshot_signature`（参照 `rps_rotation._map_bs_sig`）。 | 不在锁内做磁盘 Parquet 读取；不新增忽略文件签名变更的长 TTL 成分缓存。 |
-| **凭证与安全** | 通过 `refresh_token_provider` 回调或环境变量（`IFIND_API_REFRESH_TOKEN` / `KLINE_API_BASE_URL`）注入。 | 严禁将任何 token、网关地址、`.env` 或 `data/board_store/` 提交进 Git 或写入文档/日志。 |
+| **凭证与安全** | 统一走设置页 `ifind_api_key` 或环境变量 `IFIND_API_KEY`（`app.plugins.ifind.credentials.get_refresh_token`）与 `IFindClient`；中焯走 `KLINE_API_BASE_URL`。 | 不新增第二套 iFinD token 环境变量或客户端；严禁将任何 token、网关地址、`.env` 或 `data/board_store/` 提交进 Git 或写入文档/日志。 |
 | **代码变更验证** | 改完后至少运行下方第 9.3 节的 4 个单测与相关回归测试。 | 不跳过测试或仅凭静态阅读宣称完成。 |
 
 ## 9. 实测基线与常用运维命令
@@ -403,12 +391,12 @@ flowchart TD
 **iFinD 单日增量更新**（本地已有 `instruments.parquet` 时建议 `universe_mode="local"`，单日约 1.2 万 cells；否则用 `"ifind"`，约 3.5 万 cells）：
 
 ```bash
-IFIND_API_REFRESH_TOKEN='<IFIND_API_REFRESH_TOKEN>' PYTHONPATH=backend \
+IFIND_API_KEY='<IFIND_API_KEY>' PYTHONPATH=backend \
 python -c "
 from app.config import settings
-from app.services.ifind_client import IfindClient
+from app.plugins.ifind.client import IFindClient
 from app.services.ifind_board_collector import collect_ifind_concept_snapshot
-with IfindClient() as c:
+with IFindClient() as c:
     print(collect_ifind_concept_snapshot(c, settings.data_dir, batch_size=500, universe_mode='ifind'))
 "
 ```
@@ -416,12 +404,12 @@ with IfindClient() as c:
 **iFinD 60 交易日幂等回补**（自动跳过已存在的日分区）：
 
 ```bash
-IFIND_API_REFRESH_TOKEN='<IFIND_API_REFRESH_TOKEN>' PYTHONPATH=backend \
+IFIND_API_KEY='<IFIND_API_KEY>' PYTHONPATH=backend \
 python -c "
 from app.config import settings
-from app.services.ifind_client import IfindClient
+from app.plugins.ifind.client import IFindClient
 from app.services.ifind_board_collector import backfill_ifind_concepts
-with IfindClient() as c:
+with IFindClient() as c:
     print(backfill_ifind_concepts(c, settings.data_dir, trading_days=60, batch_size=500, universe_mode='ifind', skip_existing=True))
 "
 ```
@@ -459,7 +447,7 @@ PYTHONPATH=backend pytest -q \
 ## 10. 源码与测试入口
 
 - [board_store.py](../../backend/app/services/board_store.py)：三表 Schema、门禁发布、不可变索引缓存、别名候选与跨源对比。
-- [ifind_client.py](../../backend/app/services/ifind_client.py)：iFinD QuantAPI 线程安全 HTTP 客户端与令牌单次刷新。
+- [client.py](../../backend/app/plugins/ifind/client.py) & [credentials.py](../../backend/app/plugins/ifind/credentials.py)：全仓唯一 iFinD HTTP 客户端与 `refresh_token` 授权入口（`IFIND_API_KEY` / `secrets_store["ifind_api_key"]`）。
 - [ifind_board_collector.py](../../backend/app/services/ifind_board_collector.py)：`.TI` 概念目录/成分采集与 60 交易日幂等回补。
 - [gxquotes_board_adapter.py](../../backend/app/services/gxquotes_board_adapter.py)：中焯概念数据适配器与 `ext_gn_gx` 导入。
 - [boards.py](../../backend/app/api/boards.py)：`/api/boards` 只读路由。

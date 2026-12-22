@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,7 @@ from typing import Any
 import polars as pl
 
 from app.market_time import cn_now, cn_today
+from app.plugins.ifind.client import IFindClient, IFindError
 from app.services.board_store import (
     CATALOG_SCHEMA,
     MEMBERSHIP_SCHEMA,
@@ -31,9 +33,122 @@ from app.services.board_store import (
     make_board_id,
 )
 from app.services.ext_data import build_code_lookup, normalize_symbol
-from app.services.ifind_client import IfindApiError, IfindClient
 
 logger = logging.getLogger(__name__)
+
+_MIN_INTERVAL_S = 0.12  # 安全低于试用版单函数 10 QPS
+_MAX_RETRIES = 3
+
+
+def _request_with_retry(
+    client: IFindClient,
+    endpoint: str,
+    body: dict[str, Any],
+    *,
+    min_interval_s: float = _MIN_INTERVAL_S,
+    max_retries: int = _MAX_RETRIES,
+) -> dict[str, Any]:
+    """调用官方 ``IFindClient.request``，叠加轻微节流与瞬时 429/5xx/网络退避。"""
+    for attempt in range(max_retries + 1):
+        if min_interval_s > 0 and attempt == 0:
+            time.sleep(min_interval_s)
+        try:
+            return client.request(endpoint, body)
+        except IFindError as exc:
+            retryable = exc.kind in {"timeout", "network"} or (
+                exc.kind == "http" and exc.status_code is not None and (exc.status_code == 429 or exc.status_code >= 500)
+            )
+            if not retryable or attempt >= max_retries:
+                raise
+            wait = min(10.0, 1.0 * (2 ** attempt))
+            time.sleep(wait)
+    raise AssertionError("unreachable")
+
+
+def _data_pool(
+    client: IFindClient,
+    *,
+    reportname: str,
+    date_str: str,
+    blockname: str,
+    outputpara: str,
+    iv_type: str = "allcontract",
+) -> dict[str, Any]:
+    return _request_with_retry(
+        client,
+        "data_pool",
+        {
+            "reportname": reportname,
+            "functionpara": {
+                "date": date_str,
+                "blockname": blockname,
+                "iv_type": iv_type,
+            },
+            "outputpara": outputpara,
+        },
+    )
+
+
+def _basic_data_service(
+    client: IFindClient,
+    codes: list[str],
+    indipara: list[dict[str, Any]],
+) -> dict[str, Any]:
+    return _request_with_retry(
+        client,
+        "basic_data_service",
+        {
+            "codes": ",".join(codes),
+            "indipara": indipara,
+        },
+    )
+
+
+def _get_trade_dates(
+    client: IFindClient,
+    start_date: date,
+    end_date: date,
+    *,
+    marketcode: str = "212001",
+) -> list[date]:
+    body = _request_with_retry(
+        client,
+        "get_trade_dates",
+        {
+            "marketcode": marketcode,
+            "startdate": start_date.isoformat(),
+            "enddate": end_date.isoformat(),
+            "functionpara": {
+                "mode": "1",
+                "dateType": "0",
+                "period": "D",
+                "dateFormat": "0",
+            },
+        },
+    )
+    tables = body.get("tables")
+    raw_dates: list[str] = []
+    if isinstance(tables, dict) and isinstance(tables.get("time"), list):
+        raw_dates = [str(x) for x in tables["time"]]
+    elif isinstance(body.get("dates"), list):
+        raw_dates = [str(x) for x in body["dates"]]
+    elif isinstance(tables, list) and tables and isinstance(tables[0], dict):
+        tbl = tables[0].get("table")
+        if isinstance(tbl, dict):
+            for key in ("time", "dates"):
+                if isinstance(tbl.get(key), list):
+                    raw_dates = [str(x) for x in tbl[key]]
+                    break
+    out: list[date] = []
+    for item in raw_dates:
+        text = item.strip()[:10].replace("/", "-")
+        if len(text) == 8 and text.isdigit():
+            text = f"{text[:4]}-{text[4:6]}-{text[6:8]}"
+        try:
+            out.append(date.fromisoformat(text))
+        except ValueError:
+            continue
+    return sorted(set(out))
 
 IFIND_PROVIDER = "ifind"
 CONCEPT_CATALOG_REPORT = "p03291"
@@ -105,7 +220,7 @@ def classify_ifind_code(
 
 
 def fetch_ifind_taxonomy_index(
-    client: IfindClient,
+    client: IFindClient,
     as_of_date: date,
     *,
     blocks: tuple[tuple[str, str], ...] = IFIND_AUX_TAXONOMY_BLOCKS,
@@ -116,13 +231,14 @@ def fetch_ifind_taxonomy_index(
     date_str = as_of_date.strftime("%Y%m%d")
     for block_id, category in blocks:
         try:
-            payload = client.data_pool(
+            payload = _data_pool(
+                client,
                 reportname=CONCEPT_CATALOG_REPORT,
                 date_str=date_str,
                 blockname=block_id,
                 outputpara="p03291_f002",
             )
-        except IfindApiError as exc:
+        except IFindError as exc:
             logger.warning("拉取 iFinD 官方分类节点 %s (%s) 失败，跳过: %s", block_id, category, exc)
             continue
         total_vol += _extract_data_vol(payload)
@@ -151,14 +267,15 @@ def _extract_data_vol(payload: dict[str, Any]) -> int:
 
 
 def fetch_ifind_concept_catalog(
-    client: IfindClient,
+    client: IFindClient,
     as_of_date: date,
     *,
     observed_at: str | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
     """拉取指定交易日的同花顺 A 股概念指数目录（``.TI``）。"""
     obs = observed_at or cn_now().replace(microsecond=0).isoformat()
-    payload = client.data_pool(
+    payload = _data_pool(
+        client,
         reportname=CONCEPT_CATALOG_REPORT,
         date_str=as_of_date.strftime("%Y%m%d"),
         blockname=CONCEPT_CATALOG_BLOCK,
@@ -206,7 +323,7 @@ def fetch_ifind_concept_catalog(
 def load_stock_universe(
     data_dir: Path,
     *,
-    client: IfindClient | None = None,
+    client: IFindClient | None = None,
     as_of_date: date | None = None,
     universe_mode: str = "local",
 ) -> tuple[dict[str, str], int]:
@@ -238,7 +355,8 @@ def load_stock_universe(
     if mode == "ifind":
         if client is None or as_of_date is None:
             raise IfindCollectorError("universe_mode='ifind' 必须提供 client 与 as_of_date")
-        payload = client.data_pool(
+        payload = _data_pool(
+            client,
             reportname=CONCEPT_CATALOG_REPORT,
             date_str=as_of_date.strftime("%Y%m%d"),
             blockname=ALL_A_UNIVERSE_BLOCK,
@@ -381,7 +499,7 @@ def _parse_ths_bd_batch(
 
 
 def collect_ifind_concept_snapshot(
-    client: IfindClient,
+    client: IFindClient,
     data_dir: Path | str,
     as_of_date: date | None = None,
     *,
@@ -427,8 +545,8 @@ def collect_ifind_concept_snapshot(
     for start in range(0, len(symbols), batch_size):
         batch = symbols[start : start + batch_size]
         try:
-            payload = client.basic_data_service(batch, indipara)
-        except IfindApiError as exc:
+            payload = _basic_data_service(client, batch, indipara)
+        except IFindError as exc:
             raise IfindCollectorError(
                 f"iFinD THS_BD 批次 {start // batch_size + 1} ({len(batch)} 只) 失败，保留旧快照: {exc}"
             ) from exc
@@ -502,7 +620,7 @@ def collect_ifind_concept_snapshot(
 
 
 def resolve_backfill_trade_dates(
-    client: IfindClient,
+    client: IFindClient,
     *,
     trading_days: int = DEFAULT_BACKFILL_DAYS,
     end_date: date | None = None,
@@ -513,15 +631,15 @@ def resolve_backfill_trade_dates(
     end = end_date or cn_today()
     lookback_cal = int(trading_days * 1.8) + 30
     start = end - timedelta(days=lookback_cal)
-    dates = [d for d in client.get_trade_dates(start, end) if d <= end]
+    dates = [d for d in _get_trade_dates(client, start, end) if d <= end]
     if len(dates) < trading_days:
         start = end - timedelta(days=lookback_cal * 2)
-        dates = [d for d in client.get_trade_dates(start, end) if d <= end]
+        dates = [d for d in _get_trade_dates(client, start, end) if d <= end]
     return dates[-trading_days:]
 
 
 def backfill_ifind_concepts(
-    client: IfindClient,
+    client: IFindClient,
     data_dir: Path | str,
     *,
     trading_days: int = DEFAULT_BACKFILL_DAYS,

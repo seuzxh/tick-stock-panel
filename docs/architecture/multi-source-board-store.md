@@ -306,7 +306,93 @@ flowchart TD
 | `GET /api/boards/{provider}/members` | `board_id` 或 `raw_code`（二选一必填）、`category`（默认 `concept`）、`date` | `provider`、`board_id`、`date`、`total`、`symbols[]` |
 | `GET /api/boards/{provider}/stocks/{symbol}` | `category`（默认 `concept`，传 `all` 返回全部）、`date` | `provider`、`symbol`、`category`、`date`、`total`、`boards[]` |
 
-## 8. 源码与测试入口
+## 8. 人类与 AI 智能体规范清单（必读）
+
+任何新功能、修复、采集脚本或分析模块涉及概念板块与成分股时，须遵循以下硬规则：
+
+| 规则类别 | 必须做（DO） | 禁止做（DON'T） |
+| --- | --- | --- |
+| **真源与存储** | 使用 `data/board_store/` 三表规范化 Parquet，通过 `BoardStore` 读写；需要宽表展示时在查询出口临时聚合。 | 不再新增以分号拼接字符串存储概念关系的 `ext_data` 宽表作为真源；不绕过 `BoardStore.publish_provider_snapshot` 直接写 `part.parquet`。 |
+| **数据源与隔离** | `board_id` 严格使用 `provider:category:raw_code`；查询显式传 `provider`（默认 `ifind`，辅源 `gxquotes`）。 | 不在查询/聚合链路中静默混源；不新增对 `fuyao` / `ext_gn_ths` 的依赖。 |
+| **iFinD 采集口径** | 目录走 `data_pool(p03291, 081001109008)`，成分走 `THS_BD` 的 `ths_the_ths_concept_index_code_stock` + `ths_the_ths_concept_index_stock`；`883*` 标为 `index_sample`。 | 不采集 `ths_the_concept_stock` 纯文本泛概念标签；禁用 `data_pool(001042_XXXXXX, 历史日期)` 回补历史成分（存在未来信息泄露）。 |
+| **跨源对齐** | 通过 `build_alias_candidates` 生成候选并保留 `manual_verified` / `rejected` 记录；需要对比时调用 `/api/boards/diff`。 | 严禁按同名自动合并不同源的成分股（实测反例：同为 `腾讯概念`，iFinD 含 298 只、中焯仅 35 只，Jaccard 仅 `0.0954`）。 |
+| **并发与缓存** | 写入带 `_WRITE_LOCK` 与回归门禁；下游缓存校验 `BoardStore.get_snapshot_signature`（参照 `rps_rotation._map_bs_sig`）。 | 不在锁内做磁盘 Parquet 读取；不新增忽略文件签名变更的长 TTL 成分缓存。 |
+| **凭证与安全** | 通过 `refresh_token_provider` 回调或环境变量（`IFIND_API_REFRESH_TOKEN` / `KLINE_API_BASE_URL`）注入。 | 严禁将任何 token、网关地址、`.env` 或 `data/board_store/` 提交进 Git 或写入文档/日志。 |
+| **代码变更验证** | 改完后至少运行下方第 9.3 节的 4 个单测与相关回归测试。 | 不跳过测试或仅凭静态阅读宣称完成。 |
+
+## 9. 实测基线与常用运维命令
+
+### 9.1 已验证基线（2026-12-21）
+
+| 数据源 / 表 | 分区数 | 板块数 | 成分关系边 | 覆盖股票 | 备注 |
+| --- | --- | --- | --- | --- | --- |
+| `ifind` | 60（`2026-09-21` ~ `2026-12-21`） | 397（`concept=390`、`index_sample=7`） | 72,114 | 5,581 / 5,583 | 全 A 60 日回补零失败，总耗 `2,102,802` cells（`batch_size=500`、`universe_mode="ifind"`） |
+| `gxquotes` | 1（`2026-12-21`） | 429（`concept=429`） | 46,251 | 5,536 | `10007` + `10005` 全量零失败、零空板块，耗时 `109.16s` |
+| `alias_map` | 单文件 | 324 条候选 | — | — | `auto_name_match=253`、`auto_overlap=71`；`exact=1`、`equivalent=292`、`superset=28`、`subset=3` |
+
+以上全部落盘占用约 `18.53 MB`（`data/board_store/`，已被 `.gitignore` 忽略）。
+
+> 说明：iFinD 回补日志中出现过 3 个目录外但 `THS_BD` 返回的 `.TI` 指数（`883436.TI 周期`、`883443.TI 同花顺算力主题精选`、`886109.TI 2026一季报预增`），均由目录占位逻辑自动补录进 `board_catalog`（`883*` 归入 `index_sample`）。
+
+### 9.2 常用同步命令（环境变量占位）
+
+**iFinD 单日增量更新**（本地已有 `instruments.parquet` 时建议 `universe_mode="local"`，单日约 1.2 万 cells；否则用 `"ifind"`，约 3.5 万 cells）：
+
+```bash
+IFIND_API_REFRESH_TOKEN='<IFIND_API_REFRESH_TOKEN>' PYTHONPATH=backend \
+python -c "
+from app.config import settings
+from app.services.ifind_client import IfindClient
+from app.services.ifind_board_collector import collect_ifind_concept_snapshot
+with IfindClient() as c:
+    print(collect_ifind_concept_snapshot(c, settings.data_dir, batch_size=500, universe_mode='ifind'))
+"
+```
+
+**iFinD 60 交易日幂等回补**（自动跳过已存在的日分区）：
+
+```bash
+IFIND_API_REFRESH_TOKEN='<IFIND_API_REFRESH_TOKEN>' PYTHONPATH=backend \
+python -c "
+from app.config import settings
+from app.services.ifind_client import IfindClient
+from app.services.ifind_board_collector import backfill_ifind_concepts
+with IfindClient() as c:
+    print(backfill_ifind_concepts(c, settings.data_dir, trading_days=60, batch_size=500, universe_mode='ifind', skip_existing=True))
+"
+```
+
+**中焯（GXQuotes）同步与跨源候选生成**：
+
+```bash
+KLINE_API_BASE_URL='<GXQUOTES_GATEWAY_URL>' PYTHONPATH=backend:extensions/gxquotes-concept \
+python -c "
+from app.config import settings
+from app.services.board_store import BoardStore
+from app.services.gxquotes_board_adapter import publish_gxquotes_from_items
+from backend.service import fetch_concept_catalog, fetch_concept_members
+items = fetch_concept_catalog()['items']
+members_by_plate = {it['plate_code']: fetch_concept_members(it['plate_code'])['members'] for it in items}
+print(publish_gxquotes_from_items(settings.data_dir, items, members_by_plate))
+print(len(BoardStore(settings.data_dir).build_alias_candidates('ifind', 'gxquotes', min_jaccard=0.35)))
+"
+```
+
+### 9.3 变更必跑测试
+
+```bash
+PYTHONPATH=backend pytest -q \
+  backend/tests/test_board_store.py \
+  backend/tests/test_ifind_board_collector.py \
+  backend/tests/test_gxquotes_board_adapter.py \
+  backend/tests/test_boards_api.py \
+  backend/tests/test_rps_rotation_map_cache.py \
+  backend/tests/test_gxquotes_concept.py \
+  backend/tests/test_sector_rotation.py \
+  backend/tests/test_market_mainline.py
+```
+
+## 10. 源码与测试入口
 
 - [board_store.py](../../backend/app/services/board_store.py)：三表 Schema、门禁发布、不可变索引缓存、别名候选与跨源对比。
 - [ifind_client.py](../../backend/app/services/ifind_client.py)：iFinD QuantAPI 线程安全 HTTP 客户端与令牌单次刷新。

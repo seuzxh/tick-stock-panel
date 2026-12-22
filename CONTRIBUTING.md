@@ -122,6 +122,14 @@ The `bid_volumes` / `ask_volumes` of the five-level order book follow the existi
 - The current-day dimension table, the financial announcement date, and the reporting period are different concepts. A reporting period must never leak data that has not been announced yet.
 - When modifying share-capital completion or enriched recomputation, both paths must be covered: "historical share capital available" and "fallback without historical share capital".
 
+### 3.5 Concept & Board Membership
+
+- The canonical store for stock–board relationships is `data/board_store/` (normalized three-table Parquet: `board_catalog`, `board_membership`, `board_alias_map`). See [`docs/architecture/multi-source-board-store.md`](docs/architecture/multi-source-board-store.md).
+- Partition by `provider` and identify boards with `provider:category:raw_code`. Default provider is `ifind`; `gxquotes` is secondary; do not add new dependencies on `fuyao` / `ext_gn_ths` or silently mix providers.
+- For `ifind`, collect `.TI` concept indices only via `THS_BD` (never use `data_pool(001042_XXXXXX, hist_date)` for historical backfill), and tag `883*` broad-base sample concepts as `category="index_sample"` so rotation/mainline exclude them by default.
+- Never auto-merge same-name concepts across providers; record candidates in `board_alias_map` with Jaccard overlap and preserve `manual_verified` / `rejected` decisions.
+- Never commit tokens, gateway URLs, or `data/board_store/` files.
+
 ## 4. Data Source Plugin Requirements
 
 Access market data through the selected provider and normalized datasets. Keep vendor SDK calls inside adapters.

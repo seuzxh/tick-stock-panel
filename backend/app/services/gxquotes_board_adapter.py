@@ -65,6 +65,7 @@ def publish_gxquotes_from_items(
     min_catalog_count: int = 1,
     enforce_regression_guard: bool = True,
     origin_api: str = ORIGIN_API_10005,
+    source_block_id: str = "subtype=1",
 ) -> dict[str, Any]:
     """将中焯目录与成分股字典原子发布至 ``board_store``。"""
     if not catalog_items:
@@ -90,6 +91,7 @@ def publish_gxquotes_from_items(
             "name": plate_name or plate_code,
             "display_name": plate_name or None,
             "parent_id": None,
+            "source_block_id": source_block_id,
             "member_count": 0,
             "is_active": True,
             "as_of_date": target_date,

@@ -36,7 +36,16 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_BOARD_PROVIDER = "ifind"
 BOARD_STORE_DIRNAME = "board_store"
-ALLOWED_CATEGORIES = frozenset({"concept", "index_sample", "concept_tag", "industry", "region", "style"})
+ALLOWED_CATEGORIES = frozenset({
+    "concept",
+    "index_sample",
+    "concept_tag",
+    "industry",
+    "region",
+    "style",
+    "theme",
+    "featured",
+})
 
 _SAFE_SEGMENT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
 _DATE_DIR_RE = re.compile(r"^date=(\d{4}-\d{2}-\d{2})$")
@@ -49,11 +58,15 @@ CATALOG_SCHEMA: dict[str, pl.DataType] = {
     "name": pl.Utf8,
     "display_name": pl.Utf8,
     "parent_id": pl.Utf8,
+    "source_block_id": pl.Utf8,
     "member_count": pl.Int32,
     "is_active": pl.Boolean,
     "as_of_date": pl.Date,
     "observed_at": pl.Utf8,
 }
+
+# 兼容旧快照或未填充官方节点标识的调用方，缺省补 null
+_OPTIONAL_CATALOG_COLS = frozenset({"source_block_id"})
 
 MEMBERSHIP_SCHEMA: dict[str, pl.DataType] = {
     "board_id": pl.Utf8,
@@ -113,11 +126,22 @@ def parse_board_id(board_id: str) -> tuple[str, str, str]:
     return prov, cat, parts[2]
 
 
-def _normalize_frame(df: pl.DataFrame, schema: dict[str, pl.DataType], *, table_name: str) -> pl.DataFrame:
-    missing = [col for col in schema if col not in df.columns]
+def _normalize_frame(
+    df: pl.DataFrame,
+    schema: dict[str, pl.DataType],
+    *,
+    table_name: str,
+    optional_cols: frozenset[str] = frozenset(),
+) -> pl.DataFrame:
+    missing = [col for col in schema if col not in df.columns and col not in optional_cols]
     if missing:
         raise BoardStoreError(f"{table_name} 缺少必填列: {missing}")
-    exprs = [pl.col(col).cast(dtype, strict=False).alias(col) for col, dtype in schema.items()]
+    exprs = [
+        pl.col(col).cast(dtype, strict=False).alias(col)
+        if col in df.columns
+        else pl.lit(None, dtype=dtype).alias(col)
+        for col, dtype in schema.items()
+    ]
     return df.select(exprs)
 
 
@@ -301,7 +325,12 @@ class BoardStore:
     ) -> dict[str, Any]:
         """校验并原子发布单个 ``provider`` 的目录表与成分边表快照。"""
         prov = validate_provider(provider)
-        cat = _normalize_frame(catalog_df, CATALOG_SCHEMA, table_name="board_catalog")
+        cat = _normalize_frame(
+            catalog_df,
+            CATALOG_SCHEMA,
+            table_name="board_catalog",
+            optional_cols=_OPTIONAL_CATALOG_COLS,
+        )
         mem = _normalize_frame(membership_df, MEMBERSHIP_SCHEMA, table_name="board_membership")
 
         if cat.is_empty():

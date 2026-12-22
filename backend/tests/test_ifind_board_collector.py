@@ -9,11 +9,12 @@ import pytest
 
 from app.services.board_store import BoardStore, invalidate_board_store_cache
 from app.services.ifind_board_collector import (
+    CONCEPT_CATALOG_BLOCK,
     IND_CONCEPT_CODES,
     IND_CONCEPT_NAMES,
     IfindCollectorError,
     backfill_ifind_concepts,
-    classify_ifind_concept_code,
+    classify_ifind_code,
     collect_ifind_concept_snapshot,
 )
 from app.services.ifind_client import IfindAuthError, IfindClient
@@ -50,10 +51,68 @@ def _make_mock_client(handler, *, access_token="tok-1", refresh_token_provider=N
     )
 
 
-def test_classify_ifind_concept_code():
-    assert classify_ifind_concept_code("883300.TI") == "index_sample"
-    assert classify_ifind_concept_code("885728.TI") == "concept"
-    assert classify_ifind_concept_code("886072.TI") == "concept"
+def test_classify_ifind_code_uses_official_nodes_not_prefix():
+    # 081001109008 内白名单宽基样本股 → index_sample
+    assert classify_ifind_code("883300.TI", in_concept_catalog=True) == ("index_sample", CONCEPT_CATALOG_BLOCK)
+    assert classify_ifind_code("885728.TI", in_concept_catalog=True) == ("concept", CONCEPT_CATALOG_BLOCK)
+    assert classify_ifind_code("886072.TI", in_concept_catalog=True) == ("concept", CONCEPT_CATALOG_BLOCK)
+
+    # 883436.TI / 883443.TI 虽以 883 开头，但官方节点为 081001109004 (featured) → 不再误标 index_sample
+    tax = {"883436.TI": ("featured", "081001109004"), "883443.TI": ("featured", "081001109004")}
+    assert classify_ifind_code("883436.TI", taxonomy_index=tax) == ("featured", "081001109004")
+    assert classify_ifind_code("883443.TI", taxonomy_index=tax) == ("featured", "081001109004")
+
+    # 均未命中官方节点时 source_block_id 为 None，保留可审计痕迹
+    assert classify_ifind_code("886109.TI", taxonomy_index=tax) == ("concept", None)
+
+
+def test_collect_snapshot_resolves_out_of_catalog_featured_via_official_node(tmp_path):
+    _write_instruments(tmp_path, [("000001.SZ", "平安银行")])
+    aux_blocks_called: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        if request.url.path.endswith("/data_pool"):
+            bid = body["functionpara"]["blockname"]
+            if bid == CONCEPT_CATALOG_BLOCK:
+                return httpx.Response(200, json={
+                    "errorcode": 0,
+                    "dataVol": 4,
+                    "tables": [{"table": {"p03291_f002": ["885728.TI"], "p03291_f003": ["人工智能"]}}],
+                })
+            aux_blocks_called.append(bid)
+            if bid == "081001109004":
+                return httpx.Response(200, json={
+                    "errorcode": 0,
+                    "dataVol": 2,
+                    "tables": [{"table": {"p03291_f002": ["883436.TI", "883443.TI"]}}],
+                })
+            return httpx.Response(200, json={"errorcode": 0, "dataVol": 0, "tables": [{"table": {"p03291_f002": []}}]})
+        return httpx.Response(200, json={
+            "errorcode": 0,
+            "dataVol": 2,
+            "tables": [{
+                "thscode": "000001.SZ",
+                "table": {
+                    IND_CONCEPT_CODES: ["885728.TI,883436.TI,886109.TI"],
+                    IND_CONCEPT_NAMES: ["人工智能,周期,2026一季报预增"],
+                },
+            }],
+        })
+
+    client = _make_mock_client(handler)
+    state = collect_ifind_concept_snapshot(client, tmp_path, date(2026, 12, 21))
+    assert "081001109004" in aux_blocks_called
+    assert state["category_counts"] == {"concept": 2, "featured": 1}
+
+    store = BoardStore(tmp_path)
+    featured = store.list_boards("ifind", category="featured")
+    assert len(featured) == 1
+    assert featured[0]["raw_code"] == "883436.TI"
+    assert featured[0]["source_block_id"] == "081001109004"
+
+    concepts = {b["raw_code"]: b["source_block_id"] for b in store.list_boards("ifind", category="concept")}
+    assert concepts == {"885728.TI": "081001109008", "886109.TI": None}
 
 
 def test_ifind_client_refreshes_once_on_401():

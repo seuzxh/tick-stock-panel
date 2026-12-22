@@ -47,14 +47,76 @@ data/board_store/
 - `provider` 必须匹配 `^[a-z0-9][a-z0-9_-]{0,47}$`（防路径穿越），非法值抛出 `BoardStoreError`。
 - 历史日期分区目录必须匹配 `^date=(\d{4}-\d{2}-\d{2})$` 且包含 `part.parquet`。
 - `board_id` 统一格式为 `provider:category:raw_code`（例如 `ifind:concept:885728.TI`、`gxquotes:concept:993583`）。
-- 允许的 `category`（`ALLOWED_CATEGORIES`）：`concept`、`index_sample`、`concept_tag`、`industry`、`region`、`style`。
+- 允许的 `category`（`ALLOWED_CATEGORIES`）：`concept`、`index_sample`、`concept_tag`、`industry`、`region`、`style`、`theme`、`featured`。
+
+### 1.1 双源官方分类字典（2026-12-22 实测，严禁按代码前缀猜分类）
+
+实测证明两家数据源均存在**同一代码前缀跨多个分类**的情况，因此必须统一依据官方目录节点分类并写入 `board_catalog.source_block_id`。以下为已核验的完整节点清单，后续开发无需重复探测接口。
+
+#### 同花顺 iFinD 官方指数节点（`data_pool` `reportname="p03291"`）
+
+调用路径：`POST /api/v1/data_pool`，`functionpara={"date":"YYYYMMDD","blockname":"<节点ID>","iv_type":"allcontract"}`，`outputpara="p03291_f001,p03291_f002,p03291_f003"`。
+
+| 官方节点 ID | 官方分类名称（`get_blocks market=指数`） | 2026-12-21 数量 | 代码前缀 | 样本 | `board_store` 映射 |
+| --- | --- | --- | --- | --- | --- |
+| `081001109001` | 同花顺行业指数 | `1,594` | `700 / 703 / 861 / 871 / 881 / 884` | `700301.TI 能源(A股)`、`700302.TI 材料(A股)` | `industry`（辅助节点） |
+| `081001109002` | 同花顺概念指数（全市场含港/美） | `872` | `865 / 875 / 883 / 885 / 886` | `865001.TI 水利[US]`、`883300.TI 沪深300样本股` | 不直接拉取（用 `008` 限定 A 股） |
+| `081001109003` | 同花顺地域指数 | `33` | `882` | `882001.TI 安徽`、`882002.TI 北京` | `region`（辅助节点） |
+| `081001109004` | 同花顺特色指数 | `108` | `873 / 883 / 991` | `883400.TI 昨日ST首板股表现`、`883436.TI 周期`、`883443.TI 同花顺算力主题精选` | `featured`（辅助节点） |
+| `081001109005` | 同花顺宽基/规模指数 | `77` | `700 / 703` | `700001.TI 同花顺全A(加权)`、`700004.TI 同花顺主板` | 未接入（规模指数） |
+| `081001109006` | 同花顺主题指数 | `250` | `700 / 703` | `700051.TI 同花顺金仓30`、`700052.TI 同花顺金仓50` | `theme`（辅助节点） |
+| `081001109007` | 同花顺风格指数 | `26` | `700` | `700030.TI 同花顺小盘`、`700032.TI 同花顺低估值` | `style`（辅助节点） |
+| `081001109008` | **同花顺 A 股概念指数（主目录）** | **`395`** | **`883 / 885 / 886`** | `885728.TI 人工智能`、`886072.TI 高股息精选` | **`concept`（主目录）** |
+| `081001109009` | 同花顺港股概念指数 | `227` | `875` | `875001.TI 医疗器械[HK]` | 不接入（港股） |
+| `081001109010` | 同花顺美股概念指数 | `250` | `865` | `865001.TI 水利[US]` | 不接入（美股） |
+| `081001109011` | 同花顺 ESG 领先指数 | `44` | `700` | `700201.TI 同花顺A50 ESG领先` | 未接入（ESG） |
+
+**iFinD 已知边界与踩坑备忘：**
+
+- **`ths_index_category_index`（指数类别）无细分能力**：实测对行业/概念/地域/风格/主题/特色 13 个样本全部统一返回 `["股票指数"]`，不能用来区分细类。
+- **前缀混用实锤**：`700*` 同时跨行业、宽基、主题、风格、ESG 五类；`883*` 同时跨 `081001109008`（概念样本股）与 `081001109004`（特色指数）。
+- **`INDEX_SAMPLE_WHITELIST` 显式白名单**（均在 `081001109008` 内，`source_block_id="081001109008"`，标为 `index_sample`）：`883300.TI` 沪深300样本股、`883301.TI` 上证50样本股、`883302.TI` 上证180成份股、`883303.TI` 上证380成份股、`883304.TI` 中证500成份股。
+- **典型目录外 `THS_BD` 返回代码**：
+  - `883436.TI`（周期）、`883443.TI`（同花顺算力主题精选）→ 官方归属 **`081001109004`（`featured`）**，不再误标 `index_sample`。
+  - `886109.TI`（2026一季报预增）→ 历史已切出、当前未命中任何官方节点，保留为 `concept` 且 `source_block_id=null` 以便审计。
+- **其他节点区分**：`001042_XXXXXX` 是 A 股成分板块 ID（仅在 `data_pool` 查个股成分时使用，且历史日期存在未来信息泄露）；`081001109*` 是指数目录节点（查指数代码清单使用），二者用途不同、不可混用。
+
+#### 中焯（GXQuotes）官方板块分类（`Action=10007, market=44`）
+
+详见 [GXQuotes 板块目录接口](../development/gxquotes/board-catalog.md)。2026-12-22 实测 `subtype=0..7`：
+
+| `subtype` | `board_store` 映射 | 2026-12-22 数量 | 代码前缀 | 样本 | 接入状态 |
+| --- | --- | --- | --- | --- | --- |
+| `0` | `industry`（行业板块） | `86` | `991` | `991002 工程咨询服务`、`991003 电力` | 待按需接入（扁平行业） |
+| `1` | **`concept`（概念板块）** | **`429`** | **`993 / 994`** | `993075 次新股`、`993091 上海自贸`、`994714 自由贸易港` | **已接入（`source_block_id="subtype=1"`）** |
+| `2` | `region`（地域板块） | `31` | `992` | `992000 安徽`、`992001 北京` | 待按需接入 |
+| `3` | `style`（风格板块） | `67` | **`993 / 994 / 995`** | `993070 AH股`、`993072 ST股`、`993124 深成500`、`993751 百元股`、`993752 融资融券` | 待按需接入 |
+| `4` | 未定义（新三板分层） | `2` | `996` | `996001 基础层`、`996002 创新层` | 仅调研记录，未接入 |
+| `5`–`7` | 无效 | — | — | 返回 `ErrorNo=-2300` | — |
+
+**中焯已知边界：**
+
+- 实测 `subtype=0..4` 之间 **代码 100% 互斥（零重合）**。
+- **`993*` 与 `994*` 前缀同时跨 `concept`（`subtype=1`）和 `style`（`subtype=3`）**，同样禁止靠代码前缀猜分类。
+
+#### 双源分类对齐与口径差异速查
+
+| 标准 `category` | iFinD 官方节点 | 中焯 `subtype` | 跨源使用注意事项 |
+| --- | --- | --- | --- |
+| `concept` | `081001109008` | `subtype=1` | `融资融券`/`深股通`/`沪股通`/`沪深300样本股` 在 iFinD 属概念节点，中焯把 `融资融券`/`深成500`/`ST股` 放在 `subtype=3` 风格 |
+| `index_sample` | `INDEX_SAMPLE_WHITELIST` | 无单独对应 | 仅 iFinD 显式白名单 5 项，默认排除出题材轮动/主线 |
+| `industry` | `081001109001` | `subtype=0` | iFinD 含多级/全市场，中焯为扁平 86 行业 |
+| `region` | `081001109003` | `subtype=2` | 两源地域板块语义最接近 |
+| `style` | `081001109007` | `subtype=3` | 语义差异较大：iFinD 为大小盘/估值因子风格；中焯含 AH/ST/融资融券/百元股等特征池 |
+| `theme` | `081001109006` | 无单独对应 | 仅 iFinD 存在 |
+| `featured` | `081001109004` | 无单独对应 | 仅 iFinD 存在 |
 
 ## 2. 已确认的 6 项核心决策
 
 | # | 决策 | 实现落地 |
 | --- | --- | --- |
 | 1 | 默认主源为 `ifind` | `DEFAULT_BOARD_PROVIDER = "ifind"`；`/api/boards/providers` 标记 `is_default`；`rps_rotation` 优先读取 `ifind` 的 `concept` 分区。 |
-| 2 | `883*` 宽基样本股单独归类 | `classify_ifind_concept_code` 将 `883*` 前缀标为 `category="index_sample"`，其余归为 `concept`（非常规前缀记 warning 并按 `concept` 归类）；默认 `concept` 查询与 `rps_rotation` 自动排除 `index_sample`。 |
+| 2 | 官方节点分类 + 白名单 `index_sample` | 废除 `883*` 前缀猜测；`classify_ifind_code` 依据官方 `081001109*` 节点判定并记录 `source_block_id`，仅 `INDEX_SAMPLE_WHITELIST`（`883300.TI`–`883304.TI`）标为 `index_sample`，默认 `concept` 查询与 `rps_rotation` 自动排除。 |
 | 3 | 仅采集 `.TI` 概念指数 | 正则严格校验 `^\d{6}\.TI$`，**不采集** `ths_the_concept_stock` 纯文本泛概念标签。 |
 | 4 | 60 个交易日 `THS_BD` 幂等回补 | `DEFAULT_BACKFILL_DAYS = 60`；通过 `get_trade_dates` 解析最近 N 个交易日，`skip_existing=True` 跳过已有分区，单日失败记录并继续。 |
 | 5 | 可注入 `refresh_token_provider` + 环境变量 | `IfindClient` 优先读取显式 `access_token`/`refresh_token` 或 `refresh_token_provider` 回调（便于后续接入独立配置页），未提供时回退环境变量。 |
@@ -88,6 +150,7 @@ erDiagram
         string name "板块名称"
         string display_name "展示名 可空"
         string parent_id "父节点ID 可空"
+        string source_block_id "官方分类节点ID 可空"
         int member_count "发布时由边表回填"
         boolean is_active "是否有效"
         date as_of_date "快照日期"
@@ -130,6 +193,7 @@ erDiagram
 | `name` | `pl.Utf8` | 板块名称 |
 | `display_name` | `pl.Utf8` | 展示名称（可空） |
 | `parent_id` | `pl.Utf8` | 父级板块 ID（可空） |
+| `source_block_id` | `pl.Utf8` | 官方分类节点标识（iFinD 为 `081001109xxx`；中焯为 `subtype=1` 等；未命中官方节点时为 `null`） |
 | `member_count` | `pl.Int32` | 发布时根据去重后 `board_membership` 实际行数回填 |
 | `is_active` | `pl.Boolean` | 是否启用 |
 | `as_of_date` | `pl.Date` | 快照日期 |
@@ -314,7 +378,7 @@ flowchart TD
 | --- | --- | --- |
 | **真源与存储** | 使用 `data/board_store/` 三表规范化 Parquet，通过 `BoardStore` 读写；需要宽表展示时在查询出口临时聚合。 | 不再新增以分号拼接字符串存储概念关系的 `ext_data` 宽表作为真源；不绕过 `BoardStore.publish_provider_snapshot` 直接写 `part.parquet`。 |
 | **数据源与隔离** | `board_id` 严格使用 `provider:category:raw_code`；查询显式传 `provider`（默认 `ifind`，辅源 `gxquotes`）。 | 不在查询/聚合链路中静默混源；不新增对 `fuyao` / `ext_gn_ths` 的依赖。 |
-| **iFinD 采集口径** | 目录走 `data_pool(p03291, 081001109008)`，成分走 `THS_BD` 的 `ths_the_ths_concept_index_code_stock` + `ths_the_ths_concept_index_stock`；`883*` 标为 `index_sample`。 | 不采集 `ths_the_concept_stock` 纯文本泛概念标签；禁用 `data_pool(001042_XXXXXX, 历史日期)` 回补历史成分（存在未来信息泄露）。 |
+| **iFinD 采集口径** | 目录走 `data_pool(p03291, 081001109008)`，成分走 `THS_BD` 的 `ths_the_ths_concept_index_code_stock` + `ths_the_ths_concept_index_stock`；目录外代码按 `081001109*` 官方辅助节点分类，`INDEX_SAMPLE_WHITELIST` 标为 `index_sample`。 | 不按代码前缀猜分类；不采集 `ths_the_concept_stock` 纯文本泛概念标签；禁用 `data_pool(001042_XXXXXX, 历史日期)` 回补历史成分（存在未来信息泄露）。 |
 | **跨源对齐** | 通过 `build_alias_candidates` 生成候选并保留 `manual_verified` / `rejected` 记录；需要对比时调用 `/api/boards/diff`。 | 严禁按同名自动合并不同源的成分股（实测反例：同为 `腾讯概念`，iFinD 含 298 只、中焯仅 35 只，Jaccard 仅 `0.0954`）。 |
 | **并发与缓存** | 写入带 `_WRITE_LOCK` 与回归门禁；下游缓存校验 `BoardStore.get_snapshot_signature`（参照 `rps_rotation._map_bs_sig`）。 | 不在锁内做磁盘 Parquet 读取；不新增忽略文件签名变更的长 TTL 成分缓存。 |
 | **凭证与安全** | 通过 `refresh_token_provider` 回调或环境变量（`IFIND_API_REFRESH_TOKEN` / `KLINE_API_BASE_URL`）注入。 | 严禁将任何 token、网关地址、`.env` 或 `data/board_store/` 提交进 Git 或写入文档/日志。 |
@@ -326,13 +390,13 @@ flowchart TD
 
 | 数据源 / 表 | 分区数 | 板块数 | 成分关系边 | 覆盖股票 | 备注 |
 | --- | --- | --- | --- | --- | --- |
-| `ifind` | 60（`2026-09-21` ~ `2026-12-21`） | 397（`concept=390`、`index_sample=7`） | 72,114 | 5,581 / 5,583 | 全 A 60 日回补零失败，总耗 `2,102,802` cells（`batch_size=500`、`universe_mode="ifind"`） |
+| `ifind` | 60（`2026-09-21` ~ `2026-12-21`） | 397（`concept=390`、`featured=2`、`index_sample=5`） | 72,114 | 5,581 / 5,583 | 全 A 60 日回补零失败，总耗 `2,102,802` cells；已按官方 `081001109*` 节点重标（另耗 `3,591` cells，无 `THS_BD` 重跑） |
 | `gxquotes` | 1（`2026-12-21`） | 429（`concept=429`） | 46,251 | 5,536 | `10007` + `10005` 全量零失败、零空板块，耗时 `109.16s` |
 | `alias_map` | 单文件 | 324 条候选 | — | — | `auto_name_match=253`、`auto_overlap=71`；`exact=1`、`equivalent=292`、`superset=28`、`subset=3` |
 
 以上全部落盘占用约 `18.53 MB`（`data/board_store/`，已被 `.gitignore` 忽略）。
 
-> 说明：iFinD 回补日志中出现过 3 个目录外但 `THS_BD` 返回的 `.TI` 指数（`883436.TI 周期`、`883443.TI 同花顺算力主题精选`、`886109.TI 2026一季报预增`），均由目录占位逻辑自动补录进 `board_catalog`（`883*` 归入 `index_sample`）。
+> 说明：iFinD 回补日志中出现的 `883436.TI`（周期）与 `883443.TI`（同花顺算力主题精选）已按官方节点 `081001109004` 归入 `featured`；历史已切出的 `886109.TI`（2026一季报预增）未命中当前官方节点，保留在 `concept` 且 `source_block_id=null` 以便审计。
 
 ### 9.2 常用同步命令（环境变量占位）
 

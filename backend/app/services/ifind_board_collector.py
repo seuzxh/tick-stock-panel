@@ -2,10 +2,14 @@
 
 设计决策:
   - 仅采集 ``.TI`` 同花顺概念指数，**不采集** ``ths_the_concept_stock`` 纯文本泛概念标签。
-  - ``883*`` 宽基样本股概念标记为 ``category="index_sample"``，默认排除出题材概念轮动/主线。
-  - ``885*`` / ``886*`` 等概念指数标记为 ``category="concept"``。
+  - **禁止单纯按代码前缀（如 ``883*`` / ``700*``）猜测分类**，统一依据官方 ``081001109*`` 目录节点
+    并写入 ``board_catalog.source_block_id``。
+  - 位于 ``081001109008``（A 股概念）但本质为宽基样本股的 5 个指数通过显式白名单
+    ``INDEX_SAMPLE_WHITELIST`` 标为 ``category="index_sample"``，默认排除出题材轮动/主线。
+  - ``THS_BD`` 返回的目录外 ``.TI`` 代码（例如 ``883436.TI 周期``、``883443.TI 同花顺算力主题精选``）
+    会查询官方辅助目录节点（如 ``081001109004`` 特色指数 → ``category="featured"``）精确归类。
   - 主链路使用 ``data_pool(081001109008)`` 拉目录 + ``THS_BD`` 拉「股票 → 概念指数」，
-    避开 ``data_pool(001042_XXXXXX, hist_date)`` 的历史未来信息泄露，且单日仅耗 ~12k cells。
+    避开 ``data_pool(001042_XXXXXX, hist_date)`` 的历史未来信息泄露，且单日仅耗 ~12k–35k cells。
   - 严格断言 ``len(codes) == len(names)`` 与 ``^\\d{6}\\.TI$``，异常或批次失败直接拒覆旧快照。
   - 提供 ``backfill_ifind_concepts`` 支持按交易日历幂等回补最近 60 个交易日。
 """
@@ -45,19 +49,89 @@ DEFAULT_BATCH_SIZE = 200
 DEFAULT_BACKFILL_DAYS = 60
 
 _TI_CODE_RE = re.compile(r"^\d{6}\.TI$")
-_INDEX_SAMPLE_PREFIXES = ("883",)
+
+# 官方同花顺指数分类树节点（实测 data_pool p03291 可直接拉取，替代不可靠的代码前缀规则）
+IFIND_TAXONOMY_BLOCKS: tuple[tuple[str, str], ...] = (
+    ("081001109008", "concept"),   # 同花顺 A 股概念指数（主目录）
+    ("081001109004", "featured"),  # 同花顺特色指数（含 883436.TI 周期、883443.TI 同花顺算力主题精选）
+    ("081001109001", "industry"),  # 同花顺行业指数
+    ("081001109003", "region"),    # 同花顺地域指数
+    ("081001109006", "theme"),     # 同花顺主题指数
+    ("081001109007", "style"),     # 同花顺风格指数
+)
+
+# 除主目录 081001109008 外用于识别 THS_BD 目录外代码真实归属的辅助官方节点
+IFIND_AUX_TAXONOMY_BLOCKS: tuple[tuple[str, str], ...] = tuple(
+    pair for pair in IFIND_TAXONOMY_BLOCKS if pair[0] != CONCEPT_CATALOG_BLOCK
+)
+
+# 显式白名单: 位于 081001109008（A 股概念）但本质为宽基成分样本股的指数
+INDEX_SAMPLE_WHITELIST: frozenset[str] = frozenset({
+    "883300.TI",  # 沪深300样本股
+    "883301.TI",  # 上证50样本股
+    "883302.TI",  # 上证180成份股
+    "883303.TI",  # 上证380成份股
+    "883304.TI",  # 中证500成份股
+})
 
 
 class IfindCollectorError(RuntimeError):
     """iFinD 概念采集或一致性校验失败。"""
 
 
-def classify_ifind_concept_code(raw_code: str) -> str:
-    """区分 ``883*`` 宽基样本股概念与常规题材概念指数。"""
+def classify_ifind_code(
+    raw_code: str,
+    *,
+    taxonomy_index: dict[str, tuple[str, str]] | None = None,
+    in_concept_catalog: bool = False,
+) -> tuple[str, str | None]:
+    """依据 iFinD 官方目录节点判定 ``(category, source_block_id)``。
+
+    - 若代码在 ``081001109008``（A 股概念目录）内：
+      - 命中 ``INDEX_SAMPLE_WHITELIST`` → ``("index_sample", "081001109008")``
+      - 其余 → ``("concept", "081001109008")``
+    - 否则查询官方辅助节点映射 ``taxonomy_index``（``081001109004/001/003/006/007``）。
+    - 均未命中（如已下线或切换中的历史指数）返回 ``("concept", None)``，保留可审计空 ``source_block_id``。
+    """
     code = str(raw_code or "").strip().upper()
-    if code.startswith(_INDEX_SAMPLE_PREFIXES):
-        return "index_sample"
-    return "concept"
+    if in_concept_catalog:
+        cat = "index_sample" if code in INDEX_SAMPLE_WHITELIST else "concept"
+        return cat, CONCEPT_CATALOG_BLOCK
+    if taxonomy_index and code in taxonomy_index:
+        return taxonomy_index[code]
+    if code in INDEX_SAMPLE_WHITELIST:
+        return "index_sample", CONCEPT_CATALOG_BLOCK
+    return "concept", None
+
+
+def fetch_ifind_taxonomy_index(
+    client: IfindClient,
+    as_of_date: date,
+    *,
+    blocks: tuple[tuple[str, str], ...] = IFIND_AUX_TAXONOMY_BLOCKS,
+) -> tuple[dict[str, tuple[str, str]], int]:
+    """拉取官方辅助指数节点，返回 ``({raw_code: (category, source_block_id)}, data_vol)``。"""
+    mapping: dict[str, tuple[str, str]] = {}
+    total_vol = 0
+    date_str = as_of_date.strftime("%Y%m%d")
+    for block_id, category in blocks:
+        try:
+            payload = client.data_pool(
+                reportname=CONCEPT_CATALOG_REPORT,
+                date_str=date_str,
+                blockname=block_id,
+                outputpara="p03291_f002",
+            )
+        except IfindApiError as exc:
+            logger.warning("拉取 iFinD 官方分类节点 %s (%s) 失败，跳过: %s", block_id, category, exc)
+            continue
+        total_vol += _extract_data_vol(payload)
+        tbl = _extract_data_pool_table(payload)
+        for raw_code in tbl.get("p03291_f002") or []:
+            code = str(raw_code or "").strip().upper()
+            if code and code not in mapping:
+                mapping[code] = (category, block_id)
+    return mapping, total_vol
 
 
 def _extract_data_pool_table(payload: dict[str, Any]) -> dict[str, list[Any]]:
@@ -110,9 +184,7 @@ def fetch_ifind_concept_catalog(
         if code in seen:
             continue
         seen.add(code)
-        cat = classify_ifind_concept_code(code)
-        if not code.startswith(("883", "885", "886")):
-            logger.warning("iFinD 概念目录出现非常规前缀代码: %s (%s)，按 concept 归类", code, name)
+        cat, source_block_id = classify_ifind_code(code, in_concept_catalog=True)
         disp = display_names[idx] if idx < len(display_names) else None
         rows.append({
             "board_id": make_board_id(IFIND_PROVIDER, cat, code),
@@ -122,6 +194,7 @@ def fetch_ifind_concept_catalog(
             "name": name or code,
             "display_name": str(disp).strip() if disp not in (None, "") else None,
             "parent_id": None,
+            "source_block_id": source_block_id,
             "member_count": 0,
             "is_active": True,
             "as_of_date": as_of_date,
@@ -224,6 +297,7 @@ def _parse_ths_bd_batch(
     as_of_date: date,
     observed_at: str,
     is_pit: bool,
+    taxonomy_index: dict[str, tuple[str, str]] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
     """解析单批 ``THS_BD`` 响应，返回 ``(membership_rows, extra_catalog_rows, errors)``。"""
     tables = payload.get("tables")
@@ -260,7 +334,9 @@ def _parse_ths_bd_batch(
                 continue
             meta = catalog_by_code.get(code)
             if meta is None:
-                cat = classify_ifind_concept_code(code)
+                cat, source_block_id = classify_ifind_code(
+                    code, taxonomy_index=taxonomy_index, in_concept_catalog=False
+                )
                 meta = {
                     "board_id": make_board_id(IFIND_PROVIDER, cat, code),
                     "provider": IFIND_PROVIDER,
@@ -269,6 +345,7 @@ def _parse_ths_bd_batch(
                     "name": raw_name or code,
                     "display_name": raw_name or None,
                     "parent_id": None,
+                    "source_block_id": source_block_id,
                     "member_count": 0,
                     "is_active": True,
                     "as_of_date": as_of_date,
@@ -276,7 +353,16 @@ def _parse_ths_bd_batch(
                 }
                 catalog_by_code[code] = meta
                 extra_catalog.append(meta)
-                logger.warning("THS_BD 返回目录外概念指数 %s (%s)，已补充目录占位", code, raw_name)
+                if source_block_id:
+                    logger.info(
+                        "THS_BD 返回目录外指数 %s (%s)，按官方节点 %s 归类为 %s",
+                        code, raw_name, source_block_id, cat,
+                    )
+                else:
+                    logger.warning(
+                        "THS_BD 返回未命中任何官方节点的指数 %s (%s)，暂归为 %s (source_block_id=null)",
+                        code, raw_name, cat,
+                    )
 
             mem_rows.append({
                 "board_id": meta["board_id"],
@@ -321,6 +407,7 @@ def collect_ifind_concept_snapshot(
     total_data_vol += cat_vol
     catalog_by_code = {r["raw_code"]: r for r in catalog_rows}
 
+    taxonomy_index: dict[str, tuple[str, str]] | None = None
     stock_names, uni_vol = load_stock_universe(
         root_dir,
         client=client,
@@ -350,6 +437,24 @@ def collect_ifind_concept_snapshot(
             raise IfindCollectorError(
                 f"iFinD THS_BD 批次 {start // batch_size + 1} ({len(batch)} 只) 返回空 tables，保留旧快照"
             )
+        # 仅当本批实际出现目录外 .TI 代码时才按需拉取官方辅助节点，节省常规调用配额
+        raw_tables = payload.get("tables")
+        if taxonomy_index is None and isinstance(raw_tables, list):
+            has_unknown = False
+            for entry in raw_tables:
+                if not isinstance(entry, dict) or not isinstance(entry.get("table"), dict):
+                    continue
+                for raw_c in _split_csv_cell(_first_str_value(entry["table"].get(IND_CONCEPT_CODES))):
+                    c_up = raw_c.upper()
+                    if _TI_CODE_RE.match(c_up) and c_up not in catalog_by_code:
+                        has_unknown = True
+                        break
+                if has_unknown:
+                    break
+            if has_unknown:
+                taxonomy_index, tax_vol = fetch_ifind_taxonomy_index(client, target_date)
+                total_data_vol += tax_vol
+
         mem_rows, extra_cat, errs = _parse_ths_bd_batch(
             payload,
             catalog_by_code=catalog_by_code,
@@ -357,6 +462,7 @@ def collect_ifind_concept_snapshot(
             as_of_date=target_date,
             observed_at=obs,
             is_pit=is_pit,
+            taxonomy_index=taxonomy_index,
         )
         if errs:
             all_errors.extend(errs)

@@ -126,7 +126,7 @@ The `bid_volumes` / `ask_volumes` of the five-level order book follow the existi
 
 - The canonical store for stock–board relationships is `data/board_store/` (normalized three-table Parquet: `board_catalog`, `board_membership`, `board_alias_map`). See [`docs/architecture/multi-source-board-store.md`](docs/architecture/multi-source-board-store.md).
 - Partition by `provider` and identify boards with `provider:category:raw_code`. Default provider is `ifind`; `gxquotes` is secondary; do not add new dependencies on `fuyao` / `ext_gn_ths` or silently mix providers.
-- For `ifind`, collect `.TI` concept indices only via `THS_BD` (never use `data_pool(001042_XXXXXX, hist_date)` for historical backfill), and tag `883*` broad-base sample concepts as `category="index_sample"` so rotation/mainline exclude them by default.
+- For `ifind`, collect `.TI` concept indices only via `THS_BD` (never use `data_pool(001042_XXXXXX, hist_date)` for historical backfill). Classify boards by official taxonomy nodes (`081001109*` for `ifind`, `Action=10007` `subtype` for `gxquotes`) recorded in `source_block_id`, never by code prefixes alone; only the explicit `INDEX_SAMPLE_WHITELIST` (`883300.TI`–`883304.TI`) is tagged `index_sample` and excluded from concept rotation/mainline by default.
 - Never auto-merge same-name concepts across providers; record candidates in `board_alias_map` with Jaccard overlap and preserve `manual_verified` / `rejected` decisions.
 - Never commit tokens, gateway URLs, or `data/board_store/` files.
 

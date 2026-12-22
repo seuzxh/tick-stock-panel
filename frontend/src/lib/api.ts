@@ -5861,3 +5861,103 @@ export interface AnalysisMenu {
   updated_at?: string | null
   builtin?: boolean
 }
+
+// ===== Delivery Import (客户交割单: 真实记录预览/入账, 独立于模拟盘) =====
+export type DeliveryReviewStatus = 'accepted' | 'duplicate' | 'suspected_duplicate' | 'review' | 'ignored'
+
+export interface DeliveryAccount {
+  id: string
+  name: string
+  created_at: string
+  event_count: number
+  first_date: string | null
+  last_date: string | null
+}
+
+export interface DeliveryCounts {
+  accepted: number
+  duplicate: number
+  suspected_duplicate: number
+  review: number
+  ignored: number
+}
+
+export interface DeliveryEvent {
+  reason?: string
+  previous?: Pick<DeliveryEvent, 'quantity' | 'price' | 'amount' | 'fees'>
+  id?: number
+  import_id: string
+  source_row: number
+  broker_event_id: string | null
+  event_type: string
+  raw_action: string
+  symbol: string | null
+  symbol_name: string | null
+  quantity: number | null
+  quantity_unit: string | null
+  price: number | null
+  amount: number | null
+  net_cash: number | null
+  fees: string | null
+  event_date: string
+  trade_time: string | null
+  review_status: DeliveryReviewStatus
+  raw_json?: string
+}
+
+export interface DeliveryPreview {
+  import_id: string
+  sheet_name: string
+  format: string
+  counts: DeliveryCounts
+  rows: DeliveryEvent[]
+  rows_total: number
+}
+
+export interface DeliveryImportRecord {
+  id: string
+  account_id: string
+  file_name: string
+  status: string
+  total_rows: number
+  accepted_rows: number
+  duplicate_rows: number
+  review_rows: number
+  created_at: string
+  committed_at: string | null
+}
+
+export interface DeliveryCompleteness {
+  event_counts: Record<string, number>
+  observed_range: { first_date: string; last_date: string } | null
+  has_opening_balance: boolean
+  unknown_fee_trades: number
+  committed_imports: number
+  metrics: Record<string, 'available' | 'partial' | 'unavailable'>
+}
+
+const DELIVERY_URL = '/api/custom/delivery-import'
+
+export const deliveryApi = {
+  accounts: () => request<{ accounts: DeliveryAccount[] }>(`${DELIVERY_URL}/accounts`),
+  createAccount: (name: string) => request<DeliveryAccount>(`${DELIVERY_URL}/accounts`, { method: 'POST', body: JSON.stringify({ name }) }),
+  preview: (file: File, accountId: string, sheet?: string) => {
+    const form = new FormData()
+    form.append('file', file)
+    const params = new URLSearchParams({ account_id: accountId })
+    if (sheet) params.set('sheet', sheet)
+    return request<DeliveryPreview | { sheets: string[] }>(`${DELIVERY_URL}/preview?${params}`, { method: 'POST', body: form, timeoutMs: 120000 })
+  },
+  commit: (importId: string, decisions?: Record<number, 'keep' | 'skip'>) =>
+    request<{ import_id: string; inserted: number; duplicates_skipped: number }>(`${DELIVERY_URL}/commit`, {
+      method: 'POST', body: JSON.stringify({ import_id: importId, decisions }),
+    }),
+  imports: (accountId?: string) => request<{ imports: DeliveryImportRecord[] }>(`${DELIVERY_URL}/imports${accountId ? `?account_id=${encodeURIComponent(accountId)}` : ''}`),
+  events: (accountId: string, reviewStatus?: string, limit = 500, offset = 0) => {
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) })
+    if (reviewStatus) params.set('review_status', reviewStatus)
+    return request<{ events: DeliveryEvent[]; total: number }>(`${DELIVERY_URL}/accounts/${encodeURIComponent(accountId)}/events?${params}`)
+  },
+  ledger: (accountId: string) => request<{ cash: number; positions: Record<string, { quantity: number; name: string | null }>; basis: string }>(`${DELIVERY_URL}/accounts/${encodeURIComponent(accountId)}/ledger`),
+  completeness: (accountId: string) => request<DeliveryCompleteness>(`${DELIVERY_URL}/accounts/${encodeURIComponent(accountId)}/completeness`),
+}

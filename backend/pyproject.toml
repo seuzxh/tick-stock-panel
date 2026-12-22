@@ -76,6 +76,7 @@ dev = [
     "pytest-asyncio>=0.23",
     "ruff>=0.5",
     "mypy>=1.10",
+    "openpyxl>=3.1",
 ]
 
 [build-system]

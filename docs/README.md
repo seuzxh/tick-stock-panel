@@ -22,7 +22,7 @@
 - 使用工作台：[操作说明书](../操作说明书.md) · [功能手册](product/features.md) · [截图索引](../screenshots/README.md)。
 - 安装与配置：[部署指南](operations/deployment.md) · [环境和数据配置](operations/configuration.md) · [访问密码](operations/deploy-password.md)。
 - 策略与研究：[策略指南](product/strategy.md) · [因子与策略挖掘](product/mining.md) · [回测证据](validation/backtest-evidence.md)。
-- 个人策略匹配：[交易画像与独立影子账户需求](requirements/personal-strategy-shadow-account-requirements.md)（需求挖掘稿）。
+- 个人交易：[Excel 导入验证与未完成项](validation/delivery-import.md) · [交易画像与独立影子账户需求](requirements/personal-strategy-shadow-account-requirements.md)。
 - 理解源码：[源码目录](architecture/code-guide/README.md) · [Tivelo 引擎](architecture/tivelo/README.md) · [行情架构](architecture/market-data-architecture.md)。
 - 行情接入：[接口清单](development/market-data-interface-catalog.md) · [GXQuotes 接口](development/gxquotes/README.md) · [默认路由与升级](operations/gxquotes-routing.md)。
 - 开发扩展：[AI 接入](development/ai-integration.md) · [二次开发指南](development/secondary-development.md) · [贡献规范](../CONTRIBUTING.md)。

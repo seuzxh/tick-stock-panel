@@ -28,6 +28,7 @@ nav:
           - "v0.4.3 版本说明": product/releases/release-v0.4.3.md
   - 需求文档:
       - requirements/README.md
+      - "Excel 交割单导入研究与验收建议": requirements/excel-delivery-import-review.md
       - "个人交易画像、策略因子匹配与影子账户需求": requirements/personal-strategy-shadow-account-requirements.md
   - 架构文档:
       - architecture/README.md
@@ -145,6 +146,7 @@ nav:
               - research/market-data-research/diagrams/README.md
   - 验证与验收:
       - validation/README.md
+      - "个人交易：Excel 导入验证与未完成项": validation/delivery-import.md
       - "回测未来数据检查与版本记录": validation/backtest-evidence.md
       - "GXQuotes 09:25 竞价扫描验收": validation/gxquotes-auction-scan-acceptance.md
       - "GXQuotes 概念数据交付记录": validation/gxquotes-concept-data.md

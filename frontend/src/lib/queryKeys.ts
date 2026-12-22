@@ -185,6 +185,14 @@ export const QK = {
   lots:                 ['lots'] as const,
   lotsKline:            (symbols: string) => ['lots-kline', symbols] as const,
 
+  // 交割单真实记录 (键按账户隔离; deliveryAll 作账户无关失效前缀)
+  deliveryAll:         ['delivery'] as const,
+  deliveryAccounts:    ['delivery', 'accounts'] as const,
+  deliveryImports:     (acc: string) => ['delivery', 'imports', acc] as const,
+  deliveryEvents:      (acc: string, status?: string) => ['delivery', 'events', acc, status ?? 'all'] as const,
+  deliveryLedger:      (acc: string) => ['delivery', 'ledger', acc] as const,
+  deliveryCompleteness: (acc: string) => ['delivery', 'completeness', acc] as const,
+
   // 模拟盘 (多账户: 键按账户隔离; paperAll 作账户无关失效前缀)
   paperAll:             ['paper'] as const,
   apiTokens:            ['settings', 'api-tokens'] as const,

@@ -2,7 +2,7 @@
 
 本规范适用于所有在 Windows CUA 云桌面执行 Tick Stock Panel（TSP）桌面端实机验收的分支与项目。目标是在**严格隔离每轮测试写入、绝不混用旧安装包、绝不泄漏行情或凭据数据**的前提下，复用共享只读基线数据完成离线/半离线快速验证。
 
-关联脚本：[scripts/cua_tsp_env.ps1](../../scripts/cua_tsp_env.ps1) · 安装包定义：[packaging/tsp.iss](../../packaging/tsp.iss) · 数据目录配置：[backend/app/config.py](../../backend/app/config.py)
+关联脚本：[scripts/cua_tsp_env.ps1](../../scripts/cua_tsp_env.ps1) · 团队技能：[`tsp-windows-cua`](../../.agents/skills/tsp-windows-cua/SKILL.md)（Claude Code 入口：[`.claude/skills/tsp-windows-cua/SKILL.md`](../../.claude/skills/tsp-windows-cua/SKILL.md)）· 安装包定义：[packaging/tsp.iss](../../packaging/tsp.iss) · 数据目录配置：[backend/app/config.py](../../backend/app/config.py)
 
 ---
 
@@ -149,3 +149,22 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File C:\TSP_QA\cua_tsp_env.ps1 cleanup-
    - 优雅退出 `TSP.exe` 并运行 `cua_tsp_env.ps1 cleanup-run -RunName <RunName>` 与 `cua_tsp_env.ps1 status` 留存状态快照；
    - 释放 `ark-cua` MCP 会话（`environment_release`）；
    - 关闭 CUA 云桌面并二次确认 `vm_state: "stopped"`，避免闲置计费与状态残留。
+
+---
+
+## 5. 团队共享技能（`tsp-windows-cua`）与实操速查
+
+本规范与实机踩坑技巧已同步封装为随仓库分发的项目级技能 **`tsp-windows-cua`**（纯普通文件，无软链接、无本机绝对路径或预设密钥），TSP 小组成员拉取仓库后即可直接调用：
+
+| 文件 / 工具 | 位置 / 调用方式 |
+| --- | --- |
+| 共享规则（Codex / Antigravity 入口） | [`.agents/skills/tsp-windows-cua/SKILL.md`](../../.agents/skills/tsp-windows-cua/SKILL.md)（Codex 中输入 `$tsp-windows-cua`） |
+| Claude Code 入口 | [`.claude/skills/tsp-windows-cua/SKILL.md`](../../.claude/skills/tsp-windows-cua/SKILL.md)（Claude Code 中输入 `/tsp-windows-cua`） |
+
+常用实操技巧要点（详见技能正文）：
+
+- **优先 `ark-cua` MCP 直连**：支持二进制/Base64 分片私有传输大文件（单次请求上限约 `1 MiB`，远端重组并验 SHA-256），避开云桌面未登录 GitHub 下载 Artifact 返回 `401` 的阻塞，且不依赖 CUA 内置模型。
+- **单机串行排班**：同账号共享单台云桌面，切勿并发抢机；确认前序已关机后再开始下一项验收。
+- **健康探活与验证口径**：后端健康路由为 `GET /health`（`/api/health` 会回退到 SPA HTML）；结合原生桌面截图、真实 API 业务返回及重启持久化交叉核验。
+- **PowerShell 7.6 (`pwsh`) 避坑**：哈希表内禁用 `key = ,$arr`，统一 `@($arr)`；被 `@(...)` 调用的函数禁用 `return ,$arr`；必填集合参数传空 `List<T>` 需加 `[AllowEmptyCollection()]`；JSON 配置统一用 UTF-8 无 BOM 写入。
+- **关机二次确认**：`environment_release` 仅释放会话不等于关机；执行 `desktop shutdown --confirm` 后须再用 `desktop list` 确认 `vm_state: "stopped"`（遇到瞬态 `unknown` 需复查或补发）。

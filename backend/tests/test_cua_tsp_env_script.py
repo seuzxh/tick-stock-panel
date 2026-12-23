@@ -198,3 +198,38 @@ def test_cua_baseline_doc_navigation_and_hygiene() -> None:
     assert "vm_state" in doc
     # No local macOS paths or secrets leaked into repo docs.
     assert "/Users/" not in doc
+
+
+def test_tsp_windows_cua_skill_packaging_and_references() -> None:
+    shared_skill = REPO_ROOT / ".agents" / "skills" / "tsp-windows-cua" / "SKILL.md"
+    claude_skill = REPO_ROOT / ".claude" / "skills" / "tsp-windows-cua" / "SKILL.md"
+    agents_md = REPO_ROOT / "AGENTS.md"
+    docs_readme = REPO_ROOT / "docs" / "README.md"
+
+    for path in (shared_skill, claude_skill):
+        assert path.is_file(), f"missing skill file: {path}"
+        assert not path.is_symlink(), f"skill file must be a regular file, not symlink: {path}"
+        text = path.read_text(encoding="utf-8")
+        assert text.startswith("---\nname: tsp-windows-cua\n")
+        assert "/Users/" not in text
+        assert "apigateway" not in text
+
+    shared_text = shared_skill.read_text(encoding="utf-8")
+    claude_text = claude_skill.read_text(encoding="utf-8")
+    assert "../../../.agents/skills/tsp-windows-cua/SKILL.md" in claude_text
+    for token in (
+        "scripts/cua_tsp_env.ps1",
+        "docs/validation/windows-cua-baseline.md",
+        "baseline_data",
+        "DATA_DIR",
+        "provider_routes_version",
+        "AllowEmptyCollection",
+        "environment_release",
+        'vm_state: "stopped"',
+    ):
+        assert token in shared_text, f"shared skill missing guidance for {token}"
+
+    assert "tsp-windows-cua" in agents_md.read_text(encoding="utf-8")
+    assert "windows-cua-baseline.md" in agents_md.read_text(encoding="utf-8")
+    assert "validation/windows-cua-baseline.md" in docs_readme.read_text(encoding="utf-8")
+    assert ".agents/skills/tsp-windows-cua/SKILL.md" in docs_readme.read_text(encoding="utf-8")

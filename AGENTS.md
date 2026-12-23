@@ -17,6 +17,7 @@
 - 编写可导入的配置、指标、资源或插件，先查 [文档导航](docs/README.md) 和 [统一导入](docs/product/extension-packages.md)，再读对应契约。
 - 涉及概念板块、板块成分、跨源对齐或 iFinD/中焯板块同步，先读 [多源板块-股票统一存储规范](docs/architecture/multi-source-board-store.md)（真源为 `data/board_store/`，默认主源 `ifind`，不接 `fuyao`，禁止静默混源与同名自动合并；禁止按代码前缀猜分类，必须用官方分类节点 `081001109*` / `subtype` 并记录 `source_block_id`，`883300..883304` 显式白名单归 `index_sample`，仅采 `.TI` 概念指数，禁用 `data_pool(001042_XXXXXX, hist_date)` 回补历史）。
 - 运行策略回测或引擎研究，先核对 [回测证据](docs/validation/backtest-evidence.md) 与 [引擎研究](docs/development/engine-platform/workbench-research-jobs.md)。配置、包版本和验收结果按目标部署实际返回值记录。
+- 执行 Windows 安装包或 CUA 云桌面实机验收，先读 [Windows CUA 云桌面测试环境与基线数据规范](docs/validation/windows-cua-baseline.md) 并使用仓库内的 [`tsp-windows-cua`](.agents/skills/tsp-windows-cua/SKILL.md) 技能（遵守「一项目一包校验 SHA-256」、规范安装至 `D:\TSP` / `C:\TSP`、`scripts/cua_tsp_env.ps1` 管理 `C:\TSP_QA\baseline_data` 与 Junction 隔离 `DATA_DIR`、严禁公网上传行情/板块数据或凭据、结束必做清理/释放/关机二次确认 `vm_state: "stopped"`）。
 
 ## 架构参考与评审
 

@@ -28,6 +28,7 @@
 - 理解源码：[源码目录](architecture/code-guide/README.md) · [Tivelo 引擎](architecture/tivelo/README.md) · [行情架构](architecture/market-data-architecture.md)。
 - 行情接入：[接口清单](development/market-data-interface-catalog.md) · [GXQuotes 接口](development/gxquotes/README.md) · [多源板块存储](architecture/multi-source-board-store.md) · [默认路由与升级](operations/gxquotes-routing.md)。
 - 开发扩展：[AI 接入](development/ai-integration.md) · [二次开发指南](development/secondary-development.md) · [贡献规范](../CONTRIBUTING.md)。
+- 桌面验收：[Windows CUA 基线与验收规范](validation/windows-cua-baseline.md) · [CUA 实机验收技能](../.agents/skills/tsp-windows-cua/SKILL.md)。
 
 ## 文档归类规则
 

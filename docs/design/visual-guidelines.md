@@ -4,6 +4,7 @@
 
 - 版本：1.0；核对日期：2026-12-05；源码基线：`8fca1ae3`。
 - [打开 Figma 视觉规范](https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE)。
+- [完整页面设计稿清单](page-designs.md)：2026-12-11 补充 68 个主视图与 13 个状态、主题及报表画板，含逐页 Figma 链接。
 - [基础样式](https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=3-4) · [组件与状态](https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=4-173) · [行情规范](https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=5-335) · [页面状态与交付](https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=5-636)。
 - [可核对的颜色与图表数值快照](visual-guidelines.tokens.json)。快照用于对照，不是应用运行时配置，不会自动同步。
 

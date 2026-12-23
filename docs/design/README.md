@@ -6,6 +6,9 @@
 
 ## 文档
 
+- [TSP 页面设计稿清单](page-designs.md)
+- [TSP 页面设计稿制作计划](superpowers/plans/2026-12-11-page-designs.md)
+
 - [自动策略实验室设计（挖掘 → 组合 → 持续验证闭环）](auto-strategy-lab-plan.md)
 - [后端数据获取与处理性能计划](backend-data-performance-plan.md)
 - [多源板块存储全面接入 TSP 与旧概念链路清理方案](board-store-integration-and-cleanup-plan.md)

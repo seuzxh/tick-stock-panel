@@ -6,6 +6,7 @@
 
 ## 文档
 
+- [TSP 页面设计稿验收记录](page-designs-2026-12-11.md)
 - [回测未来数据检查与版本记录](backtest-evidence.md)
 - [GXQuotes 09:25 竞价扫描验收](gxquotes-auction-scan-acceptance.md)
 - [GXQuotes 概念数据交付记录](gxquotes-concept-data.md)

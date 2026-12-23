@@ -19,6 +19,8 @@
 
 ## 常用入口
 
+- 设计与开发：[视觉规范](design/visual-guidelines.md) · [页面设计稿清单](design/page-designs.md)。
+
 - 使用工作台：[操作说明书](../操作说明书.md) · [功能手册](product/features.md) · [截图索引](../screenshots/README.md)。
 - 安装与配置：[部署指南](operations/deployment.md) · [环境和数据配置](operations/configuration.md) · [访问密码](operations/deploy-password.md)。
 - 策略与研究：[策略指南](product/strategy.md) · [因子与策略挖掘](product/mining.md) · [回测证据](validation/backtest-evidence.md)。

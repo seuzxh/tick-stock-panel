@@ -1,0 +1,1758 @@
+{
+  "version": 1,
+  "date": "2026-12-11",
+  "source_commit": "458f4762573283cf872733f91ec120e9d0651097",
+  "file_key": "cEJ04yIYgugSqAaDhvASSE",
+  "viewport": {
+    "width": 1440,
+    "height": 1000
+  },
+  "screens": [
+    {
+      "id": "P01",
+      "group": "入口",
+      "title": "登录",
+      "route": "/login",
+      "source": "frontend/src/pages/Auth.tsx",
+      "layout": "auth",
+      "sections": [
+        "访问密码",
+        "登录错误提示"
+      ],
+      "actions": [
+        "登录"
+      ],
+      "tabs": [],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:378",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-378"
+    },
+    {
+      "id": "P02",
+      "group": "入口",
+      "title": "首次引导 · 使用须知",
+      "route": "/onboarding",
+      "source": "frontend/src/pages/Onboarding.tsx",
+      "layout": "welcome",
+      "sections": [
+        "接入数据",
+        "研究策略",
+        "跟踪市场",
+        "开始前，请了解"
+      ],
+      "actions": [
+        "上一步",
+        "继续"
+      ],
+      "tabs": [
+        "使用须知",
+        "功能介绍",
+        "数据源",
+        "能力路由",
+        "完成"
+      ],
+      "note": "步骤状态，不是独立路由",
+      "status": "已制作",
+      "figma_node": "10:379",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-379"
+    },
+    {
+      "id": "P03",
+      "group": "入口",
+      "title": "首次引导 · 功能介绍",
+      "route": "/onboarding",
+      "source": "frontend/src/pages/Onboarding.tsx",
+      "layout": "welcome",
+      "sections": [
+        "行情与自选",
+        "策略与回测",
+        "监控与提醒"
+      ],
+      "actions": [
+        "上一步",
+        "继续"
+      ],
+      "tabs": [
+        "使用须知",
+        "功能介绍",
+        "数据源",
+        "能力路由",
+        "完成"
+      ],
+      "note": "步骤状态，不是独立路由",
+      "status": "已制作",
+      "figma_node": "10:380",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-380"
+    },
+    {
+      "id": "P04",
+      "group": "入口",
+      "title": "首次引导 · 配置数据源",
+      "route": "/onboarding",
+      "source": "frontend/src/pages/Onboarding.tsx",
+      "layout": "form",
+      "sections": [
+        "数据源选择",
+        "授权与连接",
+        "试连结果"
+      ],
+      "actions": [
+        "上一步",
+        "继续"
+      ],
+      "tabs": [
+        "使用须知",
+        "功能介绍",
+        "数据源",
+        "能力路由",
+        "完成"
+      ],
+      "note": "步骤状态，不是独立路由",
+      "status": "已制作",
+      "figma_node": "10:381",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-381"
+    },
+    {
+      "id": "P05",
+      "group": "入口",
+      "title": "首次引导 · 能力路由",
+      "route": "/onboarding",
+      "source": "frontend/src/pages/Onboarding.tsx",
+      "layout": "table",
+      "sections": [
+        "能力路由检测",
+        "缺失能力提示"
+      ],
+      "actions": [
+        "上一步",
+        "继续"
+      ],
+      "tabs": [
+        "使用须知",
+        "功能介绍",
+        "数据源",
+        "能力路由",
+        "完成"
+      ],
+      "note": "步骤状态，不是独立路由",
+      "status": "已制作",
+      "figma_node": "10:382",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-382"
+    },
+    {
+      "id": "P06",
+      "group": "入口",
+      "title": "首次引导 · 引导完成",
+      "route": "/onboarding",
+      "source": "frontend/src/pages/Onboarding.tsx",
+      "layout": "welcome",
+      "sections": [
+        "已配置的数据源",
+        "下一步：获取行情数据"
+      ],
+      "actions": [
+        "上一步",
+        "继续"
+      ],
+      "tabs": [
+        "使用须知",
+        "功能介绍",
+        "数据源",
+        "能力路由",
+        "完成"
+      ],
+      "note": "步骤状态，不是独立路由",
+      "status": "已制作",
+      "figma_node": "10:383",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-383"
+    },
+    {
+      "id": "P07",
+      "group": "行情",
+      "title": "市场看板",
+      "route": "/",
+      "source": "frontend/src/pages/Dashboard.tsx",
+      "layout": "dashboard",
+      "sections": [
+        "核心四指数",
+        "市场广度",
+        "涨跌分布",
+        "热门板块",
+        "数据状态"
+      ],
+      "actions": [
+        "刷新",
+        "编辑布局"
+      ],
+      "tabs": [],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:385",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-385"
+    },
+    {
+      "id": "P08",
+      "group": "行情",
+      "title": "自选 · 行情列表",
+      "route": "/watchlist",
+      "source": "frontend/src/pages/Watchlist.tsx",
+      "layout": "quotes",
+      "sections": [
+        "分组与搜索",
+        "行情表格",
+        "批量操作"
+      ],
+      "actions": [
+        "添加自选",
+        "管理分组"
+      ],
+      "tabs": [
+        "全部",
+        "核心关注",
+        "ETF"
+      ],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:386",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-386"
+    },
+    {
+      "id": "P09",
+      "group": "行情",
+      "title": "自选 · 图表视图",
+      "route": "/watchlist",
+      "source": "frontend/src/pages/Watchlist.tsx",
+      "layout": "charts",
+      "sections": [
+        "分组与筛选",
+        "多标的分时图"
+      ],
+      "actions": [
+        "列表视图",
+        "添加自选"
+      ],
+      "tabs": [],
+      "note": "同页视图切换",
+      "status": "已制作",
+      "figma_node": "10:387",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-387"
+    },
+    {
+      "id": "P10",
+      "group": "行情",
+      "title": "指数",
+      "route": "/indices",
+      "source": "frontend/src/pages/Indices.tsx",
+      "layout": "chart",
+      "sections": [
+        "核心四指数",
+        "日K与分时",
+        "成交量"
+      ],
+      "actions": [
+        "刷新"
+      ],
+      "tabs": [
+        "日K",
+        "分时"
+      ],
+      "note": "只展示上证、深成、创业板、科创综指，不设计全指数搜索",
+      "status": "已制作",
+      "figma_node": "10:388",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-388"
+    },
+    {
+      "id": "P11",
+      "group": "行情",
+      "title": "行业板块",
+      "route": "/industry-analysis",
+      "source": "frontend/src/custom/industry-analysis/Page.tsx",
+      "layout": "heatmap",
+      "sections": [
+        "最强主线",
+        "最大风险",
+        "资金活跃",
+        "行业板块矩阵",
+        "领涨与领跌"
+      ],
+      "actions": [
+        "轮动矩阵",
+        "刷新",
+        "配置"
+      ],
+      "tabs": [],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:389",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-389"
+    },
+    {
+      "id": "P12",
+      "group": "行情",
+      "title": "行业板块 · 成分详情",
+      "route": "/industry-analysis",
+      "source": "frontend/src/custom/industry-analysis/Page.tsx",
+      "layout": "sector",
+      "sections": [
+        "板块概览",
+        "成分股行情",
+        "龙头与资金"
+      ],
+      "actions": [
+        "返回矩阵",
+        "加入自选"
+      ],
+      "tabs": [],
+      "note": "同页选中板块的详情状态",
+      "status": "已制作",
+      "figma_node": "10:390",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-390"
+    },
+    {
+      "id": "P13",
+      "group": "行情",
+      "title": "概念板块",
+      "route": "/concept-analysis",
+      "source": "frontend/src/custom/concept-analysis/Page.tsx",
+      "layout": "heatmap",
+      "sections": [
+        "最强主线",
+        "最大风险",
+        "资金活跃",
+        "概念板块矩阵",
+        "领涨与领跌"
+      ],
+      "actions": [
+        "轮动矩阵",
+        "刷新",
+        "配置"
+      ],
+      "tabs": [],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:391",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-391"
+    },
+    {
+      "id": "P14",
+      "group": "行情",
+      "title": "概念板块 · 成分详情",
+      "route": "/concept-analysis",
+      "source": "frontend/src/custom/concept-analysis/Page.tsx",
+      "layout": "sector",
+      "sections": [
+        "板块概览",
+        "成分股行情",
+        "龙头与资金"
+      ],
+      "actions": [
+        "返回矩阵",
+        "加入自选"
+      ],
+      "tabs": [],
+      "note": "同页选中板块的详情状态",
+      "status": "已制作",
+      "figma_node": "10:392",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-392"
+    },
+    {
+      "id": "P15",
+      "group": "研究",
+      "title": "策略筛选",
+      "route": "/screener",
+      "source": "frontend/src/pages/Screener.tsx",
+      "layout": "screener",
+      "sections": [
+        "策略分组",
+        "策略池卡片",
+        "筛选条件",
+        "选股结果"
+      ],
+      "actions": [
+        "新建策略",
+        "运行筛选",
+        "导入导出"
+      ],
+      "tabs": [],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:394",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-394"
+    },
+    {
+      "id": "P16",
+      "group": "研究",
+      "title": "因子 · 发现 · 批量检验",
+      "route": "/factors?tab=discover&view=batch",
+      "source": "frontend/src/pages/Factors.tsx",
+      "layout": "research",
+      "sections": [
+        "因子选择",
+        "评估区间",
+        "IC 与分层收益",
+        "检验结果"
+      ],
+      "actions": [
+        "开始批量检验"
+      ],
+      "tabs": [
+        "发现",
+        "创建",
+        "因子库"
+      ],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:395",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-395"
+    },
+    {
+      "id": "P17",
+      "group": "研究",
+      "title": "因子 · 发现 · 挖掘",
+      "route": "/factors?tab=discover&view=mining",
+      "source": "frontend/src/pages/Factors.tsx",
+      "layout": "research",
+      "sections": [
+        "搜索空间",
+        "运行记录",
+        "候选因子",
+        "候选详情"
+      ],
+      "actions": [
+        "开始挖掘"
+      ],
+      "tabs": [
+        "发现",
+        "创建",
+        "因子库"
+      ],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:396",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-396"
+    },
+    {
+      "id": "P18",
+      "group": "研究",
+      "title": "因子 · 创建 · 公式编辑器",
+      "route": "/factors?tab=create&mode=editor",
+      "source": "frontend/src/pages/Factors.tsx",
+      "layout": "editor",
+      "sections": [
+        "名称与说明",
+        "公式编辑器",
+        "字段目录",
+        "校验结果"
+      ],
+      "actions": [
+        "校验公式",
+        "保存因子"
+      ],
+      "tabs": [
+        "发现",
+        "创建",
+        "因子库"
+      ],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:397",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-397"
+    },
+    {
+      "id": "P19",
+      "group": "研究",
+      "title": "因子 · 创建 · 因子组合",
+      "route": "/factors?tab=create&mode=composite",
+      "source": "frontend/src/pages/Factors.tsx",
+      "layout": "form",
+      "sections": [
+        "选择因子",
+        "组合权重",
+        "标准化与方向",
+        "组合预览"
+      ],
+      "actions": [
+        "保存组合"
+      ],
+      "tabs": [
+        "发现",
+        "创建",
+        "因子库"
+      ],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:398",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-398"
+    },
+    {
+      "id": "P20",
+      "group": "研究",
+      "title": "因子 · 因子库",
+      "route": "/factors?tab=library",
+      "source": "frontend/src/pages/Factors.tsx",
+      "layout": "catalog",
+      "sections": [
+        "因子目录",
+        "生命周期",
+        "依赖与检验入口"
+      ],
+      "actions": [
+        "导入",
+        "新建因子"
+      ],
+      "tabs": [
+        "发现",
+        "创建",
+        "因子库"
+      ],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:399",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-399"
+    },
+    {
+      "id": "P21",
+      "group": "研究",
+      "title": "回测 · 策略",
+      "route": "/backtest?tab=strategy",
+      "source": "frontend/src/pages/Backtest.tsx",
+      "layout": "research",
+      "sections": [
+        "策略与标的池",
+        "区间与成交规则",
+        "收益曲线",
+        "绩效指标",
+        "交易明细"
+      ],
+      "actions": [
+        "运行回测",
+        "候选方案"
+      ],
+      "tabs": [
+        "策略",
+        "验证"
+      ],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:400",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-400"
+    },
+    {
+      "id": "P22",
+      "group": "研究",
+      "title": "回测 · 验证",
+      "route": "/backtest?tab=robustness",
+      "source": "frontend/src/pages/Backtest.tsx",
+      "layout": "research",
+      "sections": [
+        "参数空间",
+        "优化与滚动检验",
+        "样本外曲线",
+        "验证结果"
+      ],
+      "actions": [
+        "运行回测",
+        "候选方案"
+      ],
+      "tabs": [
+        "策略",
+        "验证"
+      ],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:401",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-401"
+    },
+    {
+      "id": "P23",
+      "group": "研究",
+      "title": "回测 · 快照回测",
+      "route": "/backtest?snapshotJob=<job>&snapshotNode=<node>",
+      "source": "frontend/src/pages/Backtest.tsx",
+      "layout": "research",
+      "sections": [
+        "固定数据快照",
+        "回测参数",
+        "收益与回撤",
+        "交易明细"
+      ],
+      "actions": [
+        "运行回测"
+      ],
+      "tabs": [],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:402",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-402"
+    },
+    {
+      "id": "P24",
+      "group": "研究",
+      "title": "信号库",
+      "route": "/signals",
+      "source": "frontend/src/custom/signals/Page.tsx",
+      "layout": "catalog",
+      "sections": [
+        "信号卡片",
+        "条件表达式",
+        "启停与编辑"
+      ],
+      "actions": [
+        "新建信号",
+        "导入导出"
+      ],
+      "tabs": [
+        "信号库",
+        "档案库"
+      ],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:403",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-403"
+    },
+    {
+      "id": "P25",
+      "group": "研究",
+      "title": "信号库 · 档案库",
+      "route": "/signals",
+      "source": "frontend/src/custom/signals/Page.tsx",
+      "layout": "catalog",
+      "sections": [
+        "已归档信号",
+        "恢复与依赖提示"
+      ],
+      "actions": [
+        "恢复所选"
+      ],
+      "tabs": [
+        "信号库",
+        "档案库"
+      ],
+      "note": "同页归档视图",
+      "status": "已制作",
+      "figma_node": "10:404",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-404"
+    },
+    {
+      "id": "P26",
+      "group": "研究",
+      "title": "引擎研究 · 研究任务",
+      "route": "/research/engines",
+      "source": "frontend/src/custom/tivelo/Page.tsx",
+      "layout": "workbench",
+      "sections": [
+        "研究任务列表",
+        "执行节点",
+        "数据快照",
+        "运行报告"
+      ],
+      "actions": [
+        "新建任务",
+        "生成日K快照"
+      ],
+      "tabs": [
+        "研究任务",
+        "触发计划"
+      ],
+      "note": "同页视图；参数以源码为准",
+      "status": "已制作",
+      "figma_node": "10:405",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-405"
+    },
+    {
+      "id": "P27",
+      "group": "研究",
+      "title": "引擎研究 · 新建任务",
+      "route": "/research/engines",
+      "source": "frontend/src/custom/tivelo/Page.tsx",
+      "layout": "form",
+      "sections": [
+        "回测归档",
+        "匹配的数据快照",
+        "执行预算",
+        "导入研究计划",
+        "检查结果"
+      ],
+      "actions": [
+        "检查输入与预算",
+        "提交研究任务",
+        "设为触发计划"
+      ],
+      "tabs": [
+        "研究任务",
+        "触发计划"
+      ],
+      "note": "同页视图；参数以源码为准",
+      "status": "已制作",
+      "figma_node": "10:406",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-406"
+    },
+    {
+      "id": "P28",
+      "group": "研究",
+      "title": "引擎研究 · 触发计划",
+      "route": "/research/engines?view=schedules",
+      "source": "frontend/src/custom/tivelo/Page.tsx",
+      "layout": "schedules",
+      "sections": [
+        "计划列表",
+        "计划详情",
+        "任务模板",
+        "最近派发"
+      ],
+      "actions": [
+        "选择任务模板",
+        "暂停计划"
+      ],
+      "tabs": [
+        "研究任务",
+        "触发计划"
+      ],
+      "note": "同页视图；参数以源码为准",
+      "status": "已制作",
+      "figma_node": "10:407",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-407"
+    },
+    {
+      "id": "P29",
+      "group": "监控交易",
+      "title": "异动监控 · 竞价异动",
+      "route": "/abnormal",
+      "source": "frontend/src/custom/abnormal/Page.tsx",
+      "layout": "auction",
+      "sections": [
+        "扫描范围",
+        "09:25 竞价快照",
+        "竞价信号与排名"
+      ],
+      "actions": [
+        "刷新",
+        "创建监控规则"
+      ],
+      "tabs": [
+        "竞价异动",
+        "盘中异动",
+        "偏移异动"
+      ],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:409",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-409"
+    },
+    {
+      "id": "P30",
+      "group": "监控交易",
+      "title": "异动监控 · 盘中异动",
+      "route": "/abnormal",
+      "source": "frontend/src/custom/abnormal/Page.tsx",
+      "layout": "quotes",
+      "sections": [
+        "异动类型筛选",
+        "实时量价信号",
+        "异动列表"
+      ],
+      "actions": [
+        "刷新",
+        "创建监控规则"
+      ],
+      "tabs": [
+        "竞价异动",
+        "盘中异动",
+        "偏移异动"
+      ],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:410",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-410"
+    },
+    {
+      "id": "P31",
+      "group": "监控交易",
+      "title": "异动监控 · 偏移异动",
+      "route": "/abnormal",
+      "source": "frontend/src/custom/abnormal/Page.tsx",
+      "layout": "table",
+      "sections": [
+        "交易所规则",
+        "3日 / 10日 / 30日偏离",
+        "接近度排名"
+      ],
+      "actions": [
+        "刷新",
+        "创建监控规则"
+      ],
+      "tabs": [
+        "竞价异动",
+        "盘中异动",
+        "偏移异动"
+      ],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:411",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-411"
+    },
+    {
+      "id": "P32",
+      "group": "监控交易",
+      "title": "监控中心",
+      "route": "/monitor",
+      "source": "frontend/src/custom/monitor/Page.tsx",
+      "layout": "monitor",
+      "sections": [
+        "触发记录",
+        "监控规则",
+        "推送渠道"
+      ],
+      "actions": [
+        "新建规则",
+        "清空记录"
+      ],
+      "tabs": [],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:412",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-412"
+    },
+    {
+      "id": "P33",
+      "group": "监控交易",
+      "title": "连板梯队 · 涨停梯队",
+      "route": "/limit-ladder",
+      "source": "frontend/src/custom/limit-ladder/Page.tsx",
+      "layout": "ladder",
+      "sections": [
+        "市场高度",
+        "梯队分层",
+        "封单量与封单额",
+        "概念分布"
+      ],
+      "actions": [
+        "刷新",
+        "配置"
+      ],
+      "tabs": [
+        "涨停",
+        "炸板",
+        "断板"
+      ],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:413",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-413"
+    },
+    {
+      "id": "P34",
+      "group": "监控交易",
+      "title": "连板梯队 · 跌停梯队",
+      "route": "/limit-ladder",
+      "source": "frontend/src/custom/limit-ladder/Page.tsx",
+      "layout": "ladder",
+      "sections": [
+        "市场高度",
+        "梯队分层",
+        "封单量与封单额",
+        "概念分布"
+      ],
+      "actions": [
+        "刷新",
+        "配置"
+      ],
+      "tabs": [
+        "跌停",
+        "翘板",
+        "止跌"
+      ],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:414",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-414"
+    },
+    {
+      "id": "P35",
+      "group": "监控交易",
+      "title": "持仓提醒",
+      "route": "/lots",
+      "source": "frontend/src/custom/lots/Page.tsx",
+      "layout": "table",
+      "sections": [
+        "买入批次",
+        "止盈与止损",
+        "到期提醒",
+        "关联监控规则"
+      ],
+      "actions": [
+        "新增批次"
+      ],
+      "tabs": [],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:415",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-415"
+    },
+    {
+      "id": "P36",
+      "group": "监控交易",
+      "title": "模拟盘 · 账户对比",
+      "route": "/paper",
+      "source": "frontend/src/custom/paper/Page.tsx",
+      "layout": "accounts",
+      "sections": [
+        "多账户绩效",
+        "对比表格",
+        "净值走势"
+      ],
+      "actions": [
+        "新建账户",
+        "批量创建",
+        "基础配置"
+      ],
+      "tabs": [],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:416",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-416"
+    },
+    {
+      "id": "P37",
+      "group": "监控交易",
+      "title": "模拟盘 · 账户详情",
+      "route": "/paper",
+      "source": "frontend/src/custom/paper/Page.tsx",
+      "layout": "account",
+      "sections": [
+        "账户概览",
+        "净值曲线",
+        "持仓",
+        "委托与成交",
+        "下单"
+      ],
+      "actions": [
+        "买入",
+        "卖出",
+        "导出台账"
+      ],
+      "tabs": [],
+      "note": "展开账户后的详情状态；示例账户，不是真实持仓",
+      "status": "已制作",
+      "figma_node": "10:417",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-417"
+    },
+    {
+      "id": "P38",
+      "group": "监控交易",
+      "title": "AI 复盘",
+      "route": "/review",
+      "source": "frontend/src/custom/review/Page.tsx",
+      "layout": "report",
+      "sections": [
+        "交易日与市场摘要",
+        "AI 复盘报告",
+        "历史报告",
+        "定时复盘"
+      ],
+      "actions": [
+        "生成复盘",
+        "刷新市场数据"
+      ],
+      "tabs": [],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:418",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-418"
+    },
+    {
+      "id": "P39",
+      "group": "监控交易",
+      "title": "市场环境",
+      "route": "/regime",
+      "source": "frontend/src/custom/market-regime/Page.tsx",
+      "layout": "regime",
+      "sections": [
+        "最新状态",
+        "综合分构成",
+        "环境综合分趋势",
+        "日历热力图"
+      ],
+      "actions": [
+        "刷新"
+      ],
+      "tabs": [
+        "市场环境",
+        "情绪周期"
+      ],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:419",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-419"
+    },
+    {
+      "id": "P40",
+      "group": "监控交易",
+      "title": "情绪周期",
+      "route": "/regime",
+      "source": "frontend/src/custom/market-regime/Page.tsx",
+      "layout": "regime",
+      "sections": [
+        "当前阶段",
+        "情绪周期时间轴",
+        "阶段 × 主线",
+        "主线排行"
+      ],
+      "actions": [
+        "刷新"
+      ],
+      "tabs": [
+        "市场环境",
+        "情绪周期"
+      ],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:420",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-420"
+    },
+    {
+      "id": "P41",
+      "group": "监控交易",
+      "title": "个股分析",
+      "route": "/stock-analysis",
+      "source": "frontend/src/custom/stock-analysis/Page.tsx",
+      "layout": "stock",
+      "sections": [
+        "股票搜索",
+        "日K与关键价位",
+        "AI 四维分析",
+        "历史分析"
+      ],
+      "actions": [
+        "开始分析",
+        "点位提醒"
+      ],
+      "tabs": [],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:421",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-421"
+    },
+    {
+      "id": "P42",
+      "group": "监控交易",
+      "title": "财务概况",
+      "route": "/financials",
+      "source": "frontend/src/custom/financials/Page.tsx",
+      "layout": "financial",
+      "sections": [
+        "同步状态",
+        "股票选择",
+        "核心指标",
+        "财务报表",
+        "AI 分析"
+      ],
+      "actions": [
+        "同步全部",
+        "生成分析"
+      ],
+      "tabs": [
+        "核心指标",
+        "利润表",
+        "资产负债表",
+        "现金流量表",
+        "股本"
+      ],
+      "note": "五种报表状态；AI 财务分析通过按钮打开弹窗",
+      "status": "已制作",
+      "figma_node": "10:422",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-422"
+    },
+    {
+      "id": "P43",
+      "group": "监控交易",
+      "title": "扩展分析详情",
+      "route": "/analysis/:menuId",
+      "source": "frontend/src/pages/AnalysisDetail.tsx",
+      "layout": "analysis",
+      "sections": [
+        "动态菜单标题",
+        "筛选条件",
+        "扩展数据表",
+        "统计图表"
+      ],
+      "actions": [
+        "刷新",
+        "配置"
+      ],
+      "tabs": [],
+      "note": "动态菜单统一模板；用户自定义菜单逐个实例不在静态路由中",
+      "status": "已制作",
+      "figma_node": "10:423",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-423"
+    },
+    {
+      "id": "P44",
+      "group": "设置",
+      "title": "数据中心",
+      "route": "/data",
+      "source": "frontend/src/pages/Data.tsx",
+      "layout": "data",
+      "sections": [
+        "同步状态",
+        "自动调度",
+        "数据画像",
+        "存储",
+        "历史记录"
+      ],
+      "actions": [
+        "立即同步",
+        "同步设置"
+      ],
+      "tabs": [],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:425",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-425"
+    },
+    {
+      "id": "P45",
+      "group": "设置",
+      "title": "设置 · 数据源",
+      "route": "/settings?tab=data-sources",
+      "source": "frontend/src/pages/settings/DataSources.tsx",
+      "layout": "sources",
+      "sections": [
+        "能力路由",
+        "交易日历",
+        "数据源卡片",
+        "连接状态"
+      ],
+      "actions": [
+        "新增数据源",
+        "安装插件"
+      ],
+      "tabs": [],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:426",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-426"
+    },
+    {
+      "id": "P46",
+      "group": "设置",
+      "title": "设置 · AI 设置",
+      "route": "/settings?tab=ai",
+      "source": "frontend/src/pages/settings/AI.tsx",
+      "layout": "form",
+      "sections": [
+        "服务商",
+        "接口配置",
+        "模型与推理档",
+        "测试连接"
+      ],
+      "actions": [
+        "测试连接",
+        "保存配置"
+      ],
+      "tabs": [],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:427",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-427"
+    },
+    {
+      "id": "P47",
+      "group": "设置",
+      "title": "设置 · 实时监控",
+      "route": "/settings?tab=monitoring",
+      "source": "frontend/src/pages/settings/Monitoring.tsx",
+      "layout": "form",
+      "sections": [
+        "行情轮询",
+        "页面实时刷新",
+        "分时图刷新",
+        "全量分钟",
+        "推送通知"
+      ],
+      "actions": [
+        "保存配置"
+      ],
+      "tabs": [],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:428",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-428"
+    },
+    {
+      "id": "P48",
+      "group": "设置",
+      "title": "设置 · 页面管理 · 菜单与页面",
+      "route": "/settings?tab=pages",
+      "source": "frontend/src/pages/settings/PageAdmin.tsx",
+      "layout": "navigation",
+      "sections": [
+        "组织左侧菜单",
+        "显示与隐藏",
+        "分类与排序"
+      ],
+      "actions": [
+        "新增分类",
+        "保存"
+      ],
+      "tabs": [],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:429",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-429"
+    },
+    {
+      "id": "P49",
+      "group": "设置",
+      "title": "设置 · 页面管理 · 扩展页面",
+      "route": "/settings?tab=pages&section=ext-pages",
+      "source": "frontend/src/pages/settings/PageAdmin.tsx",
+      "layout": "catalog",
+      "sections": [
+        "扩展页面定义",
+        "数据源绑定",
+        "预览与编辑"
+      ],
+      "actions": [
+        "新增页面"
+      ],
+      "tabs": [],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:430",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-430"
+    },
+    {
+      "id": "P50",
+      "group": "设置",
+      "title": "设置 · 网络设置",
+      "route": "/settings?tab=timeout",
+      "source": "frontend/src/pages/settings/Timeout.tsx",
+      "layout": "form",
+      "sections": [
+        "普通任务停滞超时",
+        "长任务停滞超时",
+        "数据传输压缩",
+        "分时 / 日K压缩"
+      ],
+      "actions": [
+        "保存"
+      ],
+      "tabs": [],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:431",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-431"
+    },
+    {
+      "id": "P51",
+      "group": "设置",
+      "title": "设置 · 开放接口",
+      "route": "/settings?tab=api-tokens",
+      "source": "frontend/src/pages/settings/ApiTokens.tsx",
+      "layout": "table",
+      "sections": [
+        "API Token 列表",
+        "权限范围",
+        "接入说明"
+      ],
+      "actions": [
+        "创建 Token"
+      ],
+      "tabs": [],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:432",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-432"
+    },
+    {
+      "id": "P52",
+      "group": "设置",
+      "title": "设置 · 定义目录",
+      "route": "/settings?tab=definitions",
+      "source": "frontend/src/pages/settings/Definitions.tsx",
+      "layout": "catalog",
+      "sections": [
+        "仓位规则",
+        "统一定义目录",
+        "依赖与冒烟检查"
+      ],
+      "actions": [
+        "新增规则",
+        "执行冒烟"
+      ],
+      "tabs": [],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:433",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-433"
+    },
+    {
+      "id": "P53",
+      "group": "设置",
+      "title": "设置 · 导入与备份 · 导入文件",
+      "route": "/settings?tab=import",
+      "source": "frontend/src/pages/settings/ImportCenter.tsx",
+      "layout": "upload",
+      "sections": [
+        "拖入文件",
+        "识别包类型",
+        "兼容检查",
+        "确认导入"
+      ],
+      "actions": [
+        "选择文件",
+        "创建配置备份"
+      ],
+      "tabs": [],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:434",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-434"
+    },
+    {
+      "id": "P54",
+      "group": "设置",
+      "title": "设置 · 导入与备份 · 已安装扩展",
+      "route": "/settings?tab=import&view=installed",
+      "source": "frontend/src/pages/settings/ImportCenter.tsx",
+      "layout": "sources",
+      "sections": [
+        "扩展列表",
+        "版本与来源",
+        "能力与状态",
+        "管理操作"
+      ],
+      "actions": [
+        "导入文件"
+      ],
+      "tabs": [],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:435",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-435"
+    },
+    {
+      "id": "P55",
+      "group": "设置",
+      "title": "设置 · 导入与备份 · 配置备份",
+      "route": "/settings?tab=import&view=backup",
+      "source": "frontend/src/pages/settings/ImportCenter.tsx",
+      "layout": "form",
+      "sections": [
+        "备份类别",
+        "凭据包含选项",
+        "导出说明"
+      ],
+      "actions": [
+        "导出备份"
+      ],
+      "tabs": [],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:436",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-436"
+    },
+    {
+      "id": "P56",
+      "group": "设置",
+      "title": "设置 · 系统设置",
+      "route": "/settings?tab=system",
+      "source": "frontend/src/pages/settings/System.tsx",
+      "layout": "form",
+      "sections": [
+        "策略页自动运行",
+        "通知与声效",
+        "语音播报",
+        "个股外链",
+        "批量与内存上限",
+        "缓存刷新",
+        "界面缩放",
+        "升级保护"
+      ],
+      "actions": [
+        "保存"
+      ],
+      "tabs": [],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:437",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-437"
+    },
+    {
+      "id": "P57",
+      "group": "设置",
+      "title": "设置 · 关于",
+      "route": "/settings?tab=about",
+      "source": "frontend/src/pages/settings/About.tsx",
+      "layout": "about",
+      "sections": [
+        "TSP 工作台许可",
+        "当前版本",
+        "更新",
+        "项目链接"
+      ],
+      "actions": [
+        "检查更新"
+      ],
+      "tabs": [],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:438",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-438"
+    },
+    {
+      "id": "P58",
+      "group": "辅助",
+      "title": "视觉风格预览",
+      "route": "/branding",
+      "source": "frontend/src/pages/Branding.tsx",
+      "layout": "branding",
+      "sections": [
+        "品牌名称",
+        "四种风格预览",
+        "图标与色彩"
+      ],
+      "actions": [
+        "预览"
+      ],
+      "tabs": [],
+      "note": "",
+      "status": "已制作",
+      "figma_node": "10:440",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-440"
+    },
+    {
+      "id": "P59",
+      "group": "辅助",
+      "title": "系统工具 · 演示数据",
+      "route": "/dev",
+      "source": "frontend/src/pages/Dev.tsx",
+      "layout": "form",
+      "sections": [
+        "演示数据",
+        "监控规则",
+        "生成与清理"
+      ],
+      "actions": [
+        "执行诊断"
+      ],
+      "tabs": [
+        "演示数据",
+        "封单监控",
+        "分钟K探测"
+      ],
+      "note": "隐藏开发者路由",
+      "status": "已制作",
+      "figma_node": "10:441",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-441"
+    },
+    {
+      "id": "P60",
+      "group": "辅助",
+      "title": "系统工具 · 封单监控",
+      "route": "/dev",
+      "source": "frontend/src/pages/Dev.tsx",
+      "layout": "form",
+      "sections": [
+        "封单参数",
+        "模拟触发",
+        "触发与未触发结果"
+      ],
+      "actions": [
+        "执行诊断"
+      ],
+      "tabs": [
+        "演示数据",
+        "封单监控",
+        "分钟K探测"
+      ],
+      "note": "隐藏开发者路由",
+      "status": "已制作",
+      "figma_node": "10:442",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-442"
+    },
+    {
+      "id": "P61",
+      "group": "辅助",
+      "title": "系统工具 · 分钟K探测",
+      "route": "/dev",
+      "source": "frontend/src/pages/Dev.tsx",
+      "layout": "form",
+      "sections": [
+        "标的与周期",
+        "探测结果",
+        "数据诊断"
+      ],
+      "actions": [
+        "执行诊断"
+      ],
+      "tabs": [
+        "演示数据",
+        "封单监控",
+        "分钟K探测"
+      ],
+      "note": "隐藏开发者路由",
+      "status": "已制作",
+      "figma_node": "10:443",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-443"
+    },
+    {
+      "id": "P62",
+      "group": "共享交互",
+      "title": "个股详情",
+      "route": "非独立路由",
+      "source": "frontend/src/components/StockPreviewDialogContent.tsx",
+      "layout": "stock",
+      "sections": [
+        "日K与分时",
+        "盘口",
+        "关联信息"
+      ],
+      "actions": [
+        "加入自选",
+        "关闭"
+      ],
+      "tabs": [],
+      "note": "跨页弹窗或抽屉的完整状态",
+      "status": "已制作",
+      "figma_node": "10:445",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-445"
+    },
+    {
+      "id": "P63",
+      "group": "共享交互",
+      "title": "AI 助手",
+      "route": "非独立路由",
+      "source": "frontend/src/custom/assistant/AssistantLauncher.tsx",
+      "layout": "assistant",
+      "sections": [
+        "会话列表",
+        "消息与工具结果",
+        "输入与发送"
+      ],
+      "actions": [
+        "新会话",
+        "发送"
+      ],
+      "tabs": [],
+      "note": "跨页弹窗或抽屉的完整状态",
+      "status": "已制作",
+      "figma_node": "10:446",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-446"
+    },
+    {
+      "id": "P64",
+      "group": "共享交互",
+      "title": "监控规则编辑",
+      "route": "非独立路由",
+      "source": "frontend/src/custom/monitor/Page.tsx",
+      "layout": "form",
+      "sections": [
+        "规则名称",
+        "标的范围",
+        "触发条件",
+        "冷却与推送"
+      ],
+      "actions": [
+        "取消",
+        "保存规则"
+      ],
+      "tabs": [],
+      "note": "跨页弹窗或抽屉的完整状态",
+      "status": "已制作",
+      "figma_node": "10:447",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-447"
+    },
+    {
+      "id": "P65",
+      "group": "共享交互",
+      "title": "导入确认",
+      "route": "非独立路由",
+      "source": "frontend/src/pages/settings/ImportCenter.tsx",
+      "layout": "upload",
+      "sections": [
+        "包信息",
+        "兼容检查",
+        "依赖与冲突",
+        "信任确认"
+      ],
+      "actions": [
+        "取消",
+        "确认导入"
+      ],
+      "tabs": [],
+      "note": "跨页弹窗或抽屉的完整状态",
+      "status": "已制作",
+      "figma_node": "10:448",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=10-448"
+    },
+    {
+      "id": "P66",
+      "title": "首次设置访问密码",
+      "group": "入口",
+      "route": "/login",
+      "source": "frontend/src/pages/Auth.tsx",
+      "layout": "auth",
+      "sections": [
+        "访问密码",
+        "确认密码"
+      ],
+      "actions": [
+        "设置并进入"
+      ],
+      "tabs": [],
+      "note": "核对源码补充的完整视图",
+      "status": "已制作",
+      "figma_node": "11:240",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=11-240"
+    },
+    {
+      "id": "P67",
+      "title": "因子 · 发现 · 单因子检验",
+      "group": "研究",
+      "route": "/factors?tab=discover&view=single",
+      "source": "frontend/src/pages/Factors.tsx",
+      "layout": "research",
+      "sections": [
+        "完整配置",
+        "IC 曲线",
+        "分层净值",
+        "分组表现"
+      ],
+      "actions": [
+        "返回批量结果",
+        "开始检验"
+      ],
+      "tabs": [
+        "发现",
+        "创建",
+        "因子库"
+      ],
+      "note": "核对源码补充的完整视图",
+      "status": "已制作",
+      "figma_node": "11:241",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=11-241"
+    },
+    {
+      "id": "P68",
+      "title": "引擎研究 · 生成日K快照",
+      "group": "研究",
+      "route": "/research/engines",
+      "source": "frontend/src/custom/tivelo/Page.tsx",
+      "layout": "form",
+      "sections": [
+        "标的范围",
+        "日期区间",
+        "数据来源",
+        "快照生成"
+      ],
+      "actions": [
+        "生成日K快照"
+      ],
+      "tabs": [
+        "研究任务",
+        "触发计划"
+      ],
+      "note": "核对源码补充的完整视图",
+      "status": "已制作",
+      "figma_node": "11:242",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=11-242"
+    }
+  ],
+  "supplements": [
+    {
+      "id": "S01",
+      "title": "加载中",
+      "node": "14:3116",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=14-3116",
+      "status": "已制作"
+    },
+    {
+      "id": "S02",
+      "title": "空数据",
+      "node": "14:3465",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=14-3465",
+      "status": "已制作"
+    },
+    {
+      "id": "S03",
+      "title": "请求失败",
+      "node": "14:3775",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=14-3775",
+      "status": "已制作"
+    },
+    {
+      "id": "S04",
+      "title": "功能未启用",
+      "node": "14:4082",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=14-4082",
+      "status": "已制作"
+    },
+    {
+      "id": "S05",
+      "title": "缺少能力",
+      "node": "14:4389",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=14-4389",
+      "status": "已制作"
+    },
+    {
+      "id": "S06",
+      "title": "过期数据",
+      "node": "14:4696",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=14-4696",
+      "status": "已制作"
+    },
+    {
+      "id": "S07",
+      "title": "市场看板 · 浅色",
+      "node": "14:5066",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=14-5066",
+      "status": "已制作"
+    },
+    {
+      "id": "S08",
+      "title": "自选 · 窄屏布局 1024",
+      "node": "14:5646",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=14-5646",
+      "status": "已制作"
+    },
+    {
+      "id": "S09",
+      "title": "财务 · 利润表",
+      "node": "14:5732",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=14-5732",
+      "status": "已制作"
+    },
+    {
+      "id": "S10",
+      "title": "财务 · 资产负债表",
+      "node": "14:6071",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=14-6071",
+      "status": "已制作"
+    },
+    {
+      "id": "S11",
+      "title": "财务 · 现金流量表",
+      "node": "14:6410",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=14-6410",
+      "status": "已制作"
+    },
+    {
+      "id": "S12",
+      "title": "财务 · 股本",
+      "node": "14:6749",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=14-6749",
+      "status": "已制作"
+    },
+    {
+      "id": "S13",
+      "title": "AI 财务分析弹窗",
+      "node": "14:7083",
+      "figma_url": "https://www.figma.com/design/cEJ04yIYgugSqAaDhvASSE?node-id=14-7083",
+      "status": "已制作"
+    }
+  ],
+  "design_index": "15:4247"
+}

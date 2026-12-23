@@ -1,6 +1,10 @@
 # 多源板块存储全面接入 TSP 与旧概念链路清理方案
 
-> **状态**：技术方案（调研完成，待评审实施）。
+> **状态**：**已实施并合入 `main`（`359d36f5`，2026-12-23）**。本文保留作为分阶段实施与清理的对照记录；现行契约与运维基线以 [多源板块-股票统一存储（board_store）](../architecture/multi-source-board-store.md) 为准。
+> **实际完成摘要**：
+> - 阶段 1（后端计算层切换 + `overview.py` 死代码清理）：`ff35208f`
+> - 阶段 2（概念页接入 + `iFinD` 单一授权收口 + 行业 L1/L2/L3 与 GXQuotes 扁平行业接入 + `ext_presets.py` / `ifind.boards` / `is_retired_concept` / `ext_gn_ths` / `ext_hy_ths` 退场）：`4fb84759`、`ea70f7aa`、`555d11fd`、`359d36f5`
+> - 阶段 3 仍待按需推进：盘后定时增量同步任务、`PATCH /api/boards/aliases` 人工复核写接口。
 > **前提规范**：[多源板块-股票统一存储（board_store）](../architecture/multi-source-board-store.md)。
 
 ## 1. 核心结论：替换后老的 `ext_data` 能下线吗？

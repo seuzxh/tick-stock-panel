@@ -1,5 +1,7 @@
 # iFinD 行业与概念标签核验
 
+> **历史存档说明**：本文记录 2026-12-11 面向旧扩展表配方的接口核验结论。旧出厂预设 `ext_presets.py`（`ext_gn_ths` / `ext_hy_ths`）与 `ifind.boards` 已于 `555d11fd` 退场删除；现行 `board_store` 存储规范与官方分类字典见 [多源板块-股票统一存储](../architecture/multi-source-board-store.md)。
+
 ## 2026-12-11 截面整批验收
 
 在隔离目录内迁移两张旧出厂配方，使用正式扩展加载器、实际数据请求和 `fetch_and_ingest` 写入临时快照。股票和简称来自本地证券目录；未改写目标部署的配方或快照。
@@ -17,7 +19,7 @@
 | `ext_hy_ths` | 返回至少属于一个板块的股票，按行业目录顺序去重拼接标签，列名为 `所属同花顺行业`，分隔符为 `-`。 |
 | 仍在使用的 `ext_gn_ths` | 按概念目录顺序去重拼接，列名为 `所属概念`，分隔符为 `;`。存在 `ext_gn_gx/config.json` 的部署中，该旧表已退役，只保留存档。 |
 
-两表均保留 `股票代码`、`股票简称`、带交易所后缀的 `symbol` 和去后缀的 `code`。旧配方取 Fuyao 的 `industry` 或 `cn_concept` 目录，逐个指数取当前成分，再反转成上表所述的本轮股票标签。空板块不产生股票行，部分成员请求失败时旧实现会告警并跳过。候选方案可以直接产出逐股标签。已删除的预设、用户自定义配方及已迁移 GX 的概念另有生命周期约束。[预设定义](../../backend/app/services/ext_presets.py) · [反转与排序](../../backend/app/services/ext_fanout.py) · [GX 迁移规则](../validation/gxquotes-concept-data.md)
+两表均保留 `股票代码`、`股票简称`、带交易所后缀的 `symbol` 和去后缀的 `code`。旧配方取 Fuyao 的 `industry` 或 `cn_concept` 目录，逐个指数取当前成分，再反转成上表所述的本轮股票标签。空板块不产生股票行，部分成员请求失败时旧实现会告警并跳过。候选方案可以直接产出逐股标签。已删除的预设、用户自定义配方及已迁移 GX 的概念另有生命周期约束（原 `ext_presets.py` 已退场删除）。[反转与排序](../../backend/app/services/ext_fanout.py) · [GX 迁移规则](../validation/gxquotes-concept-data.md)
 
 旧配方把本轮结果交给 `rows_to_parquet`，默认将已有 `part.parquet` 与本轮行拼接，按 `symbol` 保留最后一行。若某股票退出该分类的最后一个板块，本轮不产生该股票的行，文件中却仍保留其旧标签。即使所有成员请求成功，这种历史残留也会影响两源的退板对账。[拉取与入库调用](../../backend/app/services/ext_pull.py) · [快照合并与去重](../../backend/app/services/ext_data.py)
 

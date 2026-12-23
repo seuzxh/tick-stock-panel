@@ -10,8 +10,8 @@
 
 ```mermaid
 flowchart LR
-    IFind["iFinD Data API (data_pool / basic_data_service / get_trade_dates)"] --> IFindClient["IfindClient (限流 / 退避重试 / 单次令牌刷新)"]
-    IFindClient --> IFindCollector["ifind_board_collector (仅 .TI 概念指数)"]
+    IFind["iFinD Data API (data_pool / basic_data_service / get_trade_dates)"] --> IFindClient["IFindClient (限流 / 退避重试 / 单次令牌刷新)"]
+    IFindClient --> IFindCollector["ifind_board_collector (.TI 概念 + L1/L2/L3 行业树)"]
     GXRaw["GXQuotes 10005 接口结果 或 ext_gn_gx/part.parquet"] --> GXAdapter["gxquotes_board_adapter"]
     Excluded["fuyao (明确排除, 不接入)"] -.->|"不接入"| Store
 
@@ -87,7 +87,7 @@ data/board_store/
 
 | `subtype` | `board_store` 映射 | 2026-12-22 数量 | 代码前缀 | 样本 | 接入状态 |
 | --- | --- | --- | --- | --- | --- |
-| `0` | `industry`（行业板块） | `86` | `991` | `991002 工程咨询服务`、`991003 电力` | 待按需接入（扁平行业） |
+| `0` | `industry`（行业板块） | `86` | `991` | `991002 工程咨询服务`、`991003 电力` | **已接入（`source_block_id="subtype=0"`，扁平行业 `level=null`）** |
 | `1` | **`concept`（概念板块）** | **`429`** | **`993 / 994`** | `993075 次新股`、`993091 上海自贸`、`994714 自由贸易港` | **已接入（`source_block_id="subtype=1"`）** |
 | `2` | `region`（地域板块） | `31` | `992` | `992000 安徽`、`992001 北京` | 待按需接入 |
 | `3` | `style`（风格板块） | `67` | **`993 / 994 / 995`** | `993070 AH股`、`993072 ST股`、`993124 深成500`、`993751 百元股`、`993752 融资融券` | 待按需接入 |
@@ -150,6 +150,7 @@ erDiagram
         string name "板块名称"
         string display_name "展示名 可空"
         string parent_id "父节点ID 可空"
+        int level "行业层级 1/2/3 可空"
         string source_block_id "官方分类节点ID 可空"
         int member_count "发布时由边表回填"
         boolean is_active "是否有效"
@@ -193,6 +194,7 @@ erDiagram
 | `name` | `pl.Utf8` | 板块名称 |
 | `display_name` | `pl.Utf8` | 展示名称（可空） |
 | `parent_id` | `pl.Utf8` | 父级板块 ID（可空） |
+| `level` | `pl.Int8` | 行业树层级（`1`/`2`/`3`，概念及扁平行业为 `null`） |
 | `source_block_id` | `pl.Utf8` | 官方分类节点标识（iFinD 为 `081001109xxx`；中焯为 `subtype=1` 等；未命中官方节点时为 `null`） |
 | `member_count` | `pl.Int32` | 发布时根据去重后 `board_membership` 实际行数回填 |
 | `is_active` | `pl.Boolean` | 是否启用 |
@@ -257,7 +259,7 @@ iFinD 的 token 接入授权全仓**唯一收口**于 `app.plugins.ifind.credent
 sequenceDiagram
     participant Caller as 调用方 / 回补任务
     participant Col as ifind_board_collector
-    participant Cli as IfindClient
+    participant Cli as IFindClient
     participant API as iFinD QuantAPI
     participant Store as BoardStore
     participant FS as data/board_store/
@@ -309,7 +311,8 @@ sequenceDiagram
 
 | 入口函数 | 来源 | `origin_api` | 核心校验 |
 | --- | --- | --- | --- |
-| `publish_gxquotes_from_items` | 直接传入目录列表与 `{plate_code: members}` | `gxquotes_10005`（可覆盖） | 拒绝空目录、无有效 `plate_code` 或 0 行成分；`is_pit = (target_date == cn_today())`；`update_latest=True` |
+| `publish_gxquotes_from_items` | 直接传入概念目录列表与 `{plate_code: members}` | `gxquotes_10005`（可覆盖） | 拒绝空目录、无有效 `plate_code` 或 0 行成分；`is_pit = (target_date == cn_today())`；`update_latest=True` |
+| `publish_gxquotes_industry_from_items` | 直接传入行业目录列表（`subtype=0`）与 `{plate_code: members}` | `gxquotes_10005`（可覆盖） | 写入 `category="industry"`、`level=null`（扁平行业），通过 `replace_categories={"industry"}` 与概念分区互不覆盖 |
 | `sync_gxquotes_from_ext_parquet` | 读取 `data/ext_data/ext_gn_gx/part.parquet` | `gxquotes_ext_gn_gx_import` | 必填列 `symbol`、`所属中焯概念`、`概念代码`（可选 `股票简称`、`采集时间`）；按 `;` 拆分后若任一行名称与代码数量不等则整体拒绝导入 |
 
 两个入口最终均通过 `BoardStore.publish_provider_snapshot` 原子发布并受回归门禁保护。
@@ -354,7 +357,8 @@ flowchart TD
 | `GET /api/boards/providers` | 无 | `default_provider`、`providers[]`（含 `provider`、`is_default`、`sync_state`、`dates`） |
 | `GET /api/boards/aliases` | `board_id`、`mapping_scope`、`verify_status` | `total`、`rows[]` |
 | `GET /api/boards/diff` | `board_id_a`（必填）、`board_id_b`（必填）、`date` | `board_id_a`、`board_id_b`、`count_a`、`count_b`、`common_count`、`only_a_count`、`only_b_count`、`jaccard`、`only_a`、`only_b`、`common` |
-| `GET /api/boards/{provider}/catalog` | `category`（默认 `concept`，传 `all` 返回全部）、`date`、`q`、`include_inactive`（默认 `false`） | `provider`、`category`、`date`、`total`、`rows[]` |
+| `GET /api/boards/{provider}/catalog` | `category`（默认 `concept`，传 `all` 返回全部）、`date`、`level`（`1`/`2`/`3`，主要用于行业树）、`q`、`include_inactive`（默认 `false`） | `provider`、`category`、`date`、`total`、`rows[]` |
+| `GET /api/boards/{provider}/membership` | `category`（默认 `concept`，传 `all` 返回全部）、`date`、`level`（`1`/`2`/`3`） | `provider`、`category`、`date`、`total_boards`、`total_edges`、`boards[]`（含 `board_id`、`raw_code`、`name`、`source_block_id`、`level`、`parent_id`、`member_count`、`symbols[]`） |
 | `GET /api/boards/{provider}/members` | `board_id` 或 `raw_code`（二选一必填）、`category`（默认 `concept`）、`date` | `provider`、`board_id`、`date`、`total`、`symbols[]` |
 | `GET /api/boards/{provider}/stocks/{symbol}` | `category`（默认 `concept`，传 `all` 返回全部）、`date` | `provider`、`symbol`、`category`、`date`、`total`、`boards[]` |
 
@@ -378,9 +382,11 @@ flowchart TD
 
 | 数据源 / 表 | 分区数 / `latest` | 板块数 | 成分关系边 | 覆盖股票 | 备注 |
 | --- | --- | --- | --- | --- | --- |
-| `ifind` | 60 日概念 + `2026-12-21` 行业（`latest=2026-12-21`） | 777（`concept=390`、`industry=380` [L1:31/L2:90/L3:259]、`featured=2`、`index_sample=5`） | 88,863 | 5,583 / 5,583 | 概念 60 日回补零失败（`2,102,802` cells）+ 官方节点重标（`3,591` cells）+ 一/二/三级行业树（`28.24s`、`51,643` cells） |
+| `ifind` | 60 日概念（`2026-09-21` ~ `2026-12-21`）+ 30 日行业（`2026-11-10` ~ `2026-12-21`，`latest=2026-12-21`） | 777（`concept=390`、`industry=380` [L1:31/L2:90/L3:259]、`featured=2`、`index_sample=5`） | 88,863（单日截面） | 5,583 / 5,583 | 概念 60 日回补零失败（`2,102,802` cells）+ 官方节点重标（`3,591` cells）+ 一/二/三级行业树 30 交易日回补零失败 |
 | `gxquotes` | 2 日分区（`latest=2026-12-22`） | 515（`concept=429`、`industry=86`） | 51,917 | 5,667 | `10007` + `10005` 概念 `109.16s` + 行业 `20.66s`，零失败、零空板块 |
 | `alias_map` | 单文件 | 502 条候选 | — | — | `concept=324` + `industry=178`（仅候选，不自动合并成分） |
+
+> 2026-12-23 Windows 实机 CUA 验收（Run `51116315668`，安装包 `TSP-Setup-x64-0.4.4-3.exe`，`359d36f5`）：覆盖安装、`GET /health`、空态/有数据态 API 与边界校验（11 + 6 + 12 项）、概念/行业板块 UI 切换器（`iFinD` L1/L2/L3 与 `GXQuotes` 扁平禁用 L1/L3）及重启持久化（响应体 SHA-256 字节级一致）全部通过。注：无行情快照（`等待行情`）时 `leaderScore` 缺省回退 `0` 会显示占位分 `6`/`17`/`9`，属非阻断 UI 优化项。
 
 以上全部落盘占用约 `18.86 MB`（`data/board_store/`，已被 `.gitignore` 忽略）。
 
@@ -448,8 +454,9 @@ PYTHONPATH=backend pytest -q \
 
 - [board_store.py](../../backend/app/services/board_store.py)：三表 Schema、门禁发布、不可变索引缓存、别名候选与跨源对比。
 - [client.py](../../backend/app/plugins/ifind/client.py) & [credentials.py](../../backend/app/plugins/ifind/credentials.py)：全仓唯一 iFinD HTTP 客户端与 `refresh_token` 授权入口（`IFIND_API_KEY` / `secrets_store["ifind_api_key"]`）。
-- [ifind_board_collector.py](../../backend/app/services/ifind_board_collector.py)：`.TI` 概念目录/成分采集与 60 交易日幂等回补。
-- [gxquotes_board_adapter.py](../../backend/app/services/gxquotes_board_adapter.py)：中焯概念数据适配器与 `ext_gn_gx` 导入。
-- [boards.py](../../backend/app/api/boards.py)：`/api/boards` 只读路由。
+- [ifind_board_collector.py](../../backend/app/services/ifind_board_collector.py)：`.TI` 概念与 L1/L2/L3 行业树目录/成分采集及幂等回补（`collect_ifind_concept_snapshot`、`backfill_ifind_concepts`、`collect_ifind_industry_snapshot`、`backfill_ifind_industries`）。
+- [gxquotes_board_adapter.py](../../backend/app/services/gxquotes_board_adapter.py)：中焯概念/行业数据适配器（`publish_gxquotes_from_items`、`publish_gxquotes_industry_from_items`）与 `ext_gn_gx` 导入。
+- [boards.py](../../backend/app/api/boards.py)：`/api/boards` 只读路由（含 `/membership` 与 `level` 层级过滤）。
+- 前端页面：[concept-analysis/Page.tsx](../../frontend/src/custom/concept-analysis/Page.tsx) · [industry-analysis/Page.tsx](../../frontend/src/custom/industry-analysis/Page.tsx)（接入 `iFinD` / `中焯 GXQuotes` 切换与行业层级控制）。
 - [rps_rotation.py](../../backend/app/services/rps_rotation.py)：默认读 `board_store` 并在为空时回退 `ext_data`。
 - 单元测试：[test_board_store.py](../../backend/tests/test_board_store.py) · [test_ifind_board_collector.py](../../backend/tests/test_ifind_board_collector.py) · [test_gxquotes_board_adapter.py](../../backend/tests/test_gxquotes_board_adapter.py) · [test_boards_api.py](../../backend/tests/test_boards_api.py)。

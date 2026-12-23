@@ -246,14 +246,14 @@ BaoStock 的 `adj_factor` 适用于沪深 A 股。匿名只读查询 `query_adju
 
 | ID | 数据需求 | 当前实现与输出 | 接入边界 |
 | --- | --- | --- | --- |
-| X01 | 板块目录 | GXQuotes `get_board_catalog(category)`；iFinD `ifind.boards` 采集器生成同花顺二级行业/概念目录 | GXQuotes 类别为 `industry/concept/region/style`；不同供应商分类体系不保证等价 |
-| X02 | 板块成分 | GXQuotes `get_board_members(category, code)`；iFinD `data_pool` 目录逐板块成员 | 验证完整成员快照、退板/空板及页间变化；不能只追加而不移除旧成员 |
-| X03 | 个股所属板块 | GXQuotes `get_stock_boards(symbols)`；iFinD 采集器反转为股票→板块名称列表 | 保留来源、类别和代码；显示名称不能作为跨供应商唯一 ID |
+| X01 | 板块目录 | `BoardStore`（`data/board_store/`）：iFinD 官方节点（`081001109008` 概念、`081001109001*` L1/L2/L3 行业）与 GXQuotes `subtype=0/1`（扁平行业/概念） | 不同供应商分类体系不保证等价，按 `provider` 物理隔离 |
+| X02 | 板块成分 | `ifind_board_collector`（`THS_BD`）与 `gxquotes_board_adapter`（`10005`）通过 `publish_provider_snapshot` 整批原子发布 | 带目录数与覆盖率回归门禁；历史回补禁用 `data_pool(001042_XXXXXX, hist_date)` |
+| X03 | 个股所属板块 | `BoardStore.get_stock_boards` / `GET /api/boards/{provider}/stocks/{symbol}` 零正则反向索引 | 保留来源、类别和 `board_id`（`provider:category:raw_code`）；同名禁止自动合并 |
 | X04 | 交易日历 | BaoStock/iFinD `trading_days(start, end)` 与 `trading_day_on(day)`，`trading_day` 专用服务消费 | 未纳入通用矩阵；覆盖范围外返回未知，不能从“无 K 线”推断休市 |
 | X05 | 龙虎榜、集合竞价基准 | AKShare 日榜专题；旧竞价基准仍关闭 | 总榜、机构榜、营业部榜已接通；独立于通用行情路由 |
 | X06 | 资金流、排行等其他扩展表 | 通用扩展数据配置与拉取机制可承接 | 按具体导入配置确认字段和来源；不是已注册的统一行情能力，也不能据此声称已接入全部专题数据 |
 
-板块现状：内置概念/行业预设位于 [ext_presets.py](../../backend/app/services/ext_presets.py)，出厂绑定 `ifind.boards` 采集器（[boards.py](../../backend/app/plugins/ifind/boards.py)），按股票目录生成同花顺二级行业与概念指数标签，复用扩展表五列、调度和整批替换；旧 fuyao HTTP 配方仅保留指纹用于存量迁移，不再发起请求。GXQuotes 的三个板块方法也已实现，但尚无通用矩阵项、自动刷新和发布任务；仅安装插件不会替换现有板块表。
+板块现状：已全面迁移至三表规范化存储 [board_store.py](../../backend/app/services/board_store.py)（`data/board_store/`），由 [ifind_board_collector.py](../../backend/app/services/ifind_board_collector.py) 与 [gxquotes_board_adapter.py](../../backend/app/services/gxquotes_board_adapter.py) 写入，经 `/api/boards/*` 对外查询；原出厂预设 `ext_presets.py`（`ext_gn_ths` / `ext_hy_ths`）与 `ifind.boards` 采集器已于 `555d11fd` 彻底退场删除，完整架构与规范见 [多源板块-股票统一存储](../architecture/multi-source-board-store.md)。
 
 GXQuotes 板块身份使用 `gxquotes:<category>:<code>` 和原生市场信息，不能伪装为 `.SH/.SZ` 普通证券。后续接入其他源时，先约定身份映射与快照发布，再接入页面和策略。详细字段见 [板块目录](gxquotes/board-catalog.md)、[成分](gxquotes/board-members.md)、[反向关系](gxquotes/stock-board-relations.md)。
 

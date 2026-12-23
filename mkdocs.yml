@@ -159,6 +159,7 @@ nav:
       - "GXQuotes 概念数据交付记录": validation/gxquotes-concept-data.md
       - "龙虎榜与竞价专题状态": validation/gxquotes-market-recap.md
       - "GXQuotes 实施与验证记录": validation/gxquotes-provider.md
+      - "Windows CUA 云桌面测试环境与基线数据规范": validation/windows-cua-baseline.md
 theme:
   name: material
   language: zh

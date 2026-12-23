@@ -12,3 +12,4 @@
 - [GXQuotes 概念数据交付记录](gxquotes-concept-data.md)
 - [龙虎榜与竞价专题状态](gxquotes-market-recap.md)
 - [GXQuotes 实施与验证记录](gxquotes-provider.md)
+- [Windows CUA 云桌面测试环境与基线数据规范](windows-cua-baseline.md)

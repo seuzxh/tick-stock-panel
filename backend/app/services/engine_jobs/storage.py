@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
+from tivelo_backtest.archives import archive_io_path
 from tivelo_contracts.base import canonical_bytes
 
 from .models import JobPlan, stages
@@ -28,7 +29,7 @@ def now():
 class JobStore:
     def __init__(self, data_dir):
         self.data_dir = Path(data_dir).resolve()
-        self.root = self.data_dir
+        self.root = archive_io_path(self.data_dir)
         for name in ("research", "engine"):
             self.root /= name
             if self.root.is_symlink():

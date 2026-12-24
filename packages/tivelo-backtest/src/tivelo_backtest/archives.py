@@ -196,6 +196,22 @@ def calculate_metrics(lock: RunLock, result: BacktestResult) -> RunMetrics:
         )
 
 
+def _windows_extended_path(path: str) -> str:
+    if path.startswith(("\\\\?\\", "\\\\.\\")):
+        return path
+    if path.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + path[2:]
+    return "\\\\?\\" + path
+
+
+def archive_io_path(directory: str | Path) -> Path:
+    """Use extended paths for nested archive I/O without resolving the final symlink."""
+    path = Path(directory).expanduser().absolute()
+    if os.name == "nt":
+        return Path(_windows_extended_path(os.path.abspath(path)))
+    return path
+
+
 def _sync_directory(path):
     if os.name != "nt":
         descriptor = os.open(path, os.O_RDONLY)
@@ -323,7 +339,7 @@ def _definition_inventory(root, strategy, dependencies, inventory):
 
 def inspect_archive(directory, *, result=False):
     """Verify all declared files without importing archived strategy or market code."""
-    root = Path(directory).expanduser().absolute()
+    root = archive_io_path(directory)
     model = ResultArchive if result else RunArchive
     try:
         manifest = model.model_validate_json(_read(root, "manifest.json"))
@@ -455,7 +471,7 @@ def _publish_archive(
     lock, definitions, destination, result=None, observer=None, *, expected_archive=None
 ):
     lock = RunLock.model_validate_json(canonical_bytes(lock))
-    requested = Path(destination).expanduser().absolute()
+    requested = archive_io_path(destination)
     target = requested.parent.resolve() / requested.name
     try:
         _cancel(observer)
@@ -537,7 +553,7 @@ def publish_result(
 
 def _read_archive_inputs(directory, *, result=False):
     manifest, lock = inspect_archive(directory, result=result)
-    root = Path(directory).expanduser().absolute()
+    root = archive_io_path(directory)
     definitions = DefinitionLoader(root / "definitions").inspect(
         root / "definitions" / lock.contents.spec.strategy.sha256,
         expected=lock.contents.spec.strategy,
@@ -572,7 +588,7 @@ def read_result_inputs(directory) -> tuple[ResultArchive, RunLock, CheckedDefini
 
 def read_result(directory) -> tuple[RunLock, BacktestResult, RunMetrics]:
     manifest, lock = inspect_archive(directory, result=True)
-    root = Path(directory).expanduser().absolute()
+    root = archive_io_path(directory)
     try:
         summary = ResultSummary.model_validate_json(_read(root, "summary.json"))
         metrics = RunMetrics.model_validate_json(_read(root, "metrics.json"))

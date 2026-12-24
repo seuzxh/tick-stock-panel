@@ -1,7 +1,6 @@
 """Read and verify study results without executing archived definitions or rules."""
 
 from datetime import timedelta
-from pathlib import Path
 
 from tivelo_contracts.artifacts import ResultArchive
 from tivelo_contracts.base import fingerprint
@@ -9,13 +8,20 @@ from tivelo_contracts.definitions import DefinitionBundle
 from tivelo_contracts.errors import ErrorCode, TiveloError
 from tivelo_contracts.execution import RunLock
 
-from .archives import MAX_ARCHIVE_BYTES, _definition_inventory, _read, _record, read_result
+from .archives import (
+    MAX_ARCHIVE_BYTES,
+    _definition_inventory,
+    _read,
+    _record,
+    archive_io_path,
+    read_result,
+)
 from .controlled import ControlledProgram
 from .study_models import StudyArchive, StudyCandidate, StudyPlan, StudyReport
 
 
 def inspect_study(directory):
-    root = Path(directory).expanduser().absolute()
+    root = archive_io_path(directory)
     try:
         manifest = StudyArchive.model_validate_json(_read(root, "manifest.json"))
         if sum(item.size_bytes for item in manifest.contents.files) > MAX_ARCHIVE_BYTES:
@@ -38,7 +44,7 @@ def read_study(directory):
         select_winner,
     )
 
-    root = Path(directory).expanduser().absolute()
+    root = archive_io_path(directory)
     manifest = inspect_study(root)
     try:
         base = RunLock.model_validate_json(_read(root, "run-lock.json"))

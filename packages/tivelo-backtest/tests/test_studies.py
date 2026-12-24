@@ -8,7 +8,7 @@ from test_daily import Rules, bar, case, opening
 from tivelo_contracts.base import canonical_bytes
 from tivelo_contracts.errors import ErrorCode, TiveloError
 
-from tivelo_backtest.archives import read_result
+from tivelo_backtest.archives import archive_io_path, read_result
 from tivelo_backtest.studies import evaluate_study, prepare_study, select_winner, trial_lock
 from tivelo_backtest.study_archives import read_study
 from tivelo_backtest.study_models import (
@@ -86,6 +86,15 @@ def execute(tmp_path, *, walk=False, test_close="10", req=None, observer=None):
         observer=observer,
     )
     return manifest, *read_study(output)[1:], (rules, lock, reader, definitions, output)
+
+
+def test_nested_study_archive_round_trip_beyond_windows_path_limit(tmp_path):
+    directory = tmp_path / ("research-" * 10)
+    directory.mkdir()
+    manifest, _, report, (_, _, _, _, output) = execute(directory)
+    trial = report.windows[0].training[0]
+    assert any(len(str(output / item.path)) > 260 for item in manifest.contents.files)
+    assert read_result(output / trial.path)[2] == trial.metrics
 
 
 def test_grid_selects_and_archives_exact_reference_trials(tmp_path):
@@ -515,7 +524,7 @@ def test_study_commit_boundary_preserves_success_only_after_marker(
     destination = tmp_path / "study"
 
     def link(source, target, *args, **kwargs):
-        if target == destination / "manifest.json":
+        if target == archive_io_path(destination) / "manifest.json":
             if after_commit:
                 original(source, target, *args, **kwargs)
             raise KeyboardInterrupt()

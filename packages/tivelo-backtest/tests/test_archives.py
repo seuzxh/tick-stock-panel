@@ -15,6 +15,7 @@ from tivelo_contracts.errors import ErrorCode, TiveloError
 from tivelo_contracts.execution import RunLock, RunLockContents
 
 from tivelo_backtest.archives import (
+    archive_io_path,
     publish_result,
     publish_run,
     read_result,
@@ -22,6 +23,21 @@ from tivelo_backtest.archives import (
     read_run,
 )
 from tivelo_backtest.definitions import DefinitionLoader, seal_definition
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        (r"C:\data", r"\\?\C:\data"),
+        (r"\\server\share\data", r"\\?\UNC\server\share\data"),
+        (r"\\?\C:\data", r"\\?\C:\data"),
+        (r"\\?\UNC\server\share\data", r"\\?\UNC\server\share\data"),
+    ],
+)
+def test_windows_archive_path_prefix(path, expected):
+    from tivelo_backtest.archives import _windows_extended_path
+
+    assert _windows_extended_path(path) == expected
 
 
 def inputs(tmp_path):
@@ -84,7 +100,7 @@ def test_result_archive_accepts_different_path_and_handle_ctime(tmp_path, monkey
 
     def stat_with_creation_time(path, *args, **kwargs):
         info = original_stat(path, *args, **kwargs)
-        if path != output / "orders.parquet":
+        if path != archive_io_path(output) / "orders.parquet":
             return info
         # Windows Python 3.12 can return creation time for stat(path)
         # and metadata change time for fstat(fd).

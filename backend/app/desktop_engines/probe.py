@@ -109,6 +109,14 @@ def synthetic_inputs(root, fixture):
     return snapshot, request_data
 
 
+def _check_directory():
+    from tivelo_backtest.archives import archive_io_path
+
+    # TemporaryDirectory must also remove the deepest published files on Windows.
+    parent = archive_io_path(tempfile.gettempdir())
+    return tempfile.TemporaryDirectory(prefix="tivelo-engine-check-", dir=parent)
+
+
 def run(fixture, expected, paths, dependencies):
     # A frozen fallback import must never pass as the candidate wheel.
     import tivelo_backtest
@@ -133,7 +141,7 @@ def run(fixture, expected, paths, dependencies):
     }:
         raise ValueError("候选引擎的依赖超出认证运行环境")
     results = {}
-    with tempfile.TemporaryDirectory(prefix="tivelo-engine-check-") as temporary:
+    with _check_directory() as temporary:
         root = Path(temporary)
         snapshot, request_data = synthetic_inputs(root, fixture)
         portable, definition = root / "snapshot", root / "definition"

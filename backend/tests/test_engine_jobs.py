@@ -492,7 +492,7 @@ def test_api_schema_submission_reports_errors_and_missing_service(make_manager, 
     from io import BytesIO
     from zipfile import ZipFile
 
-    from tivelo_backtest.archives import read_result
+    from tivelo_backtest.archives import archive_io_path, read_result
     from tivelo_backtest.study_archives import read_study
 
     from app.services.engine_jobs import result_export
@@ -554,7 +554,7 @@ def test_api_schema_submission_reports_errors_and_missing_service(make_manager, 
                 "report.json", "output/manifest.json",
                 *(f"output/{file['path']}" for file in manifest["contents"]["files"]),
             }
-            downloaded.extractall(destination)
+            downloaded.extractall(archive_io_path(destination))
         assert read(destination / "output") == read(archive)
 
     exported = tmp_path / "downloads/first/output"

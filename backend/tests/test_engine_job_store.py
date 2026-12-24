@@ -30,6 +30,29 @@ def plan(*, key="manual-1", nodes=None):
     )
 
 
+def test_deep_attempt_definition_round_trip_and_cleanup(tmp_path, monkeypatch):
+    import tempfile
+    from pathlib import Path
+
+    from app.desktop_engines.probe import _check_directory
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    with _check_directory() as temporary:
+        root = Path(temporary)
+        store = JobStore(tmp_path / root.name / ("workbench-" * 3))
+        locked = plan()
+        store.create(locked)
+        attempt = store.attempt_directory(locked.plan_id, "one.execute", 1)
+        definition = attempt / "output" / "definitions" / ("a" * 64) / "definition.json"
+        assert len(str(definition)) > 260
+        definition.parent.mkdir(parents=True)
+        definition.write_bytes(b"{}")
+        relative = definition.relative_to(store.root).as_posix()
+        assert relative.startswith(f"jobs/{locked.plan_id}/one.execute/1/")
+        assert JobStore(store.data_dir).path(relative).read_bytes() == b"{}"
+    assert not root.exists()
+
+
 def test_request_dag_and_path_validation():
     for nodes in (
         (ResearchNode(node_id="one", run="run", snapshot="snapshot", depends_on=("missing",)),),

@@ -34,6 +34,7 @@ from .archives import (
     _record,
     _write,
     _write_inputs,
+    archive_io_path,
     calculate_metrics,
     publish_result,
     read_run,
@@ -365,7 +366,7 @@ def _evaluate_prepared(
     _expected_archive_id=None,
 ):
     request = plan.request
-    requested = Path(destination).expanduser().absolute()
+    requested = archive_io_path(destination)
     target = requested.parent.resolve() / requested.name
     from .study_archives import inspect_study, read_study
 
@@ -521,7 +522,7 @@ def replay_study(*, archive, snapshot, destination, observer=None, extension_run
 
     _cancel(observer)
     manifest, plan, _ = read_study(archive)
-    root = Path(archive).expanduser().absolute()
+    root = archive_io_path(archive)
     base = RunLock.model_validate_json(_read(root, "run-lock.json"))
     definitions = DefinitionLoader(root / "definitions").inspect(
         root / "definitions" / base.contents.spec.strategy.sha256,

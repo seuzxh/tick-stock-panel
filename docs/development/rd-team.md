@@ -4,6 +4,8 @@
 `.agents/tsp-team.toml` 读取 Agent 和模型，按 `roles` 下的角色 ID 查找
 `.codex/agents/<角色 ID>.toml` 的 `developer_instructions`。权限与工具由宿主提供。
 
+`.agents/tsp-team.toml` 和 `scripts/agy-trae` 由本地工作区提供。新检出仓库时先检查这些文件是否存在。缺少清单时报告无法按清单派发，缺少脚本时无法使用下述 agy 备用启动命令。
+
 ## 模型与备用渠道
 
 | 角色 | Agent | 主模型 | 备用模型 |

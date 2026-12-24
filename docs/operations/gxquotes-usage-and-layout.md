@@ -64,9 +64,11 @@ flowchart LR
 | `full_minute` | `get_intraday_batch` / `get_intraday_latest` | 股票当日修复与最新窗口；ETF/指数未纳入全市场自动归档 |
 | `depth5` | `get_depth_batch` | 前五档，数量为手 |
 | `trade_detail` | `get_trade_details` | 当日 L1 聚合成交，量为股，非 Level-2 逐笔 |
-| 可选板块方法 | `get_board_catalog` / `get_board_members` / `get_stock_boards` | 不属于通用能力矩阵，需调用方和完整快照发布流程 |
+| 可选板块方法 | `get_board_catalog` / `get_board_members` / `get_stock_boards` | 独立于通用能力矩阵，风格展示按需读取目录 |
 
-复权因子与财务走独立插件。GXQuotes 的板块接口需要调用方显式发布完整快照；详见[概念数据说明](../validation/gxquotes-concept-data.md)。
+复权因子与财务走独立插件。将实时源设为 GXQuotes 后，在指数页打开「风格浏览」，或在「管理展示」中搜索、勾选并保存。侧栏与当期看板共用当前浏览器的选择，默认显示四个核心指数。新风格需手动加入。风格板块只提供当前快照，无需先同步成分。
+
+概念和行业成分需要调用方显式发布完整快照，详见[概念数据说明](../validation/gxquotes-concept-data.md)。
 
 ## 旧工作台升级与迁移
 

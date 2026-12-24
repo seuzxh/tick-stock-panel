@@ -55,6 +55,8 @@ Inno Setup 将整个程序目录制作成单个安装器。用户运行安装器
 
 `DATA_DIR` 可以覆盖默认路径。桌面引擎工作区迁移后，活动数据也可能位于原根目录的 `tivelo-desktop/workspaces/<编号>/data/`。位置依据：[config.py](../../../backend/app/config.py)、[安装器](../../../packaging/tsp.iss)、[工作区选择](../../../backend/app/desktop_engines/workspaces.py)。
 
+Windows 上，研究归档读写、引擎任务存储和桌面引擎自检临时目录通过 `archive_io_path` 使用扩展长度路径，支持本地盘和 UNC 共享路径。配置 `DATA_DIR` 时仍填写普通路径。此处理不改变归档格式，也不要求迁移已有数据。
+
 ## DuckDB、缓存和研究数据分别在哪
 
 以下路径通常相对于**当前活动的 `DATA_DIR`**，列出主要对象而非完整目录清单；桌面设备身份账本的例外见表后说明。

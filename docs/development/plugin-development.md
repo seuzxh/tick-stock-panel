@@ -252,6 +252,10 @@ class MyProvider:
         返回 error 字段并保持当前路由不可用，不跨源请求。"""
 ```
 
+声明 `realtime` 的插件可为风格展示实现 `get_board_catalog("style")`，一次返回完整列表。每行包含唯一的 `board_id`（`provider:style:六位代码`）、六位字符串 `code`、非空 `name` 和有限小数比例 `change_pct`（`0.02` 表示 2%）。可选的 `leader_symbol` 使用交易所后缀，缺失时与 `leader_name` 一样可传 `null`。
+
+空列表表示成功清空。缺少方法或抛出 `NotImplementedError` 表示不支持。返回 `None`、行校验失败或其他异常表示整批失败。当前浏览器展示偏好只识别 `gxquotes:style:六位代码`。其他来源须保留自己的命名空间，接入展示前同步扩展前端校验。详见[板块目录](gxquotes/board-catalog.md)。
+
 指数与 ETF 清单读取独立的 `instruments_data_provider`，不跟随日 K 来源。
 当前选中的目录源必须声明 `instruments`，否则同步报不可用且不请求其他源。
 `get_instruments("index"/"etf")` 返回完整、当前的名册快照。
@@ -489,7 +493,7 @@ uv run --extra dev python -m ruff check app/plugins/<your_plugin>/ tests/test_<y
   - 仅内置 iFinD 被选作可用的 `adj_factor` 来源时，数据页开放单股年度分红送配明细。`get_factor_details(symbol, year)` 查询已结束报告期及该配股年度的实施记录，不是按除权日枚举。先预览、再确认，仅补齐与本地价格因子匹配的空值，不修改价格和台账。常规定时同步不调用明细接口。[明细数据契约和验证](ifind-factor-evidence.md)
   - 内置研究引擎可通过 `tsp_factors` 使用同一 af2 价格链，独立记录 `ifind.cn.af2-price.*` 定义、观察时间与最新重建知识口径；不生成公司行为或历史版本。同名外部插件不能使用这条内置适配器。
   - 财务提供三表和最新指标；利息按报告期报表格式分流，BPS 由同一交易日不复权收盘价/PB(MRQ) 推导并记录 `bps_valuation_date`。`shares` 返回空以保留已有股本数据，普通报告不是完整 PIT；账户拒绝会停止本轮后续批次和表扫描。
-  - `ifind.boards` 扩展采集器提供同花顺二级行业与概念指数标签，参数 `board_type` 为 `industry` 或 `concept`。它复用现有扩展表五列、调度和整批替换，不将开发搜索接口用于生产；旧预设是否迁移由独立迁移预览处理。
+  - iFinD 概念与行业成分通过 `ifind_board_collector` 发布到 [BoardStore](../architecture/multi-source-board-store.md)。
   - 离线迁移入口 `app.services.ifind_migration` 只接受确认后的 revision，备份相关偏好和扩展配置，支持幂等重放与失败恢复。它不会重写历史研究、行情快照或隐式来源，也不替代实际部署的迁移授权。
   - 以 `ths_listed_date_stock` 验证上市边界，日历取得交易日及前锚，仅将 `ths_af2_stock` 相邻累计值变化换成三列事件比。上市前明确不适用或完整稳定序列可以为空；上市后的覆盖或权限不足明确失败，`start_time=None` 不缩成最近五年。所有批次通过后才返回供既有同步层一次发布。
 - **`backend/app/plugins/tdxquant/`** — 通达信量化数据服务(runtime: python; `tdxaidata` 已是后端默认依赖, ctypes 包装的私有 TCP 协议, wheel 自带跨平台原生库)

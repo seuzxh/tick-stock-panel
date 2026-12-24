@@ -156,6 +156,7 @@ BaoStock 的 `adj_factor` 适用于沪深 A 股。匿名只读查询 `query_adju
 | 历史分钟 | `get_minute/iter_minute(symbols, start_time, end_time, asset_type="stock", freq="1m", on_chunk_done=None)` → 表/帧迭代器 | 回调为 `(cur,total)`；取消异常透传；支持频率和最早覆盖日期由来源明确声明 |
 | 全市场快照 | get_realtime() → list[dict] | 每条记录包含证券代码、价格、成交量和行情时间，禁止覆盖未返回的标的 |
 | 按码快照补拉 | `get_realtime_symbols(symbols, *, asset_type="stock")` → `list[dict] \| None` | 可选；供自选和详情中全市场快照未覆盖的股票/ETF |
+| 风格板块快照 | `get_board_catalog("style")` → 完整列表 | 工作台内部 `GET /api/intraday/style-indices` 按需读取当前实时源。GXQuotes 使用 `10007`、市场 44、`subtype=3`，仅展示当前快照 |
 | 指数快照补拉 | `get_realtime_indices(symbols)` → `list[dict] \| None` | 可选；复用 `realtime` 来源，不是第十项独立路由；按调用方传入列表拉取，不写死四只指数 |
 | 当日分钟修复 | `get_intraday_batch(symbols, count=300, asset_type="stock")` → Polars 表 | 当前服务兼容回退到同源 `get_minute` 的当日窗口；新源优先实现批量接口 |
 | 当日分钟增量 | `get_intraday_latest(symbols=None, count=3)` → Polars 表 | 可选；未实现时服务采用仅修复轮并提高间隔下限，不能承诺相同刷新能力 |

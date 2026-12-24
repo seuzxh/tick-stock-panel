@@ -5,7 +5,7 @@
  * 只有管线进度等非 SSE 数据才用 refetchInterval。
  */
 import { useQuery, type QueryClient } from '@tanstack/react-query'
-import { api } from './api'
+import { api, type StyleIndicesResponse } from './api'
 import { QK } from './queryKeys'
 
 // ===== 全局共享 =====
@@ -19,6 +19,10 @@ export function useCapabilities() {
 }
 
 export function invalidateMarketQueries(client: QueryClient) {
+  void client.cancelQueries({ queryKey: ['style-indices'] })
+  void client.cancelQueries({ queryKey: QK.indexQuotes })
+  client.removeQueries({ queryKey: ['style-indices'] })
+  client.removeQueries({ queryKey: QK.indexQuotes })
   for (const queryKey of [QK.dataSources, QK.capabilityMatrix, QK.preferences, QK.capabilities, QK.quoteStatus]) {
     void client.invalidateQueries({ queryKey })
   }
@@ -51,6 +55,28 @@ export function useDailyIntegrity(opts?: { poll?: boolean }) {
     staleTime: 10_000,
     refetchInterval: opts?.poll ? 30_000 : false,
   })
+}
+
+/** 风格指数 — 只在有展示或管理需求时挂载共享查询，不按卡片拆分请求。 */
+export function useStyleIndices(enabled: boolean) {
+  const { data: preferences, isSuccess: preferencesReady } = usePreferences()
+  const provider = preferences?.realtime_data_provider ?? ''
+  const query = useQuery({
+    queryKey: QK.styleIndices(provider),
+    queryFn: api.styleIndices,
+    enabled: enabled && preferencesReady,
+    refetchInterval: enabled && preferencesReady ? 15_000 : false,
+    refetchIntervalInBackground: false,
+    retry: false,
+  })
+  return {
+    ...query,
+    data: query.data && query.isError ? {
+      ...query.data,
+      status: 'stale',
+      message: '网络刷新失败，展示上次成功快照',
+    } satisfies StyleIndicesResponse : query.data,
+  }
 }
 
 /** 用户偏好 — Layout / Data / Intraday 共用 */

@@ -17,9 +17,10 @@ import { SealedBadge } from '@/components/SealedBadge'
 import { scoreColor, fmtPrice, fmtStockPct, pctClass, compactCount, SectionTitle, MiniMetric, KpiCell, StockNameButton } from './shared'
 import { EmotionScoreConfigDialog } from './EmotionScoreConfigDialog'
 import {
-  IndexTicker, BreadthBar, DistributionBars, EmotionRadar, LadderMini, StockList, HotRankCard, MonitorWidget,
+  BreadthBar, DistributionBars, EmotionRadar, LadderMini, StockList, HotRankCard, MonitorWidget,
   stockListNav, rankNav,
 } from './widgets'
+import { SelectedIndexList } from '@/components/SelectedIndexList'
 import type { DashboardItem, WidgetType } from './layout'
 import { ExternalLinkWidget } from './ExternalLinkWidget'
 
@@ -36,6 +37,8 @@ export interface WidgetCtx {
   openStock: (source: DashboardPreviewSource, symbol: string, name?: string, navList?: NavItem[]) => void
   openDimension: (t: DimensionMembersTarget) => void
   openAlert: (ev: AlertEvent, navList?: NavItem[]) => void
+  openIndexManager: () => void
+  isHistorical: boolean
 }
 
 export type DashboardPreviewSource = 'gain' | 'loss' | 'amount' | 'active' | 'concept' | 'industry' | 'alert' | 'highest-streak' | 'ladder'
@@ -205,9 +208,11 @@ export const WIDGET_DEFS: WidgetDef[] = [
   {
     id: 'indices', label: '指数行情', icon: Gauge, minW: 4, minH: 2, defW: 12, defH: 2,
     render: ctx => (
-      <div className="grid h-full grid-cols-2 gap-1 md:grid-cols-4">
-        {ctx.data.indices.map(item => <IndexTicker key={item.symbol} item={item} />)}
-      </div>
+      <SelectedIndexList
+        coreRows={ctx.data.indices}
+        historical={ctx.isHistorical}
+        onManage={ctx.openIndexManager}
+      />
     ),
   },
   {

@@ -23,7 +23,7 @@ import { QK } from '@/lib/queryKeys'
 import { useChartTheme } from '@/lib/theme'
 import { cn } from '@/lib/cn'
 import { toast } from '@/components/Toast'
-import { CORE_INDEXES } from '@/components/Layout'
+import { CORE_INDEXES } from '@/lib/indexDisplay'
 
 const FLOW_LS_PREFIX = 'sector_rotation_flow_'
 const INDEX_LS_PREFIX = 'sector_rotation_index_'

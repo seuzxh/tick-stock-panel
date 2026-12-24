@@ -1013,7 +1013,6 @@ SSE_REFRESH_PAGES_DEFAULT = {
 
 
 # ===== 盘中实时行情范围 (独立于盘后管道范围) =====
-# 指数不在其中: 展示层固定核心四只 (app.services.index_const), 不开放配置。
 
 
 def get_realtime_pull_stock() -> bool:

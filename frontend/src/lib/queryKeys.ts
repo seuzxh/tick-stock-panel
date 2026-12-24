@@ -65,6 +65,7 @@ export const QK = {
   quoteInterval:  ['quote-interval'] as const,
   overviewMarket: (asOf?: string) => ['overview-market', asOf ?? 'latest'] as const,
   indexQuotes:    ['index-quotes'] as const,
+  styleIndices:   (provider?: string) => ['style-indices', provider ?? ''] as const,
 
   // Watchlist
   watchlist:            ['watchlist'] as const,

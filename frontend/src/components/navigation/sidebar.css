@@ -351,9 +351,16 @@ html.dark :is(.tsp-sidebar, .tsp-nav-flyout, .tsp-sidebar-trigger) {
   margin-top: 6px;
 }
 
+.tsp-sidebar-index-scroll {
+  max-height: 13.5rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
 .tsp-sidebar-index {
   display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr) minmax(0, 0.85fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
   min-width: 0;
   min-height: 27px;
   align-items: center;

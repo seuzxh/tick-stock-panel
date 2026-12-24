@@ -19,6 +19,15 @@
 - 运行策略回测或引擎研究，先核对 [回测证据](docs/validation/backtest-evidence.md) 与 [引擎研究](docs/development/engine-platform/workbench-research-jobs.md)。配置、包版本和验收结果按目标部署实际返回值记录。
 - 执行 Windows 安装包或 CUA 云桌面实机验收，先读 [Windows CUA 云桌面测试环境与基线数据规范](docs/validation/windows-cua-baseline.md) 并使用仓库内的 [`tsp-windows-cua`](.agents/skills/tsp-windows-cua/SKILL.md) 技能（遵守「一项目一包校验 SHA-256」、规范安装至 `D:\TSP` / `C:\TSP`、`scripts/cua_tsp_env.ps1` 管理 `C:\TSP_QA\baseline_data` 与 Junction 隔离 `DATA_DIR`、严禁公网上传行情/板块数据或凭据、结束必做清理/释放/关机二次确认 `vm_state: "stopped"`）。
 
+## TSP 研发小组
+
+按小组流程或指定小组角色执行任务时，主控先读取当前工作区的
+`.agents/tsp-team.toml` 和[研发小组说明](docs/development/rd-team.md)，
+按角色 ID 加载 `.codex/agents/<角色 ID>.toml` 中的职责。
+派发时显式选择清单中的 Agent 和模型。仅在主模型额度耗尽或服务不可用时，
+允许同一 Agent 使用该角色唯一的 Trae CN 备用模型。主控不降级。
+无法按清单执行时说明原因，不静默继承其他模型或修改全局配置。
+
 ## 架构参考与评审
 
 用户要求技术方案依据、架构 review 或上游兼容性评估时，使用仓库内的

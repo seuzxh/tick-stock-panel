@@ -1,6 +1,10 @@
 # 板块目录接口
 
-Provider 扩展方法 `get_board_catalog(category)` 通过 TZT Action 10007 获取市场 44 的四类板块指数目录。该方法当前不属于 TSP 通用能力矩阵；宿主没有通用板块调度器、缓存发布器或页面自动调用它，业务方必须显式调用并自行接入发布链路。
+Provider 扩展方法 `get_board_catalog(category)` 通过 TZT Action 10007 获取市场 44 的四类板块指数目录。该方法为可选能力。指数展示通过 `GET /api/intraday/style-indices` 按需调用当前实时源的 `get_board_catalog("style")`，不跨源补拉。
+
+这是工作台内部接口，未加入 Tier A 开放清单，外部 Token 访问返回 403。前台有风格展示或管理需求时，每 15 秒刷新共享查询。普通行情的 `quotes_updated` 事件不触发风格目录重拉。后端按来源缓存完整快照 5 秒。
+
+响应包含 `rows`、`status` 和 `message`。`change_pct` 是小数比例，`0.0123` 表示 `1.23%`。`ok` 表示读取成功，`unsupported` 表示来源不支持，`error` 表示读取失败且无可用快照，`stale` 表示读取失败并返回同源旧快照。空值不能当作零涨跌幅。
 
 ## 证据与出处
 
@@ -81,4 +85,4 @@ GET {KLINE_API_BASE_URL}/reqxml?Action=10007&market=44&subtype=0&routemarkets=44
 - 最终行数必须等于 `max`，`board_id` 必须唯一，代码必须保持升序；
 - 任一页异常使整次目录失败，不能用已取得的前几页发布“完整目录”。
 
-如果后续把该扩展接入宿主，目录应按完整快照原子替换；安装插件本身不会自动创建表、缓存或 API。
+目录按完整快照替换。风格展示不自动为其他板块分类创建表或调度任务。
